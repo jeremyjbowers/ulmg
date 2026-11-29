@@ -366,7 +366,7 @@ def list_sim_stats(
 
 
 def get_sim_leaders(*, season=None, limit=season_record.LEADERS_SHOWN):
-    """The season's leaders in each counting stat the site's leaders page shows."""
+    """The season's leaders in each stat the site's leaders page shows."""
     season = _season(season)
     leaders = season_record.leaders(season, limit=_limit(limit, season_record.LEADERS_SHOWN))
 

@@ -144,7 +144,9 @@ def player(request, playerid):
     context["usage"] = usage.usage_summary(player_data["p"], league.current_season())
     # Live: the ULMG season line changes with every final.
     context["record_season"] = league.current_season()
-    context["ulmg_line"] = season_record.player_line(player_data["p"], league.current_season())
+    context["ulmg_line"] = season_record.presented_line(
+        season_record.player_line(player_data["p"], league.current_season())
+    )
 
     return render(request, "player_detail.html", context)
 

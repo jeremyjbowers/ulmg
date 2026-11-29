@@ -1,5 +1,5 @@
 # ABOUTME: Tests standings, games behind and games out of the wild card, and the public standings, results and leaders pages.
-# ABOUTME: Also checks the team and player pages' ULMG lines and that real-stat lookups never pick a 6-ulmg row.
+# ABOUTME: Also checks the team and player pages' ULMG lines, their computed rates, and that real-stat lookups never pick a 6-ulmg row.
 
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
@@ -257,7 +257,8 @@ class PagesTestCase(TestCase):
         models.PlayerStatSeason.objects.create(
             player=self.slugger, season=SEASON, classification=ULMG,
             hit_stats={
-                "g": 2, "pa": 9, "ab": 8, "h": 4, "hr": 3, "rbi": 5, "r": 3, "sb": 0,
+                "g": 2, "pa": 9, "ab": 8, "h": 4, "2b": 0, "3b": 0, "hr": 3, "rbi": 5, "r": 3, "sb": 0,
+                "bb": 1, "so": 2, "hbp": 0, "sf": 0,
                 "avg": 0.5, "obp": 0.555, "slg": 1.625, "ops": 2.18, "iso": 1.125,
                 "k_pct": 0.222, "bb_pct": 0.111,
             },
@@ -275,6 +276,7 @@ class PagesTestCase(TestCase):
             player=self.ace, season=SEASON, classification=ULMG,
             pitch_stats={
                 "g": 2, "gs": 2, "w": 2, "l": 0, "sv": 0, "hld": 7, "ip": 14.1, "so": 17,
+                "er": 3, "h": 9, "bb": 4,
                 "era": 1.88, "whip": 0.91, "k_9": 10.8, "bb_9": 2.5,
             },
         )
@@ -378,7 +380,7 @@ class PagesTestCase(TestCase):
         self.assertIn("1.625", ulmg_section)
         for label in ("OPS", "ISO", "K%", "BB%"):
             self.assertIn(label, ulmg_section)
-        self.assertIn("2.180", ulmg_section)
+        self.assertIn("2.181", ulmg_section)
         self.assertIn("1.125", ulmg_section)
         self.assertIn("22.2", ulmg_section)
         self.assertIn("11.1", ulmg_section)
@@ -392,7 +394,7 @@ class PagesTestCase(TestCase):
             self.assertIn(label, ulmg_section)
         self.assertIn("1.88", ulmg_section)
         self.assertIn("0.91", ulmg_section)
-        self.assertIn("10.8", ulmg_section)
+        self.assertIn("10.7", ulmg_section)
         self.assertIn("2.5", ulmg_section)
         self.assertIn(">7<", ulmg_section)
 
@@ -543,3 +545,129 @@ class TeamStatsAndUsageTestCase(TestCase):
         self.assertNotIn(f'href="/teams/atl/stats/{SEASON}/"', menu)
         self.assertNotIn(f'href="/teams/atl/usage/{SEASON}/"', menu)
         self.assertEqual(self.client.get(f"/teams/atl/stats/{SEASON}/").status_code, 200)
+
+
+def ulmg_section(response):
+    content = response.content.decode()
+    start = content.index(f"{SEASON} ULMG season")
+    return content[start:]
+
+
+def board_html(content, key):
+    start = content.index(f'data-stat="{key}"')
+    nxt = content.find('data-stat="', start + len(key))
+    return content[start:] if nxt == -1 else content[start:nxt]
+
+
+@override_settings(CURRENT_SEASON=SEASON, CURRENT_SEASON_TYPE="midseason")
+class ComputedRatePagesTestCase(TestCase):
+    def setUp(self):
+        teams = {team.abbreviation: team for team in create_league_teams()}
+        self.atl = teams["ATL"]
+        self.hitter = models.Player.objects.create(name="Rate Hitter", position="OF", level="V", team=self.atl)
+        models.PlayerStatSeason.objects.create(
+            player=self.hitter, season=SEASON, classification=ULMG,
+            hit_stats={
+                "g": 10, "pa": 40, "ab": 32, "r": 8, "h": 10, "2b": 2, "3b": 1, "hr": 2,
+                "rbi": 9, "bb": 5, "so": 8, "sb": 1, "hbp": 2, "sf": 1,
+            },
+        )
+        self.low = models.Player.objects.create(name="Low Average", position="OF", level="A", team=self.atl)
+        models.PlayerStatSeason.objects.create(
+            player=self.low, season=SEASON, classification=ULMG,
+            hit_stats={"g": 2, "pa": 10, "ab": 10, "h": 1, "2b": 0, "3b": 0, "hr": 0, "bb": 0, "hbp": 0, "sf": 0, "so": 4},
+        )
+        self.hitless = models.Player.objects.create(name="Hitless Hitter", position="OF", level="A", team=self.atl)
+        models.PlayerStatSeason.objects.create(
+            player=self.hitless, season=SEASON, classification=ULMG,
+            hit_stats={"g": 1, "pa": 4, "ab": 4, "h": 0, "2b": 0, "3b": 0, "hr": 0, "bb": 0, "hbp": 0, "sf": 0, "so": 4},
+        )
+        self.no_ab = models.Player.objects.create(name="No At Bats", position="OF", level="A", team=self.atl)
+        models.PlayerStatSeason.objects.create(
+            player=self.no_ab, season=SEASON, classification=ULMG,
+            hit_stats={"g": 1, "pa": 2, "ab": 0, "h": 0, "2b": 0, "3b": 0, "hr": 0, "bb": 1, "so": 0, "hbp": 1, "sf": 0},
+        )
+        self.pitcher = models.Player.objects.create(name="Rate Pitcher", position="P", level="V", team=self.atl)
+        models.PlayerStatSeason.objects.create(
+            player=self.pitcher, season=SEASON, classification=ULMG,
+            pitch_stats={"g": 5, "gs": 1, "w": 1, "l": 2, "sv": 0, "hld": 3, "ip": 10.0, "er": 5, "h": 12, "bb": 4, "so": 15, "hr": 1},
+        )
+        self.shutout = models.Player.objects.create(name="Shutout Arm", position="P", level="V", team=self.atl)
+        models.PlayerStatSeason.objects.create(
+            player=self.shutout, season=SEASON, classification=ULMG,
+            pitch_stats={"g": 1, "gs": 1, "w": 1, "l": 0, "sv": 0, "hld": 0, "ip": 3.0, "er": 0, "h": 1, "bb": 0, "so": 3, "hr": 0},
+        )
+        self.no_ip = models.Player.objects.create(name="No Innings", position="P", level="A", team=self.atl)
+        models.PlayerStatSeason.objects.create(
+            player=self.no_ip, season=SEASON, classification=ULMG,
+            pitch_stats={"g": 1, "ip": 0, "er": 1, "h": 1, "bb": 1, "so": 1, "w": 0, "l": 0},
+        )
+
+    def section(self, player):
+        self.client.force_login(User.objects.create_user(f"viewer-{player.id}"))
+        response = self.client.get(f"/players/{player.id}/")
+        self.assertEqual(response.status_code, 200)
+        return response, ulmg_section(response)
+
+    def test_the_player_page_computes_the_slash_and_iso_from_the_counting_stats(self):
+        response, section = self.section(self.hitter)
+        stats = response.context["ulmg_line"].hit_stats
+        self.assertEqual(stats["avg"], 10 / 32)
+        self.assertEqual(stats["obp"], 17 / 40)
+        self.assertEqual(stats["slg"], 20 / 32)
+        self.assertEqual(stats["iso"], stats["slg"] - stats["avg"])
+        for text in (".313", ".425", ".625"):
+            self.assertIn(text, section)
+
+    def test_no_at_bats_renders_a_dash_instead_of_a_batting_rate(self):
+        response, section = self.section(self.no_ab)
+        stats = response.context["ulmg_line"].hit_stats
+        self.assertEqual((stats["avg"], stats["slg"], stats["iso"]), (None, None, None))
+        self.assertEqual(stats["obp"], 1.0)
+        self.assertIn("1.000", section)
+        self.assertIn(">-</td>\n                <td class=\"text-center py-1\">1.000</td>", section)
+
+    def test_the_player_page_computes_era_whip_and_strikeouts_and_walks_per_nine(self):
+        response, section = self.section(self.pitcher)
+        stats = response.context["ulmg_line"].pitch_stats
+        self.assertEqual((stats["era"], stats["whip"], stats["k_9"], stats["bb_9"]), (4.5, 1.6, 13.5, 3.6))
+        for text in ("4.50", "1.60", "13.5", "3.6"):
+            self.assertIn(text, section)
+
+    def test_no_innings_renders_a_dash_instead_of_a_pitching_rate(self):
+        response, section = self.section(self.no_ip)
+        stats = response.context["ulmg_line"].pitch_stats
+        self.assertEqual((stats["era"], stats["whip"], stats["k_9"], stats["bb_9"]), (None, None, None, None))
+        self.assertIn("ERA", section)
+        self.assertIn(">-</td>", section)
+        self.assertNotIn("0.00", section)
+
+    def test_the_leaders_page_ranks_the_same_computed_rates(self):
+        response = self.client.get(f"/leaders/{SEASON}/")
+        self.assertEqual(response.status_code, 200)
+        leaders = season_record.leaders(SEASON)
+        batting = {board.key: board for board in leaders.batting}
+        pitching = {board.key: board for board in leaders.pitching}
+        averages = [row.player for row in batting["avg"].rows]
+        self.assertLess(averages.index(self.hitter), averages.index(self.low))
+        self.assertLess(averages.index(self.low), averages.index(self.hitless))
+        self.assertNotIn(self.no_ab, averages)
+        self.assertEqual(batting["avg"].rows[averages.index(self.hitter)].value, 10 / 32)
+        self.assertEqual(batting["avg"].rows[averages.index(self.hitless)].value, 0.0)
+        iso = {row.player: row.value for row in batting["iso"].rows}
+        self.assertEqual(iso[self.hitter], (20 / 32) - (10 / 32))
+        eras = [row.player for row in pitching["era"].rows]
+        self.assertEqual(eras[0], self.shutout)
+        self.assertLess(eras.index(self.shutout), eras.index(self.pitcher))
+        self.assertNotIn(self.no_ip, eras)
+        self.assertEqual(pitching["era"].rows[0].value, 0.0)
+        self.assertEqual(pitching["k_9"].rows[0].player, self.pitcher)
+        self.assertEqual(pitching["bb_9"].rows[0].player, self.shutout)
+        content = response.content.decode()
+        average = board_html(content, "avg")
+        era = board_html(content, "era")
+        self.assertIn(".313", average)
+        self.assertIn(".000", average)
+        self.assertIn("0.00", era)
+        self.assertLess(era.index("Shutout Arm"), era.index("Rate Pitcher"))
+        self.assertLess(era.index("0.00"), era.index("4.50"))

@@ -1,5 +1,5 @@
 # ABOUTME: Tests the rate stats stored on a ULMG season line, and that a hold is summed onto it.
-# ABOUTME: Hitting keeps the slash, ISO, OPS, K% and BB%. Pitching keeps K/9, BB/9, decisions, ERA and WHIP.
+# ABOUTME: A stored line's slash, ISO, ERA, WHIP, K/9 and BB/9 are computed again from its counting stats.
 
 from types import SimpleNamespace
 
@@ -93,3 +93,38 @@ class RateStatsTest(SimpleTestCase):
         self.assertEqual(stats["bb_9"], 4.5)
         self.assertEqual(stats["era"], 0.0)
         self.assertEqual(stats["whip"], 1.5)
+
+
+class StoredLineRateTest(SimpleTestCase):
+    def test_a_stored_hitting_line_computes_the_slash_and_iso_from_its_counts(self):
+        stored = dict(HITTING)
+        stats = season_record.hit_stats_from_line(stored)
+        expected = season_record.hit_stats(dict(HITTING))
+        for key in ("avg", "obp", "slg", "iso"):
+            self.assertEqual(stats[key], expected[key])
+        self.assertNotIn("avg", stored)
+
+    def test_missing_hitting_counts_are_zero_and_no_at_bats_leaves_the_slash_empty(self):
+        stats = season_record.hit_stats_from_line({"pa": 2, "bb": 1, "hbp": 1})
+        self.assertEqual((stats["avg"], stats["slg"], stats["iso"]), (None, None, None))
+        self.assertEqual(stats["obp"], 1.0)
+        self.assertEqual(stats["h"], 0)
+
+    def test_a_stored_pitching_line_computes_era_whip_and_per_nine_from_innings(self):
+        stored = {"ip": 10.0, "er": 5, "h": 12, "bb": 4, "so": 15}
+        stats = season_record.pitch_stats_from_line(stored)
+        self.assertEqual(stats["ip"], 10.0)
+        self.assertEqual((stats["era"], stats["whip"], stats["k_9"], stats["bb_9"]), (4.5, 1.6, 13.5, 3.6))
+        self.assertNotIn("era", stored)
+
+    def test_no_innings_leaves_the_pitching_rates_empty(self):
+        stats = season_record.pitch_stats_from_line({"ip": 0, "er": 2, "h": 1, "bb": 1, "so": 1})
+        self.assertEqual((stats["era"], stats["whip"], stats["k_9"], stats["bb_9"]), (None, None, None, None))
+        self.assertEqual(stats["ip"], 0.0)
+
+    def test_an_undefined_rate_is_a_dash_and_the_slash_drops_its_leading_zero(self):
+        self.assertEqual(season_record.format_sim_rate(None, "slash"), "-")
+        self.assertEqual(season_record.format_sim_rate(10 / 32, "slash"), ".313")
+        self.assertEqual(season_record.format_sim_rate(0, "era"), "0.00")
+        self.assertEqual(season_record.format_sim_rate(4.5, "era"), "4.50")
+        self.assertEqual(season_record.format_sim_rate(13.5, "nine"), "13.5")
