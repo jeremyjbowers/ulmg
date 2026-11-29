@@ -20,6 +20,8 @@ except ImportError:
 
 
 class Command(BaseCommand):
+    help = "Copy legacy stats stored on each player onto PlayerStatSeason rows. Takes no arguments."
+
     def handle(self, *args, **options):
         players = models.Player.objects.filter(stats__isnull=False)
         total_players = players.count()

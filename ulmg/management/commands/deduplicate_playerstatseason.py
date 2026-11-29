@@ -4,7 +4,10 @@ from ulmg import models
 
 
 class Command(BaseCommand):
-    help = 'Deduplicate PlayerStatSeason records, keeping the most recent for each (player, season, classification) combination'
+    help = (
+        "Delete duplicate PlayerStatSeason rows, keeping the newest for each player, season, and classification. "
+        "Optional argument: --dry-run."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

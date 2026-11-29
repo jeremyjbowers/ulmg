@@ -8,7 +8,10 @@ from ulmg import models, schedule
 
 
 class Command(BaseCommand):
-    help = "Generate a season's schedule: 23 slots per half, 162 games per team."
+    help = (
+        "Draw a season's schedule: 23 slots per half, 162 games per team. "
+        "Arguments, in order: --season (required), --seed, --dry-run."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument("--season", type=int, required=True, help="Season year, e.g. 2027")

@@ -20,7 +20,10 @@ from ulmg import models, utils
 
 
 class Command(BaseCommand):
-    help = 'Download FanGraphs roster data and save both locally and to S3'
+    help = (
+        "Download FanGraphs roster files and save them locally and to S3. "
+        "Optional argument: --local-only."
+    )
     
     def add_arguments(self, parser):
         parser.add_argument(

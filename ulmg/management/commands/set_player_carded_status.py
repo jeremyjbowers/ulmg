@@ -5,7 +5,10 @@ from ulmg import models, utils
 
 
 class Command(BaseCommand):
-    help = 'Set is_carded=True for PlayerStatSeason records where player had MLB appearances'
+    help = (
+        "Set carded on stat lines where the player had MLB appearances. "
+        "Optional arguments, in order: --season, --dry-run."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

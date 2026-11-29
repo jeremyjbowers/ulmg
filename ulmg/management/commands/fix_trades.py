@@ -6,6 +6,8 @@ from ulmg import models, utils
 
 
 class Command(BaseCommand):
+    help = "Refresh every trade's summary and teams. Takes no arguments."
+
     def fix_trades(self, *args, **options):
         for trade in models.Trade.objects.all():
             trade.set_trade_summary()

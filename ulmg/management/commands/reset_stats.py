@@ -7,5 +7,7 @@ from ulmg import utils
 
 
 class Command(BaseCommand):
+    help = "Delete every PlayerStatSeason row. Takes no arguments."
+
     def handle(self, *args, **options):
         utils.reset_player_stats()

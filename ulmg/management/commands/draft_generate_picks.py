@@ -14,6 +14,11 @@ class Command(BaseCommand):
     you can save the order with the generate_draft_order management command.
     """
 
+    help = (
+        "Create Open and AA picks for every team, without an order. "
+        "Arguments, in order: year, season (offseason or midseason)."
+    )
+
     def add_arguments(self, parser):
         parser.add_argument("year", type=str)
         parser.add_argument("season", type=str)

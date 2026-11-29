@@ -6,6 +6,11 @@ from ulmg import models, utils
 
 
 class Command(BaseCommand):
+    help = (
+        "Print each team's plate appearances above wRC+ thresholds for the current season. "
+        "Takes no arguments."
+    )
+
     def handle(self, *args, **options):
         teams = [t for t in models.Team.objects.all()]
         print('team,>130,>120,>110,>100')

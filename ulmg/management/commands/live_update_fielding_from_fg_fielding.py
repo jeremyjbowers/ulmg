@@ -18,7 +18,10 @@ class Command(BaseCommand):
         positional adjustment) from each position row. 'Defense' is FanGraphs Def for that row.
     """
 
-    help = 'Store a season of FanGraphs fielding rows on 1-mlb PlayerStatSeason records'
+    help = (
+        "Store a season of FanGraphs fielding on 1-mlb stat lines. "
+        "Optional arguments, in order: --season, --file, --dry-run."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

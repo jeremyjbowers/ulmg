@@ -47,7 +47,10 @@ def _clearly_different(player1, player2):
 
 
 class Command(BaseCommand):
-    help = "Find possible duplicate players and create DuplicatePlayerCandidate records for admin review."
+    help = (
+        "Find possible duplicate players and store them for admin review. "
+        "Optional arguments, in order: --dry-run, --min-similarity, --exact-name-only, --clear-pending."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

@@ -15,9 +15,8 @@ METRIC_FIELDS = {
 
 class Command(BaseCommand):
     help = (
-        "Summarize team pitching by metric threshold buckets. "
-        "Counts owned MLB pitchers only. "
-        "Prints innings pitched and game starts for pitchers below each threshold."
+        "Summarize owned MLB pitching by threshold buckets and print innings and starts. "
+        "Optional arguments, in order: --metric (default xfip), --min-ip (default 5)."
     )
 
     def add_arguments(self, parser):

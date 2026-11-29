@@ -18,6 +18,7 @@ from ulmg.scheduler import (
     LOG_MAX_CHARS,
     LOG_RETENTION,
     available_commands,
+    command_help,
     following_run,
     run_due_jobs,
     split_args,
@@ -122,6 +123,103 @@ class LogTextUnitTests(SimpleTestCase):
         self.assertIn("shell", names)
         self.assertNotIn(DISPATCHER_COMMAND, names)
         self.assertEqual(names, sorted(set(names)))
+
+
+# Arguments a commissioner types, in order. An empty list means the command takes none.
+COMMAND_HELP_ARGUMENTS = {
+    "analyze_lineups": [],
+    "analyze_rotation": ["--metric", "--min-ip"],
+    "blank_mlb_aaa_rosters": ["--dry-run"],
+    "deduplicate_playerstatseason": ["--dry-run"],
+    "draft_generate_order": [
+        "year",
+        "season",
+        "draft_type",
+        "data/ulmg/{year}-{season}-{draft_type}-order.txt",
+    ],
+    "draft_generate_picks": ["year", "season"],
+    "evaluate_untracked_players": ["--apply", "--min-score", "--limit"],
+    "find_duplicate_players": ["--dry-run", "--min-similarity", "--exact-name-only", "--clear-pending"],
+    "fix_dupes": ["--trial"],
+    "fix_trades": [],
+    "generate_cards": ["--season", "--dry-run", "--only-without-platoon-line"],
+    "generate_schedule": ["--season", "--seed", "--dry-run"],
+    "live_crosswalk_ids": [],
+    "live_download_fg_fielding": ["--season", "--local-only"],
+    "live_download_fg_rosters": ["--local-only"],
+    "live_download_fg_splits": ["--season", "--local-only"],
+    "live_download_fg_stats": ["--local-only"],
+    "live_download_mlb_depthcharts": [],
+    "live_update": ["--cached"],
+    "live_update_fielding_from_fg_fielding": ["--season", "--file", "--dry-run"],
+    "live_update_splits_from_fg_splits": ["--season", "--dir", "--dry-run"],
+    "live_update_stats_from_fg_stats": [],
+    "live_update_status_from_fg_rosters": [],
+    "live_update_status_from_mlb_depthcharts": [],
+    "load_defense_to_seasons": ["--year", "--all-years", "--output-file"],
+    "load_draft_history": ["--file", "--dry-run", "--replace"],
+    "load_mlb_rosters": [],
+    "load_mlb_stats": ["--season", "--player-id", "--limit", "--dry-run"],
+    "load_park_dimensions": ["--file", "--dry-run"],
+    "load_park_factors": ["--year", "--rolling", "--file", "--dry-run"],
+    "load_players_from_mlb_depthcharts": [],
+    "load_prospects_from_mlb_draft": [],
+    "load_sprint_speed": ["--year", "--min", "--file", "--dry-run"],
+    "midseason": ["--dry-run"],
+    "migrate_stats": [],
+    "offseason": ["--dry-run"],
+    "post_offseason_draft": [],
+    "rebuild_trade_cache": ["--dry-run", "--trade-id"],
+    "reset_stats": [],
+    "scrape_mlb_data": [],
+    "set_player_carded_status": ["--season", "--dry-run"],
+    "strat_import_defense": ["year"],
+}
+
+
+class CommandHelpUnitTests(SimpleTestCase):
+    def test_command_help_returns_the_class_help(self):
+        from django.core.management import get_commands, load_command_class
+
+        name = "deduplicate_playerstatseason"
+        expected = str(load_command_class(get_commands()[name], name).help).strip()
+        self.assertTrue(expected)
+        self.assertEqual(command_help(name), expected)
+
+    def test_command_help_is_empty_when_the_command_defines_none(self):
+        self.assertEqual(command_help("save_players"), "")
+        self.assertEqual(command_help("not-a-real-command"), "")
+
+    def test_commissioner_commands_name_their_arguments_in_typed_order(self):
+        for name, tokens in COMMAND_HELP_ARGUMENTS.items():
+            text = command_help(name)
+            self.assertTrue(text.strip(), name)
+            cursor = 0
+            for token in tokens:
+                found = text.find(token, cursor)
+                self.assertGreaterEqual(
+                    found,
+                    0,
+                    f"{name} help should mention {token!r} in order. Help: {text}",
+                )
+                cursor = found + len(token)
+
+    def test_the_scheduler_form_shows_help_for_the_selected_command(self):
+        from ulmg.admin import ScheduledJobForm
+
+        form = ScheduledJobForm(initial={"command": "deduplicate_playerstatseason"})
+        html = str(form["command"])
+        text = command_help("deduplicate_playerstatseason")
+        self.assertIn(f'id="id_command-help">{text}</div>', html)
+
+    def test_the_scheduler_form_shows_nothing_when_help_is_empty(self):
+        from ulmg.admin import ScheduledJobForm
+
+        form = ScheduledJobForm(initial={"command": "save_players"})
+        html = str(form["command"])
+        self.assertIn('id="id_command-help" hidden></div>', html)
+        self.assertNotIn("No help", html)
+        self.assertIn("&quot;save_players&quot;: &quot;&quot;", html)
 
 
 def due_job(**overrides):
@@ -424,6 +522,42 @@ class ScheduledJobE2ETests(TestCase):
         self.assertLessEqual(idle.next_run, timezone.now())
         self.assertTrue(running.is_running)
         self.assertEqual(running.next_run, before)
+
+    def _command_widget(self, response):
+        content = response.content.decode()
+        start = content.find('<select name="command"')
+        end = content.find("</script>", start)
+        self.assertGreaterEqual(start, 0, "command select missing")
+        self.assertGreater(end, start, "command help script missing")
+        return content[start:end]
+
+    def test_the_change_page_shows_help_for_the_selected_command(self):
+        job = models.ScheduledJob.objects.create(
+            name="Dedupe seasons",
+            command="deduplicate_playerstatseason",
+            mode=models.ScheduledJob.ONCE,
+            run_at=timezone.now(),
+            enabled=False,
+        )
+        response = self.client.get(reverse("admin:ulmg_scheduledjob_change", args=[job.pk]))
+        self.assertEqual(response.status_code, 200)
+        widget = self._command_widget(response)
+        text = command_help("deduplicate_playerstatseason")
+        self.assertIn(f'id="id_command-help">{text}</div>', widget)
+
+    def test_the_change_page_shows_nothing_when_the_command_has_no_help(self):
+        job = models.ScheduledJob.objects.create(
+            name="Resave players",
+            command="save_players",
+            mode=models.ScheduledJob.ONCE,
+            run_at=timezone.now(),
+            enabled=False,
+        )
+        response = self.client.get(reverse("admin:ulmg_scheduledjob_change", args=[job.pk]))
+        self.assertEqual(response.status_code, 200)
+        widget = self._command_widget(response)
+        self.assertIn('id="id_command-help" hidden></div>', widget)
+        self.assertNotIn("No help", widget)
 
     def test_a_job_log_shows_the_output_and_the_failure(self):
         job = due_job(name="Logged", args='-c "raise RuntimeError(\'diagnose-me\')"')

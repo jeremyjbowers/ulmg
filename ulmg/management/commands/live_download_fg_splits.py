@@ -61,7 +61,10 @@ def rows_from_response(response):
 
 
 class Command(BaseCommand):
-    help = 'Download a season of FanGraphs platoon splits and save both locally and to S3'
+    help = (
+        "Download a season of FanGraphs platoon splits and save them locally and to S3. "
+        "Optional arguments, in order: --season, --local-only."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(
