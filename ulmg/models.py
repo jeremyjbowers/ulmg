@@ -24,6 +24,17 @@ from ulmg.team_logo import logo_upload_to, team_logo_storage, validate_team_logo
 from ulmg.constants import HITTING_STATS, PITCHING_STATS, STAT_THRESHOLDS
 
 
+def _injured_list(value):
+    """True when a status names the injured list. The letters inside MiLB do not count."""
+    if not value:
+        return False
+    text = str(value).upper().replace("-", " ").replace("_", " ")
+    for part in text.split():
+        if part == "IL" or (part.startswith("IL") and part[2:].isdigit()):
+            return True
+    return False
+
+
 class BaseModel(models.Model):
     active = models.BooleanField(default=True)
     created = models.DateTimeField(auto_now_add=True, blank=True, null=True)
@@ -1186,21 +1197,15 @@ class PlayerStatSeason(BaseModel):
     def is_on_il(self):
         """
         Check if player is on any injured list (IL) based on any role or status field.
-        Checks roster_status, role, and role_type for any occurrence of 'IL'.
+        Checks roster_status, role, and role_type for an IL token, not the letters inside MiLB.
         """
-        fields_to_check = [self.roster_status, self.role, self.role_type]
-        
-        for field in fields_to_check:
-            if field and 'IL' in field.upper():
-                return True
-        
-        return False
+        return any(_injured_list(field) for field in (self.roster_status, self.role, self.role_type))
 
     def role_type_class(self):
         """Determine CSS class based on role_type for background colors."""
-        # Highest priority: any IL indication in roster_status, role, or role_type
+        # Highest priority: an injured-list token in roster_status, role, or role_type.
         for field in [self.roster_status, self.role, self.role_type]:
-            if field and 'IL' in field.upper():
+            if _injured_list(field):
                 return 'player-role-il'
 
         if self.role_type:
