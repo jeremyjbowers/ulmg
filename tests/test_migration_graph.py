@@ -11,5 +11,5 @@ class MigrationGraphTest(TestCase):
         leaves = [name for app, name in loader.graph.leaf_nodes() if app == "ulmg"]
         self.assertEqual(
             leaves,
-            ["0118_scheduled_jobs"],
+            ["0119_league_platoon_line"],
         )

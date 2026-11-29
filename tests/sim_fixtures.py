@@ -94,6 +94,7 @@ def create_kept_rows(season, team, player):
             player=player, season=season, classification=classification, hit_stats={"pa": 600}
         )
     models.Card.objects.create(player=player, season=season)
+    models.LeaguePlatoonLine.objects.create(season=season)
     pick = models.DraftPick.objects.create(
         year=str(season),
         season=models.DraftPick.OFFSEASON,

@@ -356,6 +356,10 @@ class Fold:
         self.seats = {AWAY: None, HOME: None}
         self.sheet = None
         self.league_spd = None
+        # The card season's platoon baselines, frozen when the game opened. Logs opened
+        # before games froze them leave platoon_frozen False and the Play reads them instead.
+        self.platoon = None
+        self.platoon_frozen = False
         self.starters = {}
         self.lineups = {}
         self.lineup_ok = set()
@@ -370,6 +374,9 @@ class Fold:
         if event.kind == Event.OPEN:
             self.sheet = event.payload["sheet"]
             self.league_spd = event.payload.get("league_spd")
+            if "platoon" in event.payload:
+                self.platoon = event.payload["platoon"]
+                self.platoon_frozen = True
         elif event.kind == Event.SEAT:
             self.seats[event.side] = event.user_id
         elif event.kind == Event.START:
@@ -438,6 +445,7 @@ class Play:
         self.fold = Fold(self.events)
         self._players = {}
         self._cards = {}
+        self._platoon = None
         self._rosters = {}
         self._roster_players = {}
         # The usage ledger as this action reads it; every appended event reads it again.
@@ -503,6 +511,14 @@ class Play:
             for pid in wanted:
                 self._cards[pid] = found.get(pid)
         return self._cards[player.id]
+
+    def platoon(self):
+        """The card season's platoon baselines for plate_appearance_rates: frozen at the open, or read once for an older log."""
+        if self.fold.platoon_frozen:
+            return self.fold.platoon
+        if self._platoon is None:
+            self._platoon = {"baselines": models.LeaguePlatoonLine.baselines(self.season - 1)}
+        return self._platoon["baselines"]
 
     def roster(self, side):
         """Ids of the side's players who can play in this game, read fresh so a mid-game call-up counts."""
@@ -1389,7 +1405,12 @@ def start_log(game, user, seats, seeds=engine_client.new_seed, autoplay=False):
     play.append(
         Event.OPEN,
         user=user,
-        payload={"sheet": frozen, "card_season": card_season, "league_spd": models.Card.league_spd(card_season)},
+        payload={
+            "sheet": frozen,
+            "card_season": card_season,
+            "league_spd": models.Card.league_spd(card_season),
+            "platoon": models.LeaguePlatoonLine.baselines(card_season),
+        },
         text=f"{game}: opened.",
     )
     for side in SIDES:
@@ -1870,7 +1891,9 @@ def plate_appearance_inputs(play, call):
     batting, fielding = batting_side(state), fielding_side(state)
     batter = play.player(current_batter_id(state))
     pitcher = play.player(current_pitcher_id(state))
-    rates = cards.plate_appearance_rates(play.card(batter), play.card(pitcher), batter.bats, pitcher.throws)
+    rates = cards.plate_appearance_rates(
+        play.card(batter), play.card(pitcher), batter.bats, pitcher.throws, play.platoon()
+    )
     hitter_rates = dict(rates["hitter_rates"])
     if call == PITCH_AROUND:
         hitter_rates = pitch_around(hitter_rates)

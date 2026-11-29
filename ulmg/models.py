@@ -1322,6 +1322,28 @@ class PlayerStatSeason(BaseModel):
         ]
 
 
+class LeaguePlatoonLine(BaseModel):
+    """
+    The league's line in each handedness cell for one card season, written by generate_cards.
+    cells is {"LvR": {"pa": n, and the eight hitter rates}, ...}, batter side then pitcher hand,
+    built by cards.league_platoon_cells from that season's 1-mlb hitter splits.
+    """
+    season = models.IntegerField(unique=True)
+    cells = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["-season"]
+
+    def __unicode__(self):
+        return f"{self.season} league platoon line"
+
+    @classmethod
+    def baselines(cls, season):
+        """cards.platoon_baselines for the season, or None without a line thick enough to use."""
+        line = cls.objects.filter(season=season).first()
+        return cards.platoon_baselines(line.cells) if line else None
+
+
 class Card(BaseModel):
     """
     Engine card for one player and one card season, generated from that season's 1-mlb PlayerStatSeason.

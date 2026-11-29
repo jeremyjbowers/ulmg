@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from tests import game_fixtures as gf
-from ulmg import box_score, models, plans, sim_game, usage
+from ulmg import box_score, cards, models, plans, sim_game, usage
 
 Event = models.GameEvent
 AWAY, HOME = sim_game.AWAY, sim_game.HOME
@@ -979,3 +979,40 @@ class PitcherCardFatigueTestCase(TestCase):
         self.assertEqual(built["fatigue"]["role"], "starter")
         self.assertEqual(stored["season_pitches_per_appearance"], 100.0)
         self.assertEqual(card.fatigue["career_pitches_per_appearance"], 100.0)
+
+
+class PlatoonEdgeSimTestCase(SimGameTestCase):
+    """Every hitter bats right and every starter throws right, so each plate appearance is in the RvR cell."""
+
+    PITCHER_SPLIT = {"k": 0.27, "bb": 0.07, "hbp": 0.012, "hr": 0.028, "h": 0.17}
+
+    def give_everyone_splits(self):
+        models.Card.objects.filter(hitter_rates__isnull=False).update(
+            hitter_rates_vs_lhp=gf.HITTER_RATES, hitter_rates_vs_rhp=gf.HITTER_RATES
+        )
+        models.Card.objects.filter(pitcher_rates__isnull=False).update(
+            pitcher_rates_vs_lhh=self.PITCHER_SPLIT, pitcher_rates_vs_rhh=self.PITCHER_SPLIT
+        )
+
+    def first_plate_appearance(self):
+        log = self.step(self.open())
+        return gf.events(log, Event.OPEN)[0], gf.events(log, Event.PLATE_APPEARANCE)[0]
+
+    def test_the_pitcher_split_gives_back_the_league_edge_once(self):
+        from tests.test_platoon_edge import fixture_cells
+
+        models.LeaguePlatoonLine.objects.create(season=gf.CARD_SEASON, cells=fixture_cells())
+        self.give_everyone_splits()
+        opening, pa = self.first_plate_appearance()
+        baselines = models.LeaguePlatoonLine.baselines(gf.CARD_SEASON)
+        self.assertEqual(opening.payload["platoon"], baselines)
+        expected = cards.remove_platoon_edge(self.PITCHER_SPLIT, baselines, "RvR")
+        for key, value in expected.items():
+            self.assertAlmostEqual(pa.payload["inputs"]["pitcher_rates"][key], value)
+        self.assertEqual(pa.payload["inputs"]["hitter_rates"], gf.HITTER_RATES)
+
+    def test_without_a_league_line_the_pitcher_split_plays_whole(self):
+        self.give_everyone_splits()
+        opening, pa = self.first_plate_appearance()
+        self.assertIsNone(opening.payload["platoon"])
+        self.assertEqual(pa.payload["inputs"]["pitcher_rates"], self.PITCHER_SPLIT)
