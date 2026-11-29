@@ -2,6 +2,7 @@
 # ABOUTME: The geometry tests are plain functions; the move tests use engine-shaped plate appearance results.
 
 import math
+from types import SimpleNamespace
 
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase
@@ -158,9 +159,31 @@ class ParkDrawingTest(SimpleTestCase):
             self.assertAlmostEqual(gap_at_end, game_field.BASEPATH_WIDTH, delta=0.2)
 
 
-def _field_svg(rules):
-    field = {"drawing": game_field.park_drawing(rules), "park": {"name": "Park", "facts": ""}, "fielders": [], "runners": [], "text": ""}
+def _field_svg(rules, home=None, away=None):
+    drawing = game_field.park_drawing(rules, home=home, away=away)
+    field = {"drawing": drawing, "park": {"name": "Park", "facts": ""}, "fielders": [], "runners": [], "text": ""}
     return render_to_string("includes/game_field.html", {"field": field})
+
+
+class _Colors:
+    def __init__(self, hexes):
+        self.hexes = hexes
+
+    def all(self):
+        return [SimpleNamespace(hex=value) for value in self.hexes]
+
+
+def _club(abbreviation, hexes, logo=""):
+    logo_file = SimpleNamespace(url=logo) if logo else ""
+    return SimpleNamespace(abbreviation=abbreviation, colors=_Colors(hexes), logo=logo_file)
+
+
+def _line_spot(side, along, out):
+    """A world spot in feet: `along` feet down the third- or first-base line from home, then `out` feet into foul ground."""
+    root = math.sqrt(2)
+    if side == "third":
+        return ((-along - out) / root, (along - out) / root)
+    return ((along + out) / root, (along - out) / root)
 
 
 def _pattern(svg, pattern_id):
@@ -188,15 +211,33 @@ class GrassAndStandsTest(SimpleTestCase):
         self.assertNotIn('id="foul-mow"', svg)
         self.assertGreaterEqual(_pattern(svg, "foul-mottle").count("<ellipse"), len(marks))
 
-    def test_foul_ground_is_a_band_along_each_line_as_wide_as_the_park_says(self):
-        narrow = game_field.foul_band(park.clean_rules({"foul_ft": 30}))
-        wide = game_field.foul_band(park.clean_rules({"foul_ft": 70}))
-        corners = [game_field.point(330, -45), game_field.point(330, 45)]
-        for band, feet in ((narrow, 30), (wide, 70)):
-            for outer, corner in ((band["left"], corners[0]), (band["right"], corners[1])):
-                # The outer edge of the band at the pole is the band's width from the foul line.
-                self.assertAlmostEqual(_distance_to_line(outer, game_field.HOME, corner), feet * game_field.FOUL_SCALE, delta=0.3)
-        self.assertIn("Q", narrow["path"], "the band rounds behind home plate")
+    def test_without_a_trace_foul_ground_is_as_wide_as_the_park_says_along_each_line(self):
+        for feet in (30, 70):
+            rules = park.clean_rules({"foul_ft": feet})
+            outline = game_field.foul_band(rules)["outline"]
+            for side in ("third", "first"):
+                spot = game_field.world_point(*_line_spot(side, 210, feet))
+                self.assertIn(spot, outline, (feet, side))
+
+    def test_traced_foul_ground_follows_the_park_down_each_line(self):
+        rules = park.clean_rules({
+            "foul_line_ft": {"third": [[0, 60], [105, 50], [330, 5]], "first": [[0, 60], [105, 30], [330, 5]]},
+            "backstop_ft": 64,
+        })
+        outline = game_field.foul_band(rules)["outline"]
+        self.assertIn(game_field.world_point(*_line_spot("third", 105, 50)), outline)
+        self.assertIn(game_field.world_point(*_line_spot("first", 105, 30)), outline)
+        self.assertIn(game_field.world_point(0, -64), outline, "the backstop is straight behind home")
+        # It starts and ends at the poles, where the foul lines meet the wall.
+        self.assertEqual(outline[0], game_field.world_point(*_line_spot("third", 330, 5)))
+        self.assertEqual(outline[-1], game_field.world_point(*_line_spot("first", 330, 5)))
+
+    def test_the_seats_start_farther_from_the_line_in_a_park_with_more_foul_ground(self):
+        parks = park.dimension_file()
+        wrigley = game_field.foul_band(park.clean_rules(parks["17"]))["outline"]
+        progressive = game_field.foul_band(park.clean_rules(parks["5"]))["outline"]
+        hx, hy = game_field.HOME
+        self.assertLess(max(y for _, y in wrigley), max(y for _, y in progressive), "less room behind home at Wrigley")
 
     def test_the_stands_and_bleachers_change_from_park_to_park_and_not_from_game_to_game(self):
         generic = game_field.park_drawing(park.clean_rules({}))["stands"]
@@ -260,26 +301,117 @@ class StadiumTest(SimpleTestCase):
             self.assertGreater(abs(off_center), 45, "a tunnel sits in the grandstand, not the outfield")
 
     def test_each_dugout_is_set_into_the_stands_between_home_and_its_corner_base(self):
-        rules = park.clean_rules({})
+        rules = park.clean_rules(park.dimension_file()["3"])
         drawing = game_field.park_drawing(rules)
         third, first = drawing["dugouts"]
         hx, hy = game_field.HOME
         self.assertLess(third["x"], hx)
         self.assertGreater(first["x"], hx)
-        band = rules["foul_ft"] * game_field.FOUL_SCALE
         bases = game_field.base_spots()
-        for dugout, base in ((third, bases["third"]), (first, bases["first"])):
+        middle = (game_field.DUGOUT_FROM_FT + game_field.DUGOUT_TO_FT) / 2
+        for dugout, side, base in ((third, "third", bases["third"]), (first, "first", bases["first"])):
             # Its open front sits on the edge of foul ground, where the seats would start.
-            self.assertAlmostEqual(_distance_to_line((dugout["x"], dugout["y"]), game_field.HOME, base), band, delta=0.5)
+            out = game_field.foul_out(rules, side, middle)
+            self.assertEqual((dugout["x"], dugout["y"]), game_field.world_point(*_line_spot(side, middle, out)))
             # It runs along the line from near home to about the base, and no further.
             along = math.dist((hx, hy), base)
-            middle = math.dist((hx, hy), (dugout["x"], dugout["y"]))
             self.assertLess(dugout["length"], along)
-            self.assertLess(math.sqrt(middle**2 - band**2) + dugout["length"] / 2, along + 1)
             self.assertGreater(dugout["length"], along / 2)
         svg = _field_svg(rules)
         self.assertEqual(svg.count('class="dugout"'), 2)
         self.assertLess(svg.index('class="foul-ground"'), svg.index('class="dugout"'), "drawn over the seats and the edge of foul ground")
+
+    def test_an_on_deck_circle_sits_in_foul_ground_between_home_and_each_dugout(self):
+        rules = park.clean_rules(park.dimension_file()["3"])
+        drawing = game_field.park_drawing(rules)
+        hx, hy = game_field.HOME
+        third, first = drawing["on_deck"]
+        self.assertLess(third["x"], hx)
+        self.assertGreater(first["x"], hx)
+        for circle, dugout, corner in ((third, drawing["dugouts"][0], game_field.point(300, -45)), (first, drawing["dugouts"][1], game_field.point(300, 45))):
+            # Foul of the line, short of the seats, and big enough to hold a club's logo.
+            gap = _distance_to_line((circle["x"], circle["y"]), game_field.HOME, corner)
+            self.assertGreater(gap, circle["r"])
+            self.assertLess(gap + circle["r"], _distance_to_line((dugout["x"], dugout["y"]), game_field.HOME, corner))
+            self.assertGreaterEqual(circle["r"], 14)
+        self.assertEqual(_field_svg(rules).count('class="on-deck"'), 2)
+
+
+class ClubLookTest(SimpleTestCase):
+    def setUp(self):
+        self.rules = park.clean_rules(park.dimension_file()["4705"])
+        self.home = game_field.club_look(_club("ATL", ["#FFFFFF", "#CE1141", "#13274F", "#EAAA00"]))
+        self.away = game_field.club_look(_club("WCH", ["#0E3386", "#CC3433", "#FFFFFF"], logo="/media/wch.svg"))
+
+    def test_a_club_looks_like_its_first_colors_that_are_not_white(self):
+        self.assertEqual(self.home["primary"], "#CE1141")
+        self.assertEqual(self.home["secondary"], "#13274F")
+        self.assertEqual(self.home["abbreviation"], "ATL")
+        self.assertEqual(self.home["logo"], "")
+        self.assertEqual(self.away["logo"], "/media/wch.svg")
+        self.assertIsNone(game_field.club_look(None))
+        plain = game_field.club_look(_club("NEW", []))
+        self.assertIsNone(plain["primary"])
+
+    def test_the_home_club_dresses_the_seats_and_each_club_its_own_dugout(self):
+        drawing = game_field.park_drawing(self.rules, home=self.home, away=self.away)
+        self.assertEqual(drawing["stands"]["seat"], game_field._mix(self.home["primary"], game_field.SEAT_WEATHER, game_field.SEAT_WEATHER_SHARE))
+        third, first = drawing["dugouts"]
+        # The home club takes the first-base side.
+        self.assertEqual(first["roof_color"], self.home["primary"])
+        self.assertEqual(third["roof_color"], self.away["primary"])
+        on_third, on_first = drawing["on_deck"]
+        self.assertEqual(on_first["club"], self.home)
+        self.assertEqual(on_third["club"], self.away)
+
+    def test_without_club_colors_the_park_keeps_its_own(self):
+        plain = game_field.park_drawing(self.rules)
+        uncolored = game_field.park_drawing(self.rules, home=game_field.club_look(_club("NEW", [])))
+        self.assertEqual(plain["stands"]["seat"], uncolored["stands"]["seat"])
+        self.assertIn(plain["stands"]["seat"], [seat for seat, _ in game_field.SEAT_COLORS])
+        self.assertEqual(plain["dugouts"][0]["roof_color"], game_field.DUGOUT_ROOF)
+
+    def test_an_on_deck_circle_shows_the_club_logo_or_else_its_letters(self):
+        svg = _field_svg(self.rules, home=self.home, away=self.away)
+        self.assertIn('href="/media/wch.svg"', svg)
+        self.assertIn(">ATL</text>", svg)
+
+
+class CrowdTest(SimpleTestCase):
+    def setUp(self):
+        self.rules = park.clean_rules(park.dimension_file()["4705"])
+        self.home = game_field.club_look(_club("ATL", ["#CE1141", "#13274F", "#EAAA00", "#FFFFFF"]))
+        self.away = game_field.club_look(_club("PIT", ["#27251F", "#FDB827", "#FFFFFF"]))
+
+    def _crowd(self, **clubs):
+        return game_field.park_drawing(self.rules, **clubs)["stands"]["crowd"]
+
+    def test_the_stands_are_full_of_fans_the_same_way_every_game(self):
+        fans = self._crowd()
+        self.assertGreater(len(fans), 30)
+        self.assertEqual(fans, self._crowd())
+        for fan in fans:
+            self.assertTrue(0 <= fan["x"] <= game_field.CROWD_TILE and 0 <= fan["y"] <= game_field.CROWD_TILE, fan)
+        # Some seats are empty: fewer fans than seats in the tile.
+        seats = (game_field.CROWD_TILE // game_field.CROWD_SPACING) ** 2
+        self.assertLess(len(fans), seats)
+
+    def test_most_fans_wear_the_home_club_colors_and_a_few_the_visitors(self):
+        fans = self._crowd(home=self.home, away=self.away)
+        home = [f for f in fans if f["shirt"] in (self.home["primary"], self.home["secondary"])]
+        away = [f for f in fans if f["shirt"] in (self.away["primary"], self.away["secondary"])]
+        self.assertGreater(len(home), len(fans) / 3)
+        self.assertGreater(len(away), 0)
+        self.assertLess(len(away), len(home))
+        plain = self._crowd()
+        self.assertFalse([f for f in plain if f["shirt"] in (self.home["primary"], self.home["secondary"])])
+
+    def test_the_crowd_fills_the_lower_deck_the_upper_deck_and_the_bleachers(self):
+        svg = _field_svg(self.rules, home=self.home, away=self.away)
+        fans = game_field.park_drawing(self.rules, home=self.home, away=self.away)["stands"]["crowd"]
+        tile = _pattern(svg, "crowd")
+        self.assertGreaterEqual(tile.count("<circle"), len(fans))
+        self.assertEqual(svg.count('stroke="url(#crowd)"'), 3)
 
 
 class InfieldTest(SimpleTestCase):

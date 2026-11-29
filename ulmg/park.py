@@ -17,7 +17,11 @@ from DEFAULT_RULES, the generic park. load_park_dimensions writes them from
 data/parks/dimensions.json, keyed by MLB venue id.
 
     distances_ft and wall_ft: lf_line, left_center, center, right_center, rf_line, in feet
-    foul_ft: feet of foul ground outside each foul line
+    foul_ft: feet of foul ground outside each foul line, for a park with no traced foul ground
+    foul_line_ft: foul ground traced from a stadium diagram, as {"third": [...], "first": [...]}.
+        Each side is [feet down the line from home, feet of foul ground out from the line]
+        pairs, from home (0) out to the pole. Empty means foul ground is foul_ft wide.
+    backstop_ft: feet from home plate straight back to the backstop
     fence_ft: the wall traced from a stadium diagram, as [degrees, feet] pairs
         from the left-field line (-45) to the right-field line (45), in order.
         Empty means the wall is drawn from distances_ft alone. The file's fences
@@ -62,6 +66,8 @@ DEFAULT_RULES = {
         "rf_line": 8,
     },
     "foul_ft": 52,
+    "foul_line_ft": {},
+    "backstop_ft": 60,
     "fence_ft": [],
     "surface": "grass",
     "roof": "open",
@@ -126,6 +132,12 @@ def clean_rules(stored):
     fence = _fence(stored.get("fence_ft"))
     if fence is not None:
         merged["fence_ft"] = fence
+    foul_lines = _foul_lines(stored.get("foul_line_ft"))
+    if foul_lines is not None:
+        merged["foul_line_ft"] = foul_lines
+    backstop = _positive(stored.get("backstop_ft"))
+    if backstop is not None:
+        merged["backstop_ft"] = backstop
     if stored.get("surface") in SURFACES:
         merged["surface"] = stored["surface"]
     if stored.get("roof") in ROOFS:
@@ -149,7 +161,7 @@ def rule_problems(stored):
         for point, value in points.items():
             if cleaned[key].get(point) != value:
                 problems.append(f"{key}.{point}")
-    for key in ("foul_ft", "fence_ft", "surface", "roof", "ground_rules"):
+    for key in ("foul_ft", "foul_line_ft", "backstop_ft", "fence_ft", "surface", "roof", "ground_rules"):
         if key in stored and cleaned[key] != stored[key]:
             problems.append(key)
     return problems
@@ -163,7 +175,7 @@ def dimension_file(path=None):
     return payload
 
 
-RULE_KEYS = ("distances_ft", "wall_ft", "foul_ft", "fence_ft", "surface", "roof", "ground_rules")
+RULE_KEYS = ("distances_ft", "wall_ft", "foul_ft", "foul_line_ft", "backstop_ft", "fence_ft", "surface", "roof", "ground_rules")
 
 
 def load_dimensions(parks, dry_run=False):
@@ -268,3 +280,28 @@ def _fence(stored):
     if (fence[0][0], fence[-1][0]) != FENCE_DEGREES:
         return None
     return fence
+
+
+def _foul_lines(stored):
+    """Traced foul ground for both lines, or None unless each side runs out from home in order with no negative widths."""
+    if not isinstance(stored, dict) or set(stored) != {"third", "first"}:
+        return None
+    lines = {}
+    for side in ("third", "first"):
+        pairs = stored[side]
+        if not isinstance(pairs, list) or len(pairs) < 2:
+            return None
+        cleaned = []
+        for pair in pairs:
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                return None
+            along, out = pair
+            if any(isinstance(n, bool) or not isinstance(n, (int, float)) for n in (along, out)) or along < 0 or out < 0:
+                return None
+            if cleaned and along <= cleaned[-1][0]:
+                return None
+            cleaned.append([along, out])
+        if cleaned[0][0] != 0:
+            return None
+        lines[side] = cleaned
+    return lines
