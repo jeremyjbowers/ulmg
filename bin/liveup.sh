@@ -8,6 +8,7 @@ do
     date +"%H:%M:%S"
 
     # Paused for the offseason. Uncomment to resume hourly roster and stat updates.
+    # The same command is the disabled admin job "Hourly live update".
     # time django-admin live_update
 
     # end time
