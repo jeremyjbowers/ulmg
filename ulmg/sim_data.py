@@ -96,6 +96,8 @@ KEPT_MODELS = [
     models.Owner,
     models.MagicLinkToken,
     models.Team,
+    # Each club's palette.
+    models.TeamColor,
     models.Venue,
     models.Player,
     models.Card,
