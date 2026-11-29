@@ -1,0 +1,62 @@
+{# ABOUTME: The computer manager: bullpen usage, and how often it pinch-hits, replaces a fielder, steals and takes an extra base. #}
+{# ABOUTME: Anyone can read it. The owner and the commissioner set the notches and save. #}
+{% extends "base.html" %}
+
+{% block content %}
+{% include 'includes/team_topper.html' %}
+{% include "includes/team_tabs.html" with team_tab="game" %}
+{% include "includes/game_tabs.html" with game_section="computer" %}
+
+<div>
+    <h2 class="text-lg font-bold mb-4">Computer</h2>
+    {% include 'includes/plan_errors.html' %}
+
+    {% if not is_open %}
+    <p class="plan-closed text-sm">{{ closed_message }}</p>
+    {% else %}
+    <form method="post" class="space-y-4 text-sm" data-computer>
+        {% csrf_token %}
+        <fieldset>
+            <legend class="font-bold mb-1">Bullpen usage</legend>
+            {% if can_edit %}
+            <div data-bullpen-logic>
+                <div class="flex flex-wrap gap-1">
+                    {% for choice in bullpen_logics %}
+                    <button type="button" data-bullpen-choice="{{ choice.value }}" data-note="{{ choice.note }}"{% if choice.rules_json %} data-rules="{{ choice.rules_json }}"{% endif %} class="bullpen-choice border border-gray-400 px-2 py-1{% if choice.checked %} is-selected bg-gray-800 text-white{% endif %}">{{ choice.label }}</button>
+                    {% endfor %}
+                </div>
+                <input type="hidden" name="bullpen_logic" value="{{ bullpen_logic }}">
+                <p class="bullpen-logic-note text-xs text-gray-600 mt-2">{{ bullpen_logic_note }}</p>
+                <div data-bullpen-advanced class="mt-3 space-y-3 border border-gray-300 p-2{% if bullpen_logic != 'advanced' %} hidden{% endif %}">
+                    <p class="text-xs text-gray-600">The shortcuts fill these in. A pitcher in SIRP still leaves after 1.2 innings, and he can pitch on consecutive days. A pitcher in MIRP still stays up to his outing, at most 3 innings.</p>
+                    {% for field in adv_fields %}
+                    <div data-adv-field="{{ field.name }}"{% if field.show %} data-adv-show="{{ field.show }}"{% endif %}{% if field.hidden %} class="hidden"{% endif %}>
+                        <p class="text-xs font-bold mb-1">{{ field.legend }}</p>
+                        <div class="flex flex-wrap gap-1">
+                            {% for choice in field.choices %}
+                            <button type="button" data-adv-choice="{{ choice.value }}" class="bullpen-choice border border-gray-400 px-2 py-1{% if choice.selected %} is-selected bg-gray-800 text-white{% endif %}">{{ choice.label }}</button>
+                            {% endfor %}
+                        </div>
+                        {% if field.hint %}<p class="text-xs text-gray-600 mt-1">{{ field.hint }}</p>{% endif %}
+                        <input type="hidden" name="{{ field.name }}" value="{{ field.value }}">
+                    </div>
+                    {% endfor %}
+                    <p class="text-xs text-gray-600">Every other spot uses the other column.</p>
+                </div>
+            </div>
+            {% else %}
+            <p class="bullpen-logic">Bullpen usage: {{ bullpen_logic_label }}</p>
+            <p class="text-xs text-gray-600">{{ bullpen_logic_note }}</p>
+            {% endif %}
+        </fieldset>
+        {% for rate in rates %}
+        {% include "includes/tendency_field.html" with legend=rate.legend name=rate.name value=rate.value label=rate.label note=rate.note choices=rate.choices %}
+        {% endfor %}
+        {% if can_edit %}
+        <button type="submit" class="bg-gray-800 text-white rounded px-4 py-2 font-bold">Save computer manager</button>
+        {% endif %}
+    </form>
+    {% if can_edit %}{% include "includes/card_board_script.html" %}{% endif %}
+    {% endif %}
+</div>
+{% endblock %}

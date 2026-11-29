@@ -151,6 +151,7 @@ class ScheduleViewsTestCase(TestCase):
         self.assertLess(schedule_page.index(">Schedule<"), schedule_page.index(">Lineups<"))
         self.assertLess(schedule_page.index(">Lineups<"), schedule_page.index(">Rotation<"))
         self.assertLess(schedule_page.index(">Rotation<"), schedule_page.index(">Bullpen<"))
+        self.assertLess(schedule_page.index(">Bullpen</a>"), schedule_page.index(">Computer</a>"))
         self.assertNotIn(">Up next<", schedule_page)
         self.assertNotIn(">Results<", schedule_page)
 

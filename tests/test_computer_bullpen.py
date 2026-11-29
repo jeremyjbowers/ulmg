@@ -500,34 +500,59 @@ class StealTestCase(ComputerGameTestCase):
     def bottom_of_the_first(self, log):
         return self.step_until(log, lambda p: p.state["half"] == "bottom" and p.state["outs"] == 0 and p.state["bases"].get("first"))
 
-    def test_the_home_computer_steals_with_an_attempt_rate_of_one(self):
-        models.Card.objects.filter(player=self.home.hitters[0]).update(steal_attempt_rate=1.0)
-        log = self.open()
-        self.bottom_of_the_first(log)
-        log = self.step(log)
-        decision = self.steal_decisions(log)[0]
-        self.assertTrue(decision.computer)
-        self.assertEqual(decision.side, HOME)
-        self.assertTrue(decision.payload["called"])
-        self.assertEqual(decision.payload["runner"], self.home.hitters[0].id)
-        call = gf.events(log, Event.CALL)[-1]
-        self.assertEqual((call.side, call.computer, call.payload["call"]), (HOME, True, "steal"))
-        pa = gf.events(log, Event.PLATE_APPEARANCE)[-1]
-        self.assertEqual(pa.payload["inputs"]["call"], "steal")
-        self.assertGreater(pa.sequence, call.sequence)
+    def home_plan(self):
+        return models.HalfPlan.objects.get(team=self.home.team, season=gf.SEASON, half=1)
 
-    def test_the_home_computer_holds_the_runner_with_an_attempt_rate_of_zero(self):
+    def test_the_home_computer_uses_the_league_rate_and_ignores_a_low_card_rate(self):
         models.Card.objects.filter(player=self.home.hitters[0]).update(steal_attempt_rate=0.0)
         log = self.open()
         self.bottom_of_the_first(log)
         log = self.step(log)
         decision = self.steal_decisions(log)[0]
-        self.assertFalse(decision.payload["called"])
-        self.assertIn("holds", decision.text)
-        self.assertFalse(gf.events(log, Event.CALL))
-        self.assertIsNone(gf.events(log, Event.PLATE_APPEARANCE)[-1].payload["inputs"]["call"])
+        rate = computer_manager.steal_attempt_rate(models.HalfPlan.AVERAGE)
+        self.assertTrue(decision.computer)
+        self.assertEqual(decision.side, HOME)
+        self.assertEqual(decision.payload["runner"], self.home.hitters[0].id)
+        self.assertEqual(decision.payload["setting"], models.HalfPlan.AVERAGE)
+        self.assertAlmostEqual(decision.payload["rate"], rate)
+        self.assertEqual(decision.payload["draw"], random.Random(decision.seed).random())
+        self.assertEqual(decision.payload["called"], decision.payload["draw"] < rate)
+        self.assertIn("average", decision.text)
+        pa = gf.events(log, Event.PLATE_APPEARANCE)[-1]
+        self.assertEqual(pa.payload["inputs"]["call"], "steal" if decision.payload["called"] else None)
+        home = pa.payload["inputs"]["manager"]["home"]
+        self.assertEqual(home["steal_rate"], models.HalfPlan.AVERAGE)
+        self.assertAlmostEqual(home["steal_attempt_rate"], rate)
+        self.assertEqual(home["pinch_rate"], models.HalfPlan.AVERAGE)
+        self.assertEqual(home["defense_rate"], models.HalfPlan.AVERAGE)
+        self.assertEqual(home["extra_base_rate"], models.HalfPlan.AVERAGE)
+        self.assertEqual(pa.payload["inputs"]["manager"]["away"]["steal_rate"], models.HalfPlan.AVERAGE)
+        self.assertEqual(sim_game.replay(gf.events(log)), gf.refresh(log).state)
 
-    def test_the_steal_call_is_a_logged_draw_against_the_attempt_rate(self):
+    def test_a_more_aggressive_notch_raises_the_rate_the_computer_rolls(self):
+        plan = self.home_plan()
+        plan.steal_rate = models.HalfPlan.MUCH_MORE
+        plan.pinch_rate = models.HalfPlan.MUCH_LESS
+        plan.defense_rate = models.HalfPlan.BIT_MORE
+        plan.extra_base_rate = models.HalfPlan.LESS
+        plan.save(update_fields=["steal_rate", "pinch_rate", "defense_rate", "extra_base_rate"])
+        models.Card.objects.filter(player=self.home.hitters[0]).update(steal_attempt_rate=0.0)
+        log = self.open()
+        self.bottom_of_the_first(log)
+        log = self.step(log)
+        decision = self.steal_decisions(log)[0]
+        rate = computer_manager.steal_attempt_rate(models.HalfPlan.MUCH_MORE)
+        self.assertEqual(decision.payload["setting"], models.HalfPlan.MUCH_MORE)
+        self.assertAlmostEqual(decision.payload["rate"], rate)
+        self.assertGreater(rate, computer_manager.LEAGUE_STEAL_ATTEMPT_RATE)
+        self.assertEqual(decision.payload["called"], decision.payload["draw"] < rate)
+        home = gf.events(log, Event.PLATE_APPEARANCE)[-1].payload["inputs"]["manager"]["home"]
+        self.assertEqual(home["pinch_rate"], models.HalfPlan.MUCH_LESS)
+        self.assertEqual(home["defense_rate"], models.HalfPlan.BIT_MORE)
+        self.assertEqual(home["extra_base_rate"], models.HalfPlan.LESS)
+        self.assertAlmostEqual(home["steal_attempt_rate"], rate)
+
+    def test_the_steal_call_is_a_logged_draw_against_the_league_rate(self):
         models.Card.objects.filter(player=self.home.hitters[0]).update(steal_attempt_rate=0.5)
         gf.set_rates(self.home.hitters[1:], SINGLE_RATES)
         gf.set_rates(self.home.hitters[2:], gf.STRIKEOUT_RATES)
@@ -535,9 +560,11 @@ class StealTestCase(ComputerGameTestCase):
         self.bottom_of_the_first(log)
         log = self.step(log)
         decision = self.steal_decisions(log)[0]
-        self.assertEqual(decision.payload["rate"], 0.5)
+        rate = computer_manager.LEAGUE_STEAL_ATTEMPT_RATE
+        self.assertAlmostEqual(decision.payload["rate"], rate)
+        self.assertNotAlmostEqual(decision.payload["rate"], 0.5)
         self.assertEqual(decision.payload["draw"], random.Random(decision.seed).random())
-        self.assertEqual(decision.payload["called"], decision.payload["draw"] < 0.5)
+        self.assertEqual(decision.payload["called"], decision.payload["draw"] < rate)
         pa = gf.events(log, Event.PLATE_APPEARANCE)[-1]
         self.assertEqual(pa.payload["inputs"]["call"], "steal" if decision.payload["called"] else None)
 
@@ -549,31 +576,39 @@ class StealTestCase(ComputerGameTestCase):
         log = self.open()
         self.step_until(log, lambda p: p.state["inning"] == 2 and p.state["half"] == "top")
         rolls = self.steal_decisions(log)
-        self.assertEqual([(e.payload["runner"], e.payload["called"]) for e in rolls], [(leadoff.id, False)])
+        self.assertEqual([e.payload["runner"] for e in rolls], [leadoff.id])
+        self.assertEqual(rolls[0].payload["called"], rolls[0].payload["draw"] < rolls[0].payload["rate"])
         held = [
             e
             for e in gf.events(log, Event.PLATE_APPEARANCE)
             if e.payload["batting"] == HOME and e.payload["before"]["bases"].get("first") == str(leadoff.id)
             and computer_manager.is_steal_situation(e.payload["before"]["bases"], e.payload["before"]["outs"])
         ]
-        self.assertEqual(len(held), 2, "two plate appearances in a steal situation during one stay on first")
+        if not rolls[0].payload["called"]:
+            self.assertEqual(len(held), 2, "two plate appearances in a steal situation during one stay on first")
 
         log = gf.refresh(self.step_until(log, lambda p: p.state["inning"] == 7).log)
         rolls = self.steal_decisions(log)
-        self.assertEqual(len(rolls), 2)
-        self.assertEqual([e.payload["runner"] for e in rolls], [leadoff.id, leadoff.id])
-        self.assertEqual(steal_stays(log, HOME), [(leadoff.id, 1), (leadoff.id, 6)])
+        stays = steal_stays(log, HOME)
+        self.assertEqual(len(rolls), len(stays))
+        self.assertEqual([e.payload["runner"] for e in rolls], [runner for runner, _inning in stays])
+        if not rolls[0].payload["called"]:
+            self.assertEqual(stays, [(leadoff.id, 1), (leadoff.id, 6)])
         self.assertEqual(sim_game.replay(gf.events(log)), gf.refresh(log).state)
 
     def test_the_visitors_computer_steals_too(self):
         gf.set_rates([self.road.hitters[0]], SINGLE_RATES)
-        models.Card.objects.filter(player=self.road.hitters[0]).update(steal_attempt_rate=1.0)
+        models.Card.objects.filter(player=self.road.hitters[0]).update(steal_attempt_rate=0.0)
         log = self.open(self.tester, seats=(HOME,))
         self.step(log, self.tester)
         log = self.step(log, self.tester)
         decision = self.steal_decisions(log)[0]
         self.assertEqual(decision.side, AWAY)
-        self.assertEqual(gf.events(log, Event.PLATE_APPEARANCE)[-1].payload["inputs"]["call"], "steal")
+        self.assertAlmostEqual(decision.payload["rate"], computer_manager.LEAGUE_STEAL_ATTEMPT_RATE)
+        self.assertEqual(
+            gf.events(log, Event.PLATE_APPEARANCE)[-1].payload["inputs"]["call"],
+            "steal" if decision.payload["called"] else None,
+        )
 
     def test_a_human_batting_side_is_never_given_a_computer_steal(self):
         gf.set_rates([self.road.hitters[0]], SINGLE_RATES)
@@ -590,18 +625,22 @@ class NoIntentionalWalkTestCase(ComputerGameTestCase):
         everyone = self.road.hitters + self.road.bench + self.home.hitters + self.home.bench
         gf.set_rates(everyone, gf.HITTER_RATES)
         for hitter in everyone:
-            models.Card.objects.filter(player=hitter).update(steal_attempt_rate=0.3)
+            models.Card.objects.filter(player=hitter).update(steal_attempt_rate=0.0)
         log = gf.play_out(self.open(), self.manager, self.next_seed)
         self.assertEqual(log.state["status"], "final")
         outcomes = {e.payload["result"]["outcome"] for e in gf.events(log, Event.PLATE_APPEARANCE)}
         self.assertNotIn("intentional_walk", outcomes)
         computer_calls = [e for e in gf.events(log, Event.CALL) if e.computer]
+        steals = [e for e in gf.events(log, Event.DECISION) if e.payload.get("need") == "steal"]
         self.assertTrue(all(e.payload["call"] == "steal" for e in computer_calls))
-        self.assertTrue(computer_calls, "a .300 attempt rate steals at least once in a game")
+        self.assertTrue(steals, "a game with runners on first rolls the league steal rate")
+        self.assertTrue(all(e.payload["setting"] == "average" for e in steals))
+        self.assertTrue(
+            all(abs(e.payload["rate"] - computer_manager.LEAGUE_STEAL_ATTEMPT_RATE) < 1e-9 for e in steals)
+        )
         self.assertEqual(sim_game.replay(gf.events(log)), log.state)
 
         # One logged steal decision for each home stay on first that reaches a steal situation, and no others.
-        steals = [e for e in gf.events(log, Event.DECISION) if e.payload.get("need") == "steal"]
         self.assertEqual(len(steals), len(steal_stays(log, HOME)))
         self.assertTrue(all(e.side == HOME for e in steals))
         self.assertEqual(len(computer_calls), sum(1 for e in steals if e.payload["called"]))

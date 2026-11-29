@@ -708,6 +708,31 @@ def bullpen_logic_errors(bullpen_logic):
     return _choice_errors(bullpen_logic, models.HalfPlan.BULLPEN_LOGIC_CHOICES, "bullpen logic")
 
 
+# The computer page's four rates, and the words an error uses for each.
+MANAGER_RATES = (
+    ("pinch_rate", "pinch-hitting rate"),
+    ("defense_rate", "defensive-substitution rate"),
+    ("steal_rate", "steal rate"),
+    ("extra_base_rate", "extra-base rate"),
+)
+
+
+def tendency_errors(name, value):
+    """An unknown notch is refused. None keeps the plan's rate."""
+    labels = dict(MANAGER_RATES)
+    if name not in labels:
+        return []
+    return _choice_errors(value, models.HalfPlan.TENDENCY_CHOICES, labels[name])
+
+
+def _assign_tendencies(plan, rates):
+    """Write the notches that were sent. None keeps the plan's."""
+    for name, _label in MANAGER_RATES:
+        value = rates.get(name)
+        if value is not None:
+            setattr(plan, name, value)
+
+
 def bullpen_rules_errors(bullpen_logic, bullpen_rules):
     """Advanced usage has to name rules the computer can follow. A shortcut ignores them."""
     if bullpen_logic != models.HalfPlan.ADVANCED_PEN:
@@ -915,15 +940,16 @@ def save_plan(
     plan, *, rotation, closer, sirp, mirp, bench, lineup_vs_lhp, lineup_vs_rhp,
     pinch_vs_rhp, pinch_vs_lhp, defensive_replacements,
     starter_hook=None, bullpen_logic=None, starter_hooks=None, bullpen_rules=None,
+    pinch_rate=None, defense_rate=None, steal_rate=None, extra_base_rate=None,
 ):
     """
     Save a half plan's rotation, bullpen, bench, pinch-hitter lists,
-    defensive replacements, lineup cards, starter hook and bullpen usage,
-    re-run auto-fill and set swingman designations. A starter_hook,
-    starter_hooks or bullpen_logic of None keeps the plan's. A shortcut
-    clears advanced rules. A starter who leaves the rotation loses his own
-    hook. Nothing is saved when a rule is broken or a day has no legal
-    starter. Returns warnings to show.
+    defensive replacements, lineup cards, starter hook, bullpen usage and
+    the computer manager's rates, re-run auto-fill and set swingman
+    designations. A starter_hook, starter_hooks, bullpen_logic or rate of
+    None keeps the plan's. A shortcut clears advanced rules. A starter who
+    leaves the rotation loses his own hook. Nothing is saved when a rule is
+    broken or a day has no legal starter. Returns warnings to show.
     """
     if not is_open(plan.half):
         raise PlanError([closed_message(plan.half)])
@@ -945,6 +971,10 @@ def save_plan(
         + starter_hooks_errors(starter_hooks, [p.id for p in fields["rotation"]])
         + bullpen_logic_errors(bullpen_logic)
         + bullpen_rules_errors(bullpen_logic, bullpen_rules)
+        + tendency_errors("pinch_rate", pinch_rate)
+        + tendency_errors("defense_rate", defense_rate)
+        + tendency_errors("steal_rate", steal_rate)
+        + tendency_errors("extra_base_rate", extra_base_rate)
     )
     if errors:
         raise PlanError(errors)
@@ -966,10 +996,48 @@ def save_plan(
             plan.starter_hook = starter_hook
         plan.starter_hooks = _kept_starter_hooks(plan, plan.rotation, starter_hooks)
         _assign_bullpen_logic(plan, bullpen_logic, bullpen_rules)
+        _assign_tendencies(plan, {
+            "pinch_rate": pinch_rate,
+            "defense_rate": defense_rate,
+            "steal_rate": steal_rate,
+            "extra_base_rate": extra_base_rate,
+        })
         plan.save()
         _release_blanks(plan)
         _refill(plan, rosters)
         return _designate(plan, previous)
+
+
+def save_manager(
+    plan, *, bullpen_logic, bullpen_rules=None,
+    pinch_rate=None, defense_rate=None, steal_rate=None, extra_base_rate=None,
+):
+    """
+    Save the computer manager's bullpen usage and its four rates. The
+    bullpen's roles, the lineups and the rotation stay as they are. A rate
+    of None keeps the plan's. A shortcut clears advanced rules.
+    """
+    if not is_open(plan.half):
+        raise PlanError([closed_message(plan.half)])
+    rates = {
+        "pinch_rate": pinch_rate,
+        "defense_rate": defense_rate,
+        "steal_rate": steal_rate,
+        "extra_base_rate": extra_base_rate,
+    }
+    errors = (
+        bullpen_logic_errors(bullpen_logic)
+        + bullpen_rules_errors(bullpen_logic, bullpen_rules)
+    )
+    for name, _label in MANAGER_RATES:
+        errors += tendency_errors(name, rates[name])
+    if errors:
+        raise PlanError(errors)
+    with transaction.atomic():
+        _assign_bullpen_logic(plan, bullpen_logic, bullpen_rules)
+        _assign_tendencies(plan, rates)
+        plan.save()
+    return []
 
 
 def fill_plan(
@@ -1375,6 +1443,10 @@ class PlanBook:
             "starter_hook": resolved_starter_hook(plan, starter),
             "bullpen_logic": plan.bullpen_logic if plan else models.HalfPlan.TRADITIONAL_PEN,
             "bullpen_rules": (plan.bullpen_rules or {}) if plan else {},
+            "pinch_rate": plan.pinch_rate if plan else models.HalfPlan.AVERAGE,
+            "defense_rate": plan.defense_rate if plan else models.HalfPlan.AVERAGE,
+            "steal_rate": plan.steal_rate if plan else models.HalfPlan.AVERAGE,
+            "extra_base_rate": plan.extra_base_rate if plan else models.HalfPlan.AVERAGE,
         }
 
     def opened_side(self, sheet, opponent_sheet, team):
@@ -1405,6 +1477,10 @@ class PlanBook:
             "starter_hook": sheet.get("starter_hook", models.HalfPlan.NORMAL_HOOK),
             "bullpen_logic": sheet.get("bullpen_logic", models.HalfPlan.TRADITIONAL_PEN),
             "bullpen_rules": sheet.get("bullpen_rules") or {},
+            "pinch_rate": sheet.get("pinch_rate", models.HalfPlan.AVERAGE),
+            "defense_rate": sheet.get("defense_rate", models.HalfPlan.AVERAGE),
+            "steal_rate": sheet.get("steal_rate", models.HalfPlan.AVERAGE),
+            "extra_base_rate": sheet.get("extra_base_rate", models.HalfPlan.AVERAGE),
         }
 
     def sheet(self, game):
@@ -1423,7 +1499,7 @@ class PlanBook:
 
 
 def game_sheet(game):
-    """Both teams' starters, lineups, bench, pinch hitters, defensive replacements and bullpen, frozen once the game opens."""
+    """Both teams' starters, lineups, bench, pinch hitters, defensive replacements, bullpen and computer-manager rates, frozen once the game opens."""
     slot = game.series.slot
     book = PlanBook(slot.season, slot.half, teams=[game.series.home_team, game.series.road_team])
     return book.sheet(game)
@@ -1448,6 +1524,10 @@ def _frozen_side(side):
         "starter_hook": side["starter_hook"],
         "bullpen_logic": side["bullpen_logic"],
         "bullpen_rules": side.get("bullpen_rules") or {},
+        "pinch_rate": side.get("pinch_rate", models.HalfPlan.AVERAGE),
+        "defense_rate": side.get("defense_rate", models.HalfPlan.AVERAGE),
+        "steal_rate": side.get("steal_rate", models.HalfPlan.AVERAGE),
+        "extra_base_rate": side.get("extra_base_rate", models.HalfPlan.AVERAGE),
     }
 
 

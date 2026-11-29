@@ -308,6 +308,12 @@ class StarterHookTestCase(TestCase):
         self.assertEqual(hooks, set(computer_manager.HOOK_RUNS))
         self.assertEqual(models.HalfPlan().starter_hook, models.HalfPlan.NORMAL_HOOK)
         self.assertEqual(models.HalfPlan().bullpen_logic, models.HalfPlan.TRADITIONAL_PEN)
+        self.assertEqual(
+            {value for value, _ in models.HalfPlan.TENDENCY_CHOICES},
+            set(computer_manager.TENDENCY_MULTIPLIERS),
+        )
+        for name in computer_manager.RATE_FIELDS:
+            self.assertEqual(getattr(models.HalfPlan(), name), models.HalfPlan.AVERAGE, name)
 
     def test_each_hook_pulls_at_its_share_of_the_fatigue_ceiling(self):
         reason = computer_manager.hook_reason
@@ -344,6 +350,49 @@ class StealTestCase(TestCase):
         self.assertFalse(computer_manager.calls_steal(0.0, draw=0.0))
         calls = sum(computer_manager.calls_steal(0.3, draw=i / 1000) for i in range(1000))
         self.assertEqual(calls, 300)
+
+    def test_the_notches_run_three_each_side_of_the_league_steal_rate(self):
+        league = (3617 + 961) / (25902 + 14929 + 2020)
+        self.assertAlmostEqual(computer_manager.LEAGUE_STEAL_ATTEMPT_RATE, league)
+        self.assertEqual(
+            [value for value, _label in models.HalfPlan.TENDENCY_CHOICES],
+            ["much_less", "less", "bit_less", "average", "bit_more", "more", "much_more"],
+        )
+        self.assertEqual(
+            [computer_manager.tendency_multiplier(value) for value, _label in models.HalfPlan.TENDENCY_CHOICES],
+            [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0],
+        )
+        self.assertAlmostEqual(computer_manager.steal_attempt_rate("average"), league)
+        self.assertAlmostEqual(computer_manager.steal_attempt_rate(None), league)
+        self.assertAlmostEqual(computer_manager.steal_attempt_rate("wild"), league)
+        self.assertAlmostEqual(computer_manager.steal_attempt_rate("much_less"), league * 0.25)
+        self.assertAlmostEqual(computer_manager.steal_attempt_rate("much_more"), league * 2)
+        self.assertLessEqual(computer_manager.steal_attempt_rate("much_more"), 1)
+
+    def test_each_rate_has_a_sentence_and_a_missing_sheet_is_average(self):
+        steal = computer_manager.describe_tendency("steal_rate", "average")
+        self.assertIn("11 percent", steal)
+        self.assertIn("2024 major-league rate", steal)
+        self.assertIn("second open", steal)
+        self.assertIn("0.25 times", computer_manager.describe_tendency("steal_rate", "much_less"))
+        self.assertIn("2 times", computer_manager.describe_tendency("steal_rate", "much_more"))
+        for kind, limit in (
+            ("pinch_rate", "only when a batter has to come out"),
+            ("defense_rate", "only when he has to come out"),
+            ("extra_base_rate", "from the runner's speed"),
+        ):
+            self.assertIn(limit, computer_manager.describe_tendency(kind, "average"))
+            self.assertIn("A bit more often", computer_manager.describe_tendency(kind, "bit_more"))
+        settings = computer_manager.manager_settings(None)
+        self.assertEqual(settings["steal_rate"], "average")
+        self.assertEqual(settings["pinch_rate"], "average")
+        self.assertEqual(settings["defense_rate"], "average")
+        self.assertEqual(settings["extra_base_rate"], "average")
+        self.assertAlmostEqual(settings["steal_attempt_rate"], computer_manager.LEAGUE_STEAL_ATTEMPT_RATE)
+        filed = computer_manager.manager_settings({"steal_rate": "more", "pinch_rate": "nope"})
+        self.assertEqual(filed["steal_rate"], "more")
+        self.assertEqual(filed["pinch_rate"], "average")
+        self.assertAlmostEqual(filed["steal_attempt_rate"], computer_manager.LEAGUE_STEAL_ATTEMPT_RATE * 1.5)
 
 
 class SimTesterTestCase(TestCase):

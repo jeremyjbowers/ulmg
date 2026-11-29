@@ -2503,6 +2503,10 @@ class HalfPlan(BaseModel):
     Advanced usage stores its own rules in bullpen_rules: when the closer
     comes in, which group pitches the high-leverage innings he doesn't, and
     how close the game has to be. A shortcut leaves bullpen_rules empty.
+    pinch_rate, defense_rate, steal_rate and extra_base_rate are how often
+    the computer pinch-hits, makes a defensive replacement, attempts a steal
+    and takes an extra base. Average is the league rate. The other notches
+    are more or less often than that.
     """
 
     QUICK_HOOK = "quick"
@@ -2529,6 +2533,24 @@ class HalfPlan(BaseModel):
         (ADVANCED_PEN, "Advanced"),
     )
 
+    # How often, against the league rate. Three notches each side of average.
+    MUCH_LESS = "much_less"
+    LESS = "less"
+    BIT_LESS = "bit_less"
+    AVERAGE = "average"
+    BIT_MORE = "bit_more"
+    MORE = "more"
+    MUCH_MORE = "much_more"
+    TENDENCY_CHOICES = (
+        (MUCH_LESS, "Much less"),
+        (LESS, "Less"),
+        (BIT_LESS, "A bit less"),
+        (AVERAGE, "Average"),
+        (BIT_MORE, "A bit more"),
+        (MORE, "More"),
+        (MUCH_MORE, "Much more"),
+    )
+
     team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name="half_plans")
     season = models.IntegerField()
     half = models.IntegerField()
@@ -2551,6 +2573,10 @@ class HalfPlan(BaseModel):
         max_length=12, choices=BULLPEN_LOGIC_CHOICES, default=TRADITIONAL_PEN
     )
     bullpen_rules = models.JSONField(default=dict, blank=True)
+    pinch_rate = models.CharField(max_length=12, choices=TENDENCY_CHOICES, default=AVERAGE)
+    defense_rate = models.CharField(max_length=12, choices=TENDENCY_CHOICES, default=AVERAGE)
+    steal_rate = models.CharField(max_length=12, choices=TENDENCY_CHOICES, default=AVERAGE)
+    extra_base_rate = models.CharField(max_length=12, choices=TENDENCY_CHOICES, default=AVERAGE)
 
     class Meta:
         ordering = ["season", "half", "team__abbreviation"]

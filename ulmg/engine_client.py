@@ -35,7 +35,7 @@ def start(fixture, seed):
     return _post("/start", {"fixture": fixture, "seed": seed})["state"]
 
 
-def step(state, seed, call=None, runners=None, league_spd=None):
+def step(state, seed, call=None, runners=None, league_spd=None, manager=None):
     """Resolve one plate appearance. Returns {"result": ..., "state": ...}.
 
     `call` is None for a normal plate appearance (the computer manager decides), "none" for
@@ -47,12 +47,19 @@ def step(state, seed, call=None, runners=None, league_spd=None):
     `runners` holds the ratings of the runners on base, keyed by "first", "second", "third":
     each is a Card.runner_rating(). `league_spd` is Card.league_spd(card season). Leave both
     None and every runner runs at the engine's league constants.
+
+    `manager` is both clubs' computer-manager rates, keyed "away" and "home". Each value is
+    computer_manager.manager_settings(). The steal call is already decided from the batting
+    club's steal rate. Pinch-hitting, defensive substitutions and taking an extra base are
+    passed so the engine can read them; it does not change a result from them yet.
     """
     payload = {"state": state, "call": call, "seed": seed}
     if runners is not None:
         payload["runners"] = runners
     if league_spd is not None:
         payload["league_spd"] = league_spd
+    if manager is not None:
+        payload["manager"] = manager
     return _post("/step", payload)
 
 

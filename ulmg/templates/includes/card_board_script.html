@@ -404,6 +404,22 @@
             }
             return;
         }
+        var tendencyButton = event.target.closest("button[data-tendency-choice]");
+        if (tendencyButton) {
+            event.preventDefault();
+            var tendencyGroup = tendencyButton.closest("[data-tendency]");
+            tendencyGroup.querySelectorAll("button[data-tendency-choice]").forEach(function (button) {
+                var on = button === tendencyButton;
+                button.classList.toggle("is-selected", on);
+                button.classList.toggle("bg-gray-800", on);
+                button.classList.toggle("text-white", on);
+            });
+            var tendencyInput = tendencyGroup.querySelector("input");
+            if (tendencyInput) tendencyInput.value = tendencyButton.dataset.tendencyChoice;
+            var tendencyNote = tendencyGroup.querySelector(".tendency-note");
+            if (tendencyNote) tendencyNote.textContent = tendencyButton.dataset.note || "";
+            return;
+        }
         var usageButton = event.target.closest("button[data-bullpen-choice]");
         if (usageButton) {
             event.preventDefault();
