@@ -26,8 +26,8 @@ def _missing(count):
 
 class Command(BaseCommand):
     help = (
-        "Load Statcast sprint speed onto each 1-mlb hitting line. "
-        "Run after FanGraphs stats. Cards combine it with FanGraphs BsR."
+        "Load Statcast sprint speed onto each 1-mlb hitting line after FanGraphs stats are in (cards combine it with BsR). "
+        "Optional arguments, in order: --year, --min, --file, --dry-run."
     )
 
     def add_arguments(self, parser):

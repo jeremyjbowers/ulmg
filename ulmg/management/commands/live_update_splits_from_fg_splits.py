@@ -41,7 +41,10 @@ class Command(BaseCommand):
         FanGraphs id, then 'xMLBAMID' when a row carries it.
     """
 
-    help = 'Store a season of FanGraphs platoon splits on 1-mlb PlayerStatSeason records'
+    help = (
+        "Store a season of FanGraphs platoon splits on 1-mlb stat lines. "
+        "Optional arguments, in order: --season, --dir, --dry-run."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

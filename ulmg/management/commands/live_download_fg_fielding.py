@@ -12,7 +12,10 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
 class Command(BaseCommand):
-    help = 'Download a season of the FanGraphs fielding leaderboard and save both locally and to S3'
+    help = (
+        "Download a season of the FanGraphs fielding leaderboard and save it locally and to S3. "
+        "Optional arguments, in order: --season, --local-only."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

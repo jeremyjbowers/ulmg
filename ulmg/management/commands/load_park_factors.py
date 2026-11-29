@@ -9,7 +9,10 @@ from ulmg.park_factors import fetch_parks, load_parks, rows_from_file
 
 
 class Command(BaseCommand):
-    help = "Load Statcast park factors into each MLB venue. 100 is average. A 3-year roll is the default."
+    help = (
+        "Load Statcast park factors into each MLB venue (100 is average; a 3-year roll is the default). "
+        "Optional arguments, in order: --year, --rolling, --file, --dry-run."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

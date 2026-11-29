@@ -14,6 +14,12 @@ class Command(BaseCommand):
     also lets us assign picks years in advance (helpful for trades).
     """
 
+    help = (
+        "Write pick order onto existing picks for one draft. "
+        "Arguments, in order: year, season, draft_type (open or aa), then an optional path "
+        "(default data/ulmg/{year}-{season}-{draft_type}-order.txt)."
+    )
+
     def add_arguments(self, parser):
         parser.add_argument("year", type=str)
         parser.add_argument("season", type=str)

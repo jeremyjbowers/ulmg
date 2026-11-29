@@ -7,8 +7,8 @@ from ulmg import models, utils
 
 class Command(BaseCommand):
     help = (
-        "Evaluate data/rosters/untracked_players.json to find existing Player rows "
-        "without mlbam_id, report likely matches, and optionally apply updates/create."
+        "Match data/rosters/untracked_players.json to players missing an MLB id and report the likely hits. "
+        "Optional arguments, in order: --apply, --min-score, --limit."
     )
 
     def add_arguments(self, parser):

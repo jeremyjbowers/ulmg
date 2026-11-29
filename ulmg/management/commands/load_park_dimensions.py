@@ -7,7 +7,10 @@ from ulmg import park
 
 
 class Command(BaseCommand):
-    help = "Write each park's dimensions from data/parks/dimensions.json onto the venue with its MLB venue id."
+    help = (
+        "Write park dimensions from data/parks/dimensions.json onto the venue with that MLB id. "
+        "Optional arguments, in order: --file, --dry-run."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

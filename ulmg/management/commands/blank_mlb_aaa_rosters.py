@@ -7,7 +7,10 @@ from ulmg import models, utils
 
 
 class Command(BaseCommand):
-    help = "Blank MLB and AAA roster flags for all players (Player and PlayerStatSeason)."
+    help = (
+        "Blank MLB and AAA roster flags on players and on the current season's stat lines. "
+        "Optional argument: --dry-run."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

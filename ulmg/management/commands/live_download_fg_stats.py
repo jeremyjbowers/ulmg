@@ -22,7 +22,10 @@ from ulmg import models, utils
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 class Command(BaseCommand):
-    help = 'Download current season FanGraphs stats data and save both locally and to S3'
+    help = (
+        "Download the current season's FanGraphs stats and save them locally and to S3. "
+        "Optional argument: --local-only."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

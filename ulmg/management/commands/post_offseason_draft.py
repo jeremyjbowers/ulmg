@@ -14,6 +14,8 @@ from ulmg import models
 
 
 class Command(BaseCommand):
+    help = "Clear roster flags after the offseason draft. Takes no arguments."
+
     def reset_rosters(self):
         print(".... resetting rosters")
         # Reset Player model roster statuses that are still there

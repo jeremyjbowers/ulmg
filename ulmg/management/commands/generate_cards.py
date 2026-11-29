@@ -6,7 +6,10 @@ from ulmg import cards, league, models
 
 
 class Command(BaseCommand):
-    help = "Generate engine cards from a season of MLB stats (defaults to the year before the league season)"
+    help = (
+        "Generate engine cards from a season of MLB stats (default: the year before the league season). "
+        "Optional arguments, in order: --season, --dry-run, --only-without-platoon-line."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

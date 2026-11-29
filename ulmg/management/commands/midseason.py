@@ -10,9 +10,8 @@ from ulmg.views.api import update_player_stat_season_roster
 
 class Command(BaseCommand):
     help = (
-        "Run AFTER the midseason Open Draft. Clears MLB/AAA rosters, promotes "
-        "1H protections to MLB, and places midseason Open picks on MLB with "
-        "is_ulmg_2h_draft."
+        "Run after the midseason Open Draft: clear MLB and AAA rosters, promote 1H protections, and place Open picks on MLB. "
+        "Optional argument: --dry-run."
     )
 
     def add_arguments(self, parser):

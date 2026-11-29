@@ -9,7 +9,10 @@ from ulmg import utils
 
 
 class Command(BaseCommand):
-    help = 'Load defensive ratings from CSV files to PlayerStatSeason records (MLB seasons only)'
+    help = (
+        "Load Strat defensive ratings from CSV onto MLB PlayerStatSeason rows. "
+        "Optional arguments, in order: --year, --all-years, --output-file."
+    )
 
     def is_batter(self, batter_dict):
         """Check if the row represents a batter."""

@@ -17,7 +17,10 @@ logger = logging.getLogger(__name__)
 
 
 class Command(BaseCommand):
-    help = 'Load MLB stats for players with mlbam_id using python-mlb-statsapi'
+    help = (
+        "Load MLB stats for players with an mlbam id. "
+        "Optional arguments, in order: --season, --player-id, --limit, --dry-run."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

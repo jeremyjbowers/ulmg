@@ -10,9 +10,8 @@ from ulmg import draft_history
 
 class Command(BaseCommand):
     help = (
-        "Load the 2012-2018 draft history. "
-        "A pick already stored for that slot is left as it is. "
-        "Pass --replace to reload the drafts in the file."
+        "Load the 2012-2018 draft history, leaving a pick that is already stored for that slot. "
+        "Optional arguments, in order: --file, --dry-run, --replace."
     )
 
     def add_arguments(self, parser):

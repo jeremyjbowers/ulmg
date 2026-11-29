@@ -1,6 +1,7 @@
 # ABOUTME: Finds the admin jobs that are due and runs them one at a time.
 # ABOUTME: Records a truncated log for each run and drops logs older than a week.
 
+import functools
 import logging
 import shlex
 import traceback
@@ -8,7 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import timedelta
 from io import StringIO
 
-from django.core.management import call_command, get_commands
+from django.core.management import call_command, get_commands, load_command_class
 from django.db import transaction
 from django.utils import timezone
 
@@ -27,6 +28,16 @@ STALE_MESSAGE = "Stopped: this run was still marked running when its time limit 
 def available_commands():
     """Management commands the admin can schedule. The dispatcher is left out."""
     return sorted(name for name in get_commands() if name != DISPATCHER_COMMAND)
+
+
+@functools.lru_cache(maxsize=None)
+def command_help(name):
+    """Short help from the command class. Empty when Command.help is blank."""
+    app_name = get_commands().get(name)
+    if not app_name:
+        return ""
+    command = load_command_class(app_name, name)
+    return str(getattr(command, "help", "") or "").strip()
 
 
 def split_args(args):

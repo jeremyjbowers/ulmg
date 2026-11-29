@@ -19,6 +19,11 @@ from ulmg import models, utils
 
 
 class Command(BaseCommand):
+    help = (
+        "Update the current season's roster status from FanGraphs roster files, creating a player when an id is known. "
+        "Takes no arguments."
+    )
+
     def get_or_create_player_stat_season(self, player, season, **kwargs):
         """Get or create PlayerStatSeason for a player and season with given updates"""
         classification = kwargs.pop('classification')

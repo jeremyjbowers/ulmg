@@ -30,6 +30,8 @@ class Command(BaseCommand):
         college pit dict_keys(['W', 'L', 'ERA', 'G', 'GS', 'CG', 'ShO', 'SV', 'IP', 'TBF', 'H', 'R', 'ER', 'HR', 'BB', 'HBP', 'WP', 'BK', 'SO', 'K/9', 'BB/9', 'K/BB', 'HR/9', 'K%', 'BB%', 'AVG', 'WHIP', 'BABIP', 'LOB%', 'FIP', 'E-F', 'K-BB%', 'Age', 'MaxAge', 'Season', 'PlayerName', 'Team', 'UPID', 'xMLBAMID', 'UPURL', 'teamid', 'FullTeamName'])
     """
 
+    help = "Load the current season's FanGraphs stat files onto player stat lines. Takes no arguments."
+
     def _process_k(self, k):
         key_char_replace = {
             "-": "_minus",

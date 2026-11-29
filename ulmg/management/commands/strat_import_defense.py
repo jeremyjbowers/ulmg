@@ -11,6 +11,11 @@ from ulmg import utils
 
 
 class Command(BaseCommand):
+    help = (
+        "Replace defensive ratings from a Strat-O-Matic range file, then save them. "
+        "Argument: year."
+    )
+
     def is_batter(self, batter_dict):
         possible_batter = ["B", "BAT"]
         if batter_dict.get("B/P", None):

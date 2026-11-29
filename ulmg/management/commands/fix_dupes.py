@@ -9,6 +9,11 @@ from ulmg import models, utils
 
 
 class Command(BaseCommand):
+    help = (
+        "Delete extra players that share a FanGraphs id and have no team and no MLB id. "
+        "Optional argument: --trial, which lists them and deletes nothing."
+    )
+
     def add_arguments(self, parser):
         parser.add_argument("--trial", action="store_true", help="Explain the duplicates but don't delete anything")
 

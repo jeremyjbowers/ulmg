@@ -3,7 +3,10 @@ from ulmg import models
 
 
 class Command(BaseCommand):
-    help = "Rebuild trade cache with enhanced pick information"
+    help = (
+        "Rebuild the cached summary of each trade, including pick detail. "
+        "Optional arguments, in order: --dry-run, --trade-id."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(
