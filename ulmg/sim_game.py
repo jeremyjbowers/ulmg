@@ -320,6 +320,7 @@ def apply_engine_event(state, event):
             call=inputs["call"],
             runners=inputs["runners"],
             league_spd=inputs["league_spd"],
+            manager=inputs.get("manager"),
         )["state"]
     if event.kind == Event.PITCHING_CHANGE:
         return engine_client.bring_in_pitcher(state, payload["card"], event.seed)
@@ -1138,6 +1139,7 @@ def planned_reliever(play, side, pick, role, groups, problem):
 
 
 def computer_move(play, need, options):
+    settings = computer_manager.manager_settings(play.sheet_side(need.side))
     if need.kind == PITCHER_NEED:
         legal = {o.player.id for o in options}
         groups = {
@@ -1168,7 +1170,12 @@ def computer_move(play, need, options):
             f"{side_label(play.game, need.side)} computer: {need.reason} "
             + (f"He stays in at {position}." if stays else f"{choice.player.name} replaces him at {position}.")
             + (" " + skipped_text(choice.skipped) if choice.skipped else ""),
-            {"need": need.kind, "chose": choice.player.id, "skipped": [[p.id, r] for p, r in choice.skipped]},
+            {
+                "need": need.kind,
+                "chose": choice.player.id,
+                "defense_rate": settings["defense_rate"],
+                "skipped": [[p.id, r] for p, r in choice.skipped],
+            },
         )
         if stays:
             move_fielders(play, need.side, {need.slot: position}, computer=True)
@@ -1188,7 +1195,12 @@ def computer_move(play, need, options):
             need.side,
             f"{side_label(play.game, need.side)} computer: {need.reason} {choice.player.name} takes his place. "
             + skipped_text(choice.skipped),
-            {"need": need.kind, "chose": choice.player.id, "skipped": [[p.id, r] for p, r in choice.skipped]},
+            {
+                "need": need.kind,
+                "chose": choice.player.id,
+                "pinch_rate": settings["pinch_rate"],
+                "skipped": [[p.id, r] for p, r in choice.skipped],
+            },
         )
         put_in_lineup(play, need.side, need.slot, choice.player, computer=True)
 
@@ -1852,9 +1864,10 @@ def computer_steal(play, side):
     """
     The computer's steal call for its batting side: with a runner on first,
     second open and fewer than two outs, it sends him with probability equal
-    to his card's steal attempt rate. The rate is per time reaching first,
-    so he is rolled for once a stay on first: at the first plate appearance
-    of the stay in that situation. The draw comes from a logged seed.
+    to his club's steal rate. Average, the default, is the 2024 major-league
+    rate of attempts per time reaching first. The other notches scale that.
+    He is rolled for once a stay on first: at the first plate appearance of
+    the stay in that situation. The draw comes from a logged seed.
     Returns "steal" or None.
     """
     state = play.state
@@ -1863,20 +1876,27 @@ def computer_steal(play, side):
     if rolled_for_this_stay(play.events, state["bases"]["first"]):
         return None
     runner = play.player(state["bases"]["first"])
-    card = play.card(runner)
-    rate = card.steal_attempt_rate if card is not None else None
+    settings = computer_manager.manager_settings(play.sheet_side(side))
+    rate = settings["steal_attempt_rate"]
+    setting = settings["steal_rate"]
     seed = play.seeds()
     draw = random.Random(seed).random()
     called = computer_manager.calls_steal(rate, draw)
     label = side_label(play.game, side)
-    shown = "no" if rate is None else f"a {rate:.3f}"
     play.append(
         Event.DECISION,
         side=side,
         computer=True,
         seed=seed,
-        payload={"need": "steal", "runner": runner.id, "rate": rate, "draw": draw, "called": called},
-        text=f"{label} computer: {runner.name}, on first with {shown} steal attempt rate, "
+        payload={
+            "need": "steal",
+            "runner": runner.id,
+            "rate": rate,
+            "setting": setting,
+            "draw": draw,
+            "called": called,
+        },
+        text=f"{label} computer: {runner.name}, on first with a {rate:.3f} steal attempt rate ({setting}), "
         + ("is sent." if called else "holds."),
     )
     if not called:
@@ -1910,6 +1930,13 @@ def plate_appearance_inputs(play, call):
         "pitcher_rates": dict(rates["pitcher_rates"]),
         "runners": runner_ratings(play, state),
         "league_spd": play.fold.league_spd,
+        # Both clubs' rates. The engine does not read them yet. The steal is already
+        # decided above, from the batting club's steal rate. Pinch-hitting, defensive
+        # substitutions and extra bases are here for the engine to read next.
+        "manager": {
+            AWAY: computer_manager.manager_settings(play.sheet_side(AWAY)),
+            HOME: computer_manager.manager_settings(play.sheet_side(HOME)),
+        },
     }
 
 
@@ -1978,6 +2005,7 @@ def play_plate_appearance(play, call, *, user=None, computer=False):
         call=inputs["call"],
         runners=inputs["runners"],
         league_spd=inputs["league_spd"],
+        manager=inputs.get("manager"),
     )
     result = stepped["result"]
     completed = result["batter_completed"]

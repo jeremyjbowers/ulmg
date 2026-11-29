@@ -1,5 +1,5 @@
 # ABOUTME: The computer manager's choices in a sim game: its starter and his hook, bullpen roles, steals, pinch hitters and defensive replacements.
-# ABOUTME: Each choice walks an order from the half plan and takes the first player a legality check passes.
+# ABOUTME: Each choice walks an order from the half plan and takes the first player a legality check passes. The four rates scale one league baseline.
 
 import json
 from dataclasses import dataclass, field
@@ -751,6 +751,108 @@ def is_steal_situation(bases, outs):
 def calls_steal(attempt_rate, draw):
     """Whether the computer sends the runner. draw is uniform in [0, 1), so this is true with probability attempt_rate."""
     return attempt_rate is not None and draw < attempt_rate
+
+
+# 2024 MLB, Baseball-Reference league totals. Singles are hits minus doubles, triples and home runs
+# (39,823 − 7,771 − 697 − 5,453). The rate is steal attempts per time reaching first on a single,
+# a walk or a hit by pitch: (3,617 + 961) / (25,902 + 14,929 + 2,020). A card's own rate is that
+# same ratio for one player, and for most players it sits well below the league, so using it as
+# this probability was attempting too few steals.
+LEAGUE_STOLEN_BASES = 3617
+LEAGUE_CAUGHT_STEALING = 961
+LEAGUE_SINGLES = 25902
+LEAGUE_WALKS = 14929
+LEAGUE_HIT_BY_PITCH = 2020
+LEAGUE_STEAL_ATTEMPT_RATE = (
+    (LEAGUE_STOLEN_BASES + LEAGUE_CAUGHT_STEALING)
+    / (LEAGUE_SINGLES + LEAGUE_WALKS + LEAGUE_HIT_BY_PITCH)
+)
+
+# Three notches each side of average. The string values are HalfPlan's tendency choices.
+# Average is 1: the league steal rate, and the stored baseline for the other three rates.
+MUCH_LESS = "much_less"
+LESS = "less"
+BIT_LESS = "bit_less"
+AVERAGE = "average"
+BIT_MORE = "bit_more"
+MORE = "more"
+MUCH_MORE = "much_more"
+TENDENCY_MULTIPLIERS = {
+    MUCH_LESS: 0.25,
+    LESS: 0.5,
+    BIT_LESS: 0.75,
+    AVERAGE: 1.0,
+    BIT_MORE: 1.25,
+    MORE: 1.5,
+    MUCH_MORE: 2.0,
+}
+RATE_FIELDS = ("pinch_rate", "defense_rate", "steal_rate", "extra_base_rate")
+
+# What a notch means, for the sentence under its button.
+_OFTEN = {
+    MUCH_LESS: "Much less often than a typical manager.",
+    LESS: "Less often than a typical manager.",
+    BIT_LESS: "A bit less often than a typical manager.",
+    AVERAGE: "About as often as a typical manager.",
+    BIT_MORE: "A bit more often than a typical manager.",
+    MORE: "More often than a typical manager.",
+    MUCH_MORE: "Much more often than a typical manager.",
+}
+# Pinch-hitting, defensive substitutions and extra bases are stored and sent with each plate
+# appearance. They do not change a result until the engine reads them.
+_STORED_LIMIT = {
+    "pinch_rate": "The computer still pinch-hits only when a batter has to come out.",
+    "defense_rate": "The computer still replaces a fielder only when he has to come out.",
+    "extra_base_rate": "The engine still takes the extra base from the runner's speed.",
+}
+
+
+def tendency(setting):
+    """A notch the computer knows. An unknown or missing one is average."""
+    if setting in TENDENCY_MULTIPLIERS:
+        return setting
+    return AVERAGE
+
+
+def tendency_multiplier(setting):
+    """How far this notch sits from average. An unknown notch is average, which is 1."""
+    return TENDENCY_MULTIPLIERS[tendency(setting)]
+
+
+def steal_attempt_rate(setting):
+    """
+    The probability the computer sends the runner on its once-per-stay roll.
+    Average is the 2024 major-league rate. Other notches scale it, and it stays at most 1.
+    """
+    return min(1.0, LEAGUE_STEAL_ATTEMPT_RATE * tendency_multiplier(setting))
+
+
+def describe_tendency(kind, setting):
+    """The sentence under this notch. An unknown notch reads as average."""
+    setting = tendency(setting)
+    if kind == "steal_rate":
+        percent = f"{steal_attempt_rate(setting) * 100:.0f}"
+        if setting == AVERAGE:
+            tail = "That is the 2024 major-league rate."
+        else:
+            tail = f"That is {tendency_multiplier(setting):g} times the 2024 major-league rate."
+        return (
+            "Sends a runner on first, with second open and fewer than two outs, "
+            f"{percent} percent of the time. {tail}"
+        )
+    limit = _STORED_LIMIT.get(kind, "")
+    return f"{_OFTEN[setting]} {limit}".strip()
+
+
+def manager_settings(stored):
+    """
+    The four rates on a sheet side, and the steal probability those rates resolve to.
+    A missing or unknown rate is average. stored is the frozen sheet side, or None.
+    """
+    stored = stored or {}
+    settings = {name: tendency(stored.get(name)) for name in RATE_FIELDS}
+    settings["steal_attempt_rate"] = steal_attempt_rate(settings["steal_rate"])
+    return settings
 
 
 def bench_replacement(bench, problem):

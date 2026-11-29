@@ -153,7 +153,7 @@ A lineup is nine batters, each position filed once, no pitcher among them, and a
 
 ### The half plan
 
-Before the half, each club files a plan: a rotation, the two lineup cards, a bench in order, a closer, single-inning relief (SIRP), multi-inning relief (MIRP), a bullpen usage, and a starter hook. Any day can be overridden until that day's game is opened: a spot starter, or a lineup for that day alone. Opening the game freezes both clubs' sheets for that game. Later edits to the plan do not reach it. Before the first pitch, the manager holding the seat can still set the lineup for this game from the game's roster. That change does not rewrite the plan.
+Before the half, each club files a plan: a rotation, the two lineup cards, a bench in order, a closer, single-inning relief (SIRP), multi-inning relief (MIRP), a bullpen usage, a starter hook, and the computer manager's rates. The Computer page in the game tab sets the bullpen usage and four rates: pinch-hitting, defensive substitutions, steals, and taking an extra base. Each rate starts at average, the major-league rate, with three notches more aggressive and three more conservative. Any day can be overridden until that day's game is opened: a spot starter, or a lineup for that day alone. Opening the game freezes both clubs' sheets for that game. Later edits to the plan do not reach it. Before the first pitch, the manager holding the seat can still set the lineup for this game from the game's roster. That change does not rewrite the plan.
 
 A batter on the filed lineup who cannot play — he is past a cap, or he is not on this game's roster — is replaced from the bench, in bench order, when the game opens. The log records the reason. A two-way player who is starting and also filed at a field position keeps his place in the order and hits as the designated hitter. The player who was the designated hitter plays that position when he can. When he cannot, the pinch-hitter list, then the bench, fills it and the old designated hitter sits. If nobody can play the position, the game does not open. A computer starter who cannot start is replaced by the next legal pitcher in the rotation. A human starter who cannot start stops the opening. The manager spot-starts someone else on that day of the plan, then opens the game.
 
@@ -163,7 +163,7 @@ The computer manager does not have opinions beyond the plan. Every choice walks 
 - A reliever is chosen by the situation and by the bullpen usage on the plan. Traditional closer is the default. The closer works the 9th or later in a save situation as MLB rule 9.19 describes it (a lead of three or fewer with a full inning left to pitch, or the tying run on base, at bat, or on deck). SIRP works one inning from the 6th on when the game is within three runs either way. MIRP works before the 6th, or later when the game is not that close. Highest leverage, fireman, protect the lead, and save the pen move those same three columns earlier or later. The computer tries the group the situation calls for, then any group it has not tried yet, in the order multi-inning, single-inning, the closer, then any other pitcher on the game roster.
 - At the start of a half inning, a reliever whose role no longer fits the inning gives way to an available arm who fits it.
 - A bench replacement is the first legal player in bench order.
-- A steal is attempted with a runner on first, second base open, and fewer than two outs. The runner is rolled once per stay on first, with probability equal to his card's attempt rate. The roll and the rate are in the log either way, sent or held.
+- A steal is attempted with a runner on first, second base open, and fewer than two outs. The runner is rolled once per stay on first. Average sends him at the 2024 major-league rate of attempts per time reaching first, about 11 percent. The Computer page can send him from a quarter of that rate to twice it. His card still decides whether he is safe. The roll, the rate and the notch are in the log either way, sent or held. Pinch-hitting, defensive substitutions and taking an extra base are set on that same page and sent with every plate appearance. The computer still pinch-hits and replaces a fielder only when the player has to come out, and the engine still takes the extra base from the runner's speed.
 
 A seat with a human in it makes these choices on the page. The computer runs the seats nobody took, and any seat a manager leaves.
 
@@ -241,7 +241,7 @@ The play-by-play under the forms is the log: the starters, each call, each compu
 | The home field: scores, dimensions, the plate | `ulmg/park.py` |
 | Caps, rest, overrides, penalties | `ulmg/usage.py` |
 | The half plan and the frozen game sheet | `ulmg/plans.py` |
-| The computer's starter, bullpen, hook, and steal | `ulmg/computer_manager.py` |
+| The computer's starter, bullpen, hook, steal and the four rates | `ulmg/computer_manager.py` |
 | Playing, checking, and logging one game | `ulmg/sim_game.py` |
 | The 30-man, the freeze, and roster moves | `ulmg/roster_moves.py` |
 | The box score, the win, the loss, the save | `ulmg/box_score.py` |

@@ -218,7 +218,8 @@ class PairedMovePagesTestCase(OwnerClients, TestCase):
         self.assertNotContains(page, f"?down={self.open_pick.id}")
         self.assertNotContains(page, 'id="home-roster"')
         body = page.content.decode()
-        self.assertLess(body.index(">Bullpen</a>"), body.index(">Roster</span>"))
+        self.assertLess(body.index(">Bullpen</a>"), body.index(">Computer</a>"))
+        self.assertLess(body.index(">Computer</a>"), body.index(">Roster</span>"))
         mlb = body.split('id="mlb-roster"', 1)[1].split('id="aaa-roster"', 1)[0]
         aaa = body.split('id="aaa-roster"', 1)[1].split('id="roster-moves"', 1)[0]
         self.assertNotIn(self.returner.name, mlb)

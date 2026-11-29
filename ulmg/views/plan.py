@@ -1,4 +1,4 @@
-# ABOUTME: Lineup, pinch hitter, defensive replacement, rotation and bullpen pages for one half, plus the one-day lineup override.
+# ABOUTME: Lineup, pinch hitter, defensive replacement, rotation, bullpen and computer-manager pages for one half, plus the one-day lineup override.
 # ABOUTME: Anyone can read them. Only the team's owner and the commissioner can change them.
 from django.contrib import messages
 from django.http import (
@@ -98,6 +98,12 @@ def _schedule_url(team, season):
 def _bullpen_url(team, half, season):
     return season_url(
         "teams", team.abbreviation.lower(), "plan", half, season=season, tail=("bullpen",)
+    )
+
+
+def _computer_url(team, half, season):
+    return season_url(
+        "teams", team.abbreviation.lower(), "plan", half, season=season, tail=("computer",)
     )
 
 
@@ -404,6 +410,47 @@ def _bullpen_from_plan(plan):
         "mirp": list(plan.mirp or []),
         "bullpen_logic": plan.bullpen_logic or models.HalfPlan.TRADITIONAL_PEN,
         "bullpen_rules": plan.bullpen_rules or {},
+    }
+
+
+def _manager_from_plan(plan):
+    return {
+        "bullpen_logic": plan.bullpen_logic or models.HalfPlan.TRADITIONAL_PEN,
+        "bullpen_rules": plan.bullpen_rules or {},
+        "pinch_rate": plan.pinch_rate or models.HalfPlan.AVERAGE,
+        "defense_rate": plan.defense_rate or models.HalfPlan.AVERAGE,
+        "steal_rate": plan.steal_rate or models.HalfPlan.AVERAGE,
+        "extra_base_rate": plan.extra_base_rate or models.HalfPlan.AVERAGE,
+    }
+
+
+def _manager_from_post(post):
+    return {
+        "bullpen_logic": post.get("bullpen_logic"),
+        "bullpen_rules": {},
+        "adv_values": computer_manager.posted_form_values(post),
+        "pinch_rate": post.get("pinch_rate"),
+        "defense_rate": post.get("defense_rate"),
+        "steal_rate": post.get("steal_rate"),
+        "extra_base_rate": post.get("extra_base_rate"),
+    }
+
+
+def _tendency_fields(kind, selected):
+    selected = selected or models.HalfPlan.AVERAGE
+    return {
+        "value": selected,
+        "label": dict(models.HalfPlan.TENDENCY_CHOICES).get(selected, selected),
+        "note": computer_manager.describe_tendency(kind, selected),
+        "choices": [
+            {
+                "value": value,
+                "label": label,
+                "note": computer_manager.describe_tendency(kind, value),
+                "checked": value == selected,
+            }
+            for value, label in models.HalfPlan.TENDENCY_CHOICES
+        ],
     }
 
 
@@ -798,6 +845,97 @@ def team_plan_bullpen(request, abbreviation, half, season=None):
 
     context = _bullpen_context(request, team, half, season, state, errors, rotation_ids, spot_errors)
     return render(request, "team_bullpen.html", context, status=400 if errors or spot_errors else 200)
+
+
+@never_cache
+def team_plan_computer(request, abbreviation, half, season=None):
+    """Bullpen usage and the four rates the computer manager reads."""
+    team = _team_and_half(abbreviation, half)
+    bounced = bounce(
+        request,
+        "teams",
+        team.abbreviation.lower(),
+        "plan",
+        half,
+        season=season,
+        tail=("computer",),
+    )
+    if bounced:
+        return bounced
+    season = int(season)
+    plan = plans.find_plan(team, season, half) or models.HalfPlan(team=team, season=season, half=half)
+    state = _manager_from_plan(plan)
+
+    errors = []
+    if request.method == "POST":
+        if not plans.can_edit(request.user, team):
+            return HttpResponseForbidden("Only this team's owner and the commissioner can set the computer manager.")
+        state = _manager_from_post(request.POST)
+        if state["bullpen_logic"] == models.HalfPlan.ADVANCED_PEN:
+            rules, rule_errors = computer_manager.rules_from_post(request.POST)
+            state["bullpen_rules"] = rules or {}
+            errors.extend(rule_errors)
+        if not errors:
+            try:
+                plans.save_manager(
+                    plan,
+                    bullpen_logic=state["bullpen_logic"],
+                    bullpen_rules=state.get("bullpen_rules"),
+                    pinch_rate=state["pinch_rate"],
+                    defense_rate=state["defense_rate"],
+                    steal_rate=state["steal_rate"],
+                    extra_base_rate=state["extra_base_rate"],
+                )
+            except plans.PlanError as error:
+                errors = error.errors
+            else:
+                messages.success(request, "Saved the computer manager.")
+                return redirect(_computer_url(team, half, season))
+
+    context = _common(request, team, half, season)
+    labels = dict(models.HalfPlan.BULLPEN_LOGIC_CHOICES)
+    logic = state["bullpen_logic"] or models.HalfPlan.TRADITIONAL_PEN
+    if state.get("adv_values"):
+        adv_values = state["adv_values"]
+    else:
+        adv_values = computer_manager.form_values(
+            computer_manager.rules_for_display(logic, state.get("bullpen_rules"))
+        )
+    rates = {
+        "pinch_rate": _tendency_fields("pinch_rate", state.get("pinch_rate")),
+        "defense_rate": _tendency_fields("defense_rate", state.get("defense_rate")),
+        "steal_rate": _tendency_fields("steal_rate", state.get("steal_rate")),
+        "extra_base_rate": _tendency_fields("extra_base_rate", state.get("extra_base_rate")),
+    }
+    context.update(
+        {
+            "errors": errors,
+            "bullpen_logic": logic,
+            "bullpen_logic_label": labels.get(logic, logic),
+            "bullpen_logic_note": computer_manager.describe_bullpen_logic(logic, state.get("bullpen_rules")),
+            "bullpen_logics": [
+                {
+                    "value": value,
+                    "label": label,
+                    "note": computer_manager.describe_bullpen_logic(value),
+                    "rules_json": computer_manager.shortcut_rules_json(value),
+                    "checked": value == logic,
+                }
+                for value, label in models.HalfPlan.BULLPEN_LOGIC_CHOICES
+            ],
+            "adv_fields": computer_manager.adv_fields(adv_values),
+            "rates": [
+                {"name": name, "legend": legend, **rates[name]}
+                for name, legend in (
+                    ("pinch_rate", "Pinch-hitting"),
+                    ("defense_rate", "Defensive substitutions"),
+                    ("steal_rate", "Steals"),
+                    ("extra_base_rate", "Taking extra bases"),
+                )
+            ],
+        }
+    )
+    return render(request, "team_computer.html", context, status=400 if errors else 200)
 
 
 @never_cache

@@ -484,6 +484,8 @@ class OpenedGameTestCase(PlanTestCase):
         self.assertEqual(sheet["sirp"], [self.roster.relievers[1].id])
         self.assertEqual(sheet["mirp"], [self.roster.swingman.id])
         self.assertEqual(sheet["bullpen_logic"], models.HalfPlan.TRADITIONAL_PEN)
+        self.assertEqual(sheet["steal_rate"], models.HalfPlan.AVERAGE)
+        self.assertEqual(sheet["pinch_rate"], models.HalfPlan.AVERAGE)
 
 
 class SeasonStartersTestCase(PlanTestCase):
@@ -874,11 +876,67 @@ class BullpenSaveTestCase(PlanTestCase):
         self.assertEqual(read["sirp"], [])
         self.assertEqual([p.id for p in read["mirp"]], [self.roster.swingman.id])
 
+    def test_the_computer_manager_rates_save_and_an_opened_game_keeps_them(self):
+        plan = self.roster.file(
+            steal_rate=models.HalfPlan.MUCH_MORE,
+            pinch_rate=models.HalfPlan.LESS,
+            defense_rate=models.HalfPlan.BIT_MORE,
+            extra_base_rate=models.HalfPlan.MUCH_LESS,
+            bullpen_logic=models.HalfPlan.FIREMAN_PEN,
+        )
+        self.assertEqual(plan.steal_rate, models.HalfPlan.MUCH_MORE)
+        self.assertEqual(plan.pinch_rate, models.HalfPlan.LESS)
+        self.assertEqual(plan.defense_rate, models.HalfPlan.BIT_MORE)
+        self.assertEqual(plan.extra_base_rate, models.HalfPlan.MUCH_LESS)
+        self.assertEqual(plan.bullpen_logic, models.HalfPlan.FIREMAN_PEN)
+
+        game = game_on(self.atl, 1)
+        key = "home" if game.series.home_team_id == self.atl.id else "road"
+        opened = plans.open_game(game)
+        self.assertEqual(opened[key]["steal_rate"], models.HalfPlan.MUCH_MORE)
+        self.assertEqual(opened[key]["pinch_rate"], models.HalfPlan.LESS)
+        self.assertEqual(opened[key]["defense_rate"], models.HalfPlan.BIT_MORE)
+        self.assertEqual(opened[key]["extra_base_rate"], models.HalfPlan.MUCH_LESS)
+
+        self.roster.file(steal_rate=models.HalfPlan.MUCH_LESS)
+        game.refresh_from_db()
+        self.assertEqual(side(game, self.atl)["steal_rate"], models.HalfPlan.MUCH_MORE)
+
+        sheet = dict(game.opening_sheet)
+        older = dict(sheet[key])
+        for name in ("pinch_rate", "defense_rate", "steal_rate", "extra_base_rate"):
+            older.pop(name)
+        sheet[key] = older
+        game.opening_sheet = sheet
+        game.save(update_fields=["opening_sheet"])
+        read = side(game, self.atl)
+        self.assertEqual(read["steal_rate"], models.HalfPlan.AVERAGE)
+        self.assertEqual(read["pinch_rate"], models.HalfPlan.AVERAGE)
+        self.assertEqual(read["extra_base_rate"], models.HalfPlan.AVERAGE)
+
+    def test_an_unknown_rate_is_refused_and_nothing_is_saved(self):
+        plan = self.roster.file(steal_rate=models.HalfPlan.MORE)
+        with self.assertRaises(plans.PlanError) as raised:
+            plans.save_manager(
+                plan,
+                bullpen_logic=models.HalfPlan.TRADITIONAL_PEN,
+                steal_rate="wild",
+                pinch_rate=models.HalfPlan.LESS,
+            )
+        self.assertIn("steal rate must be", str(raised.exception))
+        plan.refresh_from_db()
+        self.assertEqual(plan.steal_rate, models.HalfPlan.MORE)
+        self.assertEqual(plan.pinch_rate, models.HalfPlan.AVERAGE)
+
     def test_a_team_without_a_plan_has_an_empty_bullpen(self):
         game = game_on(self.atl, 1)
         other = opponent_on(self.atl, 1)
         self.assertEqual(side(game, other)["bullpen_logic"], models.HalfPlan.TRADITIONAL_PEN)
         self.assertEqual(side(game, other)["bullpen_rules"], {})
+        self.assertEqual(side(game, other)["steal_rate"], models.HalfPlan.AVERAGE)
+        self.assertEqual(side(game, other)["pinch_rate"], models.HalfPlan.AVERAGE)
+        self.assertEqual(side(game, other)["defense_rate"], models.HalfPlan.AVERAGE)
+        self.assertEqual(side(game, other)["extra_base_rate"], models.HalfPlan.AVERAGE)
         self.assertIsNone(side(game, other)["closer"])
         self.assertEqual(side(game, other)["sirp"], [])
         self.assertEqual(side(game, other)["mirp"], [])

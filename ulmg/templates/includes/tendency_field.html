@@ -1,0 +1,19 @@
+{# ABOUTME: One computer-manager rate: a row of notches, average in the middle, and the sentence for the selected one. #}
+{# ABOUTME: The owner clicks a notch. A reader sees the name and the sentence. #}
+<fieldset>
+    <legend class="font-bold mb-1">{{ legend }}</legend>
+    {% if can_edit %}
+    <div data-tendency>
+        <div class="flex flex-wrap gap-1">
+            {% for choice in choices %}
+            <button type="button" data-tendency-choice="{{ choice.value }}" data-note="{{ choice.note }}" class="bullpen-choice border border-gray-400 px-2 py-1{% if choice.checked %} is-selected bg-gray-800 text-white{% endif %}">{{ choice.label }}</button>
+            {% endfor %}
+        </div>
+        <input type="hidden" name="{{ name }}" value="{{ value }}">
+        <p class="tendency-note text-xs text-gray-600 mt-2">{{ note }}</p>
+    </div>
+    {% else %}
+    <p class="{{ name }}">{{ legend }}: {{ label }}</p>
+    <p class="text-xs text-gray-600">{{ note }}</p>
+    {% endif %}
+</fieldset>
