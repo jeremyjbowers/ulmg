@@ -713,7 +713,7 @@ def reach_chance(play, player=None):
         index = club["batter_index"]
         card = play.card(player)
         club["lineup"][index] = sim_game.batter_card(player, card, club["lineup"][index]["position"])
-        rates = cards.plate_appearance_rates(card, play.card(pitcher), player.bats, pitcher.throws)
+        rates = cards.plate_appearance_rates(card, play.card(pitcher), player.bats, pitcher.throws, play.platoon())
         sent = sim_game.with_rates(state, rates["hitter_rates"], rates["pitcher_rates"])
     probabilities = engine_client.matchup(sent)["probabilities"]
     return sum(probabilities[key] for key in REACH_KEYS)

@@ -99,6 +99,8 @@ KEPT_MODELS = [
     models.Venue,
     models.Player,
     models.Card,
+    # The league's handedness lines the cards' platoon splits were built against.
+    models.LeaguePlatoonLine,
     models.DraftPick,
     models.Trade,
     models.TradeReceipt,

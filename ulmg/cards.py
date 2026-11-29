@@ -26,6 +26,15 @@ DEFENSE_REGRESSION_INNINGS = 600
 # Plate appearances (hitters) or batters faced (pitchers) of overall card mixed into each platoon split.
 PLATOON_REGRESSION_PA = 400
 
+# League handedness cells, batter side then pitcher hand. Each split is regressed toward the card
+# moved by its cell's league edge, so every split carries that edge once; the matchup takes it
+# back out of the pitcher's split, so a plate appearance counts it once, not twice.
+PLATOON_CELLS = ("LvL", "LvR", "RvL", "RvR")
+# Below this many plate appearances in any cell, the season's league edge is left out.
+PLATOON_CELL_MIN_PA = 1000
+PLATOON_COUNT_STATS = ("pa", "so", "bb", "hbp", "1b", "2b", "3b", "hr")
+HITTER_RATE_KEYS = ("k", "bb", "hbp", "single", "double", "triple", "hr", "bip_out")
+
 # Share of the way a card moves from actual results toward true talent.
 # Hitters move toward Statcast xAVG and xSLG; pitchers toward league HR/FB and league BABIP.
 HITTER_TRUE_TALENT_WEIGHT = 0.5
@@ -319,6 +328,113 @@ def pitcher_split_rates(split_stats, overall_rates):
     return regress_split(pitcher_rates(split_stats), overall_rates, split_count(split_stats, "tbf"))
 
 
+def platoon_cell(batter_side, pitcher_hand):
+    """The league handedness cell for a batter hitting from batter_side against a pitcher throwing pitcher_hand, as LvR."""
+    if batter_side not in ("L", "R") or pitcher_hand not in ("L", "R"):
+        return None
+    return f"{batter_side}v{pitcher_hand}"
+
+
+def league_platoon_cells(rows):
+    """
+    The season's league line in each handedness cell, from every hitter's splits.
+    rows are (Player.bats, PlayerStatSeason.split_stats). A batter counts on the side he
+    hits from, so a switch hitter's line against left-handers is in the right-handed cell.
+    Each cell is {"pa": its plate appearances, and the eight hitter rates}; a cell nobody hit in is left out.
+    """
+    totals = {}
+    for bats, split_stats in rows:
+        for hand, key in (("L", "bat_vs_lhp"), ("R", "bat_vs_rhp")):
+            split = (split_stats or {}).get(key)
+            cell = platoon_cell(batting_side(bats, hand), hand)
+            if not split or cell is None:
+                continue
+            summed = totals.setdefault(cell, {})
+            for stat in PLATOON_COUNT_STATS:
+                summed[stat] = summed.get(stat, 0.0) + _number(split, stat)
+    cells = {}
+    for cell, summed in sorted(totals.items()):
+        rates = hitter_rates(summed)
+        if rates is not None:
+            cells[cell] = dict(rates, pa=int(summed["pa"]))
+    return cells
+
+
+def platoon_baselines(cells):
+    """
+    {"overall": the league line, "cells": {cell: its line}} from stored league_platoon_cells,
+    with the overall line the PA-weighted mean of the four cells. None unless all four
+    cells have PLATOON_CELL_MIN_PA, so a thin season leaves the league edge out.
+    """
+    if not cells or any((cells.get(cell) or {}).get("pa", 0) < PLATOON_CELL_MIN_PA for cell in PLATOON_CELLS):
+        return None
+    total = sum(cells[cell]["pa"] for cell in PLATOON_CELLS)
+    lines = {cell: {key: cells[cell][key] for key in HITTER_RATE_KEYS} for cell in PLATOON_CELLS}
+    overall = {key: sum(cells[cell]["pa"] * lines[cell][key] for cell in PLATOON_CELLS) / total for key in HITTER_RATE_KEYS}
+    return {"overall": overall, "cells": lines}
+
+
+def pitcher_view(hitter_shaped):
+    """A hitter-keyed line in the pitcher card's keys: h is the hits that are not home runs."""
+    return {
+        "k": hitter_shaped["k"],
+        "bb": hitter_shaped["bb"],
+        "hbp": hitter_shaped["hbp"],
+        "hr": hitter_shaped["hr"],
+        "h": hitter_shaped["single"] + hitter_shaped["double"] + hitter_shaped["triple"],
+    }
+
+
+def _odds(rate):
+    return rate / (1 - rate)
+
+
+def _from_odds(odds):
+    return odds / (1 + odds)
+
+
+def _shift(rates, toward, away):
+    """
+    Each rate's odds times odds(toward) / odds(away), the way log5 moves a rate.
+    Hitter rates keep bip_out as the remainder; either kind is scaled down if the events pass 1.
+    """
+    events = [key for key in rates if key != "bip_out"]
+    shifted = {}
+    for key in events:
+        rate = rates[key]
+        if rate <= 0 or rate >= 1 or not 0 < toward[key] < 1 or not 0 < away[key] < 1:
+            shifted[key] = rate
+        else:
+            shifted[key] = _from_odds(_odds(rate) * _odds(toward[key]) / _odds(away[key]))
+    total = sum(shifted.values())
+    if total > 1:
+        shifted = {key: rate / total for key, rate in shifted.items()}
+        total = 1.0
+    if "bip_out" in rates:
+        shifted["bip_out"] = 1 - total
+    return shifted
+
+
+def _cell_lines(rates, baselines, cell):
+    """The overall and cell lines in the keys `rates` uses."""
+    overall, line = baselines["overall"], baselines["cells"][cell]
+    if "bip_out" in rates or "single" in rates:
+        return overall, line
+    return pitcher_view(overall), pitcher_view(line)
+
+
+def add_platoon_edge(rates, baselines, cell):
+    """Rates moved by the league's edge in this handedness cell. Hitter or pitcher rates."""
+    overall, line = _cell_lines(rates, baselines, cell)
+    return _shift(rates, line, overall)
+
+
+def remove_platoon_edge(rates, baselines, cell):
+    """Rates with the league's edge in this handedness cell taken back out. Undoes add_platoon_edge."""
+    overall, line = _cell_lines(rates, baselines, cell)
+    return _shift(rates, overall, line)
+
+
 def batting_side(bats, throws):
     """
     The side a batter hits from against a pitcher who throws `throws`.
@@ -331,7 +447,7 @@ def batting_side(bats, throws):
     return None
 
 
-def plate_appearance_rates(batter_card, pitcher_card, bats, throws):
+def plate_appearance_rates(batter_card, pitcher_card, bats, throws, platoon=None):
     """
     The rates to send to the engine's /step for one plate appearance:
     {"hitter_rates": the batter's split versus the pitcher's throwing hand,
@@ -340,7 +456,11 @@ def plate_appearance_rates(batter_card, pitcher_card, bats, throws):
     pitcher's Player.throws. When a hand is unknown, or the card has no split, the
     overall card is used. The game puts hitter_rates on the batter's lineup card and
     pitcher_rates on the pitcher's card in the state it sends.
+    `platoon` is the card season's platoon_baselines. When both splits are used, each
+    carries the league's edge for this handedness cell, and log5 would add the two;
+    the pitcher's split gives its copy back so the edge counts once.
     """
+    side = batting_side(bats, throws)
     hitter_split = {
         "L": batter_card.hitter_rates_vs_lhp,
         "R": batter_card.hitter_rates_vs_rhp,
@@ -348,7 +468,9 @@ def plate_appearance_rates(batter_card, pitcher_card, bats, throws):
     pitcher_split = {
         "L": pitcher_card.pitcher_rates_vs_lhh,
         "R": pitcher_card.pitcher_rates_vs_rhh,
-    }.get(batting_side(bats, throws))
+    }.get(side)
+    if platoon and hitter_split and pitcher_split:
+        pitcher_split = remove_platoon_edge(pitcher_split, platoon, platoon_cell(side, throws))
     return {
         "hitter_rates": hitter_split or batter_card.hitter_rates,
         "pitcher_rates": pitcher_split or pitcher_card.pitcher_rates,

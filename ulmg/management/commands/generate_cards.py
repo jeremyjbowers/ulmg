@@ -1,5 +1,5 @@
 # ABOUTME: Generates engine cards, platoon splits included, for every player with a 1-mlb PlayerStatSeason in the card season.
-# ABOUTME: Regenerating replaces the player's card for that season; --dry-run computes without saving.
+# ABOUTME: Regenerating replaces the player's card and the season's league platoon line; --dry-run computes without saving.
 from django.core.management.base import BaseCommand
 
 from ulmg import cards, league, models
@@ -20,8 +20,13 @@ class Command(BaseCommand):
             action='store_true',
             help='Compute cards without saving them',
         )
+        parser.add_argument(
+            '--only-without-platoon-line',
+            action='store_true',
+            help="Do nothing when the card season already has a league platoon line (safe to run on every deploy)",
+        )
 
-    def card_fields(self, pss, career_pitch_stats):
+    def card_fields(self, pss, career_pitch_stats, platoon=None):
         fields = {
             "plate_appearances": None,
             "wrc_plus": None,
@@ -40,11 +45,16 @@ class Command(BaseCommand):
         splits = pss.split_stats or {}
         for hand in ("lhp", "rhp"):
             split = splits.get(f"bat_vs_{hand}")
-            fields[f"hitter_rates_vs_{hand}"] = cards.hitter_split_rates(split, fields["hitter_rates"])
+            pitcher_hand = hand[0].upper()
+            cell = cards.platoon_cell(cards.batting_side(pss.player.bats, pitcher_hand), pitcher_hand)
+            prior = self.split_prior(fields["hitter_rates"], platoon, cell)
+            fields[f"hitter_rates_vs_{hand}"] = cards.hitter_split_rates(split, prior)
             fields[f"plate_appearances_vs_{hand}"] = cards.split_count(split, "pa") if fields["hitter_rates"] else None
         for side in ("lhh", "rhh"):
             split = splits.get(f"pit_vs_{side}")
-            fields[f"pitcher_rates_vs_{side}"] = cards.pitcher_split_rates(split, fields["pitcher_rates"])
+            cell = cards.platoon_cell(side[0].upper(), pss.player.throws)
+            prior = self.split_prior(fields["pitcher_rates"], platoon, cell)
+            fields[f"pitcher_rates_vs_{side}"] = cards.pitcher_split_rates(split, prior)
             fields[f"batters_faced_vs_{side}"] = cards.split_count(split, "tbf") if fields["pitcher_rates"] else None
 
         if fields["hitter_rates"]:
@@ -65,9 +75,19 @@ class Command(BaseCommand):
 
         return fields
 
+    def split_prior(self, overall_rates, platoon, cell):
+        """What a split regresses toward: the overall card moved by the league edge in its cell, when both are known."""
+        if overall_rates is None or platoon is None or cell is None:
+            return overall_rates
+        return cards.add_platoon_edge(overall_rates, platoon, cell)
+
     def handle(self, *args, **options):
         season = options.get('season') or league.current_season() - 1
         dry_run = options.get('dry_run', False)
+
+        if options.get('only_without_platoon_line') and models.LeaguePlatoonLine.objects.filter(season=season).exists():
+            self.stdout.write(f"{season} already has a league platoon line; cards left as they are")
+            return
 
         if dry_run:
             self.stdout.write(self.style.WARNING("DRY RUN: no cards will be saved"))
@@ -83,11 +103,21 @@ class Command(BaseCommand):
             ).values_list("player_id", "pitch_stats")
         )
 
+        cells = cards.league_platoon_cells((pss.player.bats, pss.split_stats) for pss in stat_seasons)
+        if not dry_run:
+            models.LeaguePlatoonLine.objects.update_or_create(season=season, defaults={"cells": cells})
+        platoon = cards.platoon_baselines(cells)
+        sizes = ", ".join(f"{cell} {cells[cell]['pa']}" for cell in cells) or "no splits"
+        if platoon is None:
+            self.stdout.write(f"League platoon line for {season} ({sizes}): too thin, splits regress toward the card")
+        else:
+            self.stdout.write(f"League platoon line for {season} ({sizes})")
+
         total = len(stat_seasons)
         generated = 0
         self.stdout.write(f"Generating {season} cards from {total} 1-mlb stat seasons...")
         for idx, pss in enumerate(stat_seasons, start=1):
-            fields = self.card_fields(pss, career_pitching.get(pss.player_id))
+            fields = self.card_fields(pss, career_pitching.get(pss.player_id), platoon)
             if not fields["hitter_rates"] and not fields["pitcher_rates"]:
                 self.stdout.write(f"[{idx}/{total}] {pss.player}: no PA or TBF, skipped")
                 continue
