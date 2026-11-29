@@ -1,4 +1,4 @@
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.admin import ModelAdmin
 from django.contrib.admin.widgets import FilteredSelectMultiple
 from django.contrib.auth.models import User
@@ -10,6 +10,7 @@ from django.db.models import Q
 from django.template.response import TemplateResponse
 from django.shortcuts import redirect
 from django.urls import path
+from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from datetime import datetime
 
@@ -39,8 +40,11 @@ from ulmg.models import (
     UsagePause,
     DepthChart,
     DepthAssignment,
+    ScheduledJob,
+    JobRun,
 )
 from ulmg import sim_data, usage
+from ulmg.scheduler import available_commands, following_run
 
 # Configure admin site
 admin.site.site_title = "The ULMG"
@@ -828,3 +832,98 @@ class UsagePauseAdmin(admin.ModelAdmin):
     list_display = ["game", "team", "created", "resolved_at", "reason"]
     list_filter = ["resolved_at"]
     raw_id_fields = ["game", "team"]
+
+
+class ScheduledJobForm(forms.ModelForm):
+    command = forms.ChoiceField(choices=())
+
+    class Meta:
+        model = ScheduledJob
+        fields = [
+            "name",
+            "command",
+            "args",
+            "mode",
+            "cron",
+            "run_at",
+            "enabled",
+            "max_runtime_minutes",
+        ]
+        widgets = {
+            "args": forms.Textarea(attrs={"rows": 3}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        names = available_commands()
+        self.fields["command"].choices = [(name, name) for name in names]
+        self.fields["command"].help_text = ScheduledJob._meta.get_field("command").help_text
+
+
+@admin.register(ScheduledJob)
+class ScheduledJobAdmin(admin.ModelAdmin):
+    form = ScheduledJobForm
+    list_display = [
+        "name",
+        "command",
+        "mode",
+        "cron",
+        "enabled",
+        "is_running",
+        "last_status",
+        "next_run",
+        "last_finished",
+    ]
+    list_filter = ["mode", "enabled", "is_running", "last_status"]
+    search_fields = ["name", "command", "args"]
+    readonly_fields = [
+        "is_running",
+        "next_run",
+        "last_started",
+        "last_finished",
+        "last_status",
+        "last_error",
+    ]
+    fieldsets = (
+        (None, {"fields": ("name", "command", "args", "enabled")}),
+        ("Schedule", {"fields": ("mode", "cron", "run_at", "max_runtime_minutes", "next_run")}),
+        ("Latest run", {"fields": ("is_running", "last_status", "last_error", "last_started", "last_finished")}),
+    )
+    actions = ["queue_for_next_tick"]
+
+    def save_model(self, request, obj, form, change):
+        if obj.mode == ScheduledJob.ONCE:
+            obj.cron = ""
+            obj.next_run = obj.run_at
+        elif (not change) or ("cron" in form.changed_data) or (not obj.next_run):
+            obj.next_run = following_run(obj.cron)
+        super().save_model(request, obj, form, change)
+
+    @admin.action(description="Run on the next tick")
+    def queue_for_next_tick(self, request, queryset):
+        running = queryset.filter(is_running=True).count()
+        updated = queryset.filter(is_running=False).update(enabled=True, next_run=timezone.now())
+        self.message_user(request, f"Queued {updated} job(s) for the next tick.")
+        if running:
+            self.message_user(request, f"Left {running} running job(s) alone.", level=messages.WARNING)
+
+
+@admin.register(JobRun)
+class JobRunAdmin(admin.ModelAdmin):
+    list_display = ["job", "status", "started_at", "finished_at"]
+    list_filter = ["status", "job"]
+    search_fields = ["job__name", "error", "stdout", "stderr"]
+    date_hierarchy = "started_at"
+    readonly_fields = [
+        "job",
+        "status",
+        "started_at",
+        "finished_at",
+        "stdout",
+        "stderr",
+        "error",
+    ]
+    fields = readonly_fields
+
+    def has_add_permission(self, request):
+        return False
