@@ -16,6 +16,7 @@ from datetime import datetime
 
 from ulmg.models import (
     Team,
+    TeamColor,
     Player,
     DraftPick,
     Trade,
@@ -466,9 +467,29 @@ class DraftPickAdmin(admin.ModelAdmin):
     )
 
 
+class TeamColorInline(admin.TabularInline):
+    """Colors for one club. Two are required, and five is the limit, road greys included."""
+
+    model = TeamColor
+    extra = 0
+    min_num = 2
+    max_num = 5
+    validate_min = True
+    validate_max = True
+    fields = ["name", "hex", "sort_order"]
+    ordering = ["sort_order"]
+
+    def get_formset(self, request, obj=None, **kwargs):
+        # The admin inline does not pass these through on its own.
+        kwargs["validate_min"] = self.validate_min
+        kwargs["validate_max"] = self.validate_max
+        return super().get_formset(request, obj, **kwargs)
+
+
 @admin.register(Team)
 class TeamAdmin(admin.ModelAdmin):
     model = Team
+    inlines = [TeamColorInline]
     list_display = ["city", "division", "owner_obj", "home_field"]
     list_filter = ["division"]
     search_fields = ["city", "abbreviation", "owner"]

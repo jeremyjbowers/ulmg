@@ -8,7 +8,7 @@ from functools import cached_property
 from dateutil.relativedelta import *
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 from django.db.models import Count, Q
 from django.contrib.postgres.fields import JSONField, ArrayField
@@ -335,6 +335,38 @@ class Team(BaseModel):
         List of Player models associated with this team.
         """
         return Player.objects.filter(team=self)
+
+
+class TeamColor(BaseModel):
+    """
+    One color in a club's palette. The row points at the team.
+    A club keeps two to five of these. Slot 1 is the first color.
+    """
+
+    team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name="colors")
+    name = models.CharField(max_length=64)
+    hex = models.CharField(
+        max_length=7,
+        validators=[RegexValidator(r"^#[0-9A-Fa-f]{6}$", "Use a hex color like #CE1141.")],
+        help_text="A hex color, like #CE1141.",
+    )
+    sort_order = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)],
+        help_text="1 is the first color. A club has slots 1 through 5.",
+    )
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["team", "sort_order"], name="unique_team_color_slot"),
+            models.CheckConstraint(
+                condition=models.Q(sort_order__gte=1, sort_order__lte=5),
+                name="team_color_slot_between_1_and_5",
+            ),
+        ]
+
+    def __unicode__(self):
+        return f"{self.name} {self.hex}"
 
 
 class Venue(BaseModel):
