@@ -118,6 +118,8 @@ def create_kept_rows(season, team, player):
     other = models.Player.objects.create(name="Kept Duplicate")
     models.DuplicatePlayerCandidate.objects.create(player1=player, player2=other)
     models.OwnerAPIToken.create_token(owner, label="kept")
+    job = models.ScheduledJob.objects.create(name="Kept job", command="check")
+    models.JobRun.objects.create(job=job, started_at=timezone.now())
     snapshot = models.HalfRosterSnapshot.objects.create(season=season, half=1)
     models.HalfRosterSnapshotPlayer.objects.create(
         snapshot=snapshot,

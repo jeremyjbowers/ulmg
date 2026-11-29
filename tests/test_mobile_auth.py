@@ -7,6 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 from datetime import timedelta
 from unittest.mock import patch, MagicMock
+from urllib.parse import quote
 
 from ulmg import models, utils
 
@@ -37,13 +38,17 @@ class MobileAuthTestCase(TestCase):
             for user_agent in self.mobile_user_agents:
                 response = self.client.post(
                     reverse('login'),
-                    data={'email': 'test@example.com'},
+                    data={'email': 'test@example.com', 'login_method': 'magic_link'},
                     HTTP_USER_AGENT=user_agent
                 )
                 
-                # Should succeed regardless of user agent
+                # Should succeed regardless of user agent. The reply does not
+                # say whether the address is on file.
                 self.assertEqual(response.status_code, 200)
-                self.assertContains(response, 'you will receive a magic link')
+                self.assertContains(
+                    response,
+                    'If that email address is in our system, you will receive a magic link shortly.',
+                )
                 
                 # Should have created a magic link token
                 self.assertTrue(
@@ -173,15 +178,19 @@ class MobileAuthTestCase(TestCase):
     def test_mobile_magic_link_with_malformed_tokens(self):
         """Test mobile handling of malformed or truncated magic link tokens"""
         magic_link = models.MagicLinkToken.create_for_user(self.user)
-        
-        # Test various malformed tokens that might occur on mobile
+        # A token the URL can carry, with both characters a mail client might strip.
+        magic_link.token = "mobile-link_token-with-breaks"
+        magic_link.save()
+
+        # Test various malformed tokens that might occur on mobile.
+        # Dropping "-" or "_" has to change the token; a random token
+        # sometimes contains neither, and then the original would still log in.
         malformed_tokens = [
-            magic_link.token[:-5],  # Truncated token
-            magic_link.token + 'extra',  # Token with extra characters
-            magic_link.token.replace('-', ''),  # Token with dashes removed
-            magic_link.token.replace('_', ''),  # Token with underscores removed
-            '',  # Empty token
-            'invalid-token-123'  # Completely invalid token
+            magic_link.token[:-5],
+            magic_link.token + "extra",
+            magic_link.token.replace("-", ""),
+            magic_link.token.replace("_", ""),
+            "invalid-token-123",
         ]
         
         for token in malformed_tokens:
@@ -207,12 +216,15 @@ class MobileAuthTestCase(TestCase):
                 # Step 1: Request magic link
                 response = self.client.post(
                     reverse('login'),
-                    data={'email': 'test@example.com'},
+                    data={'email': 'test@example.com', 'login_method': 'magic_link'},
                     HTTP_USER_AGENT=user_agent
                 )
                 
-                # Step 2: Simulate email client opening link
-                magic_link = models.MagicLinkToken.objects.filter(user=self.user).first()
+                # Step 2: Simulate email client opening link.
+                # A second request retires the unused token, so the live one is the newest.
+                magic_link = models.MagicLinkToken.objects.filter(
+                    user=self.user, active=True
+                ).order_by("-id").first()
                 self.assertIsNotNone(magic_link)
                 
                 # Step 3: Simulate click from email client (different session)
@@ -242,7 +254,8 @@ class MobileAuthTestCase(TestCase):
                 magic_link = models.MagicLinkToken.create_for_user(self.user)
                 
                 response = self.client.get(
-                    reverse('magic_login_verify', kwargs={'token': magic_link.token}) + f'?next={next_url}',
+                    reverse('magic_login_verify', kwargs={'token': magic_link.token})
+                    + '?next=' + quote(next_url, safe=''),
                     HTTP_USER_AGENT=user_agent
                 )
                 
@@ -376,7 +389,7 @@ class MobileAuthIntegrationTestCase(TestCase):
             # Step 1: Request magic link
             response = client.post(
                 reverse('login'),
-                data={'email': 'test@example.com'},
+                data={'email': 'test@example.com', 'login_method': 'magic_link'},
                 HTTP_USER_AGENT=mobile_ua
             )
             

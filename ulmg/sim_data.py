@@ -111,6 +111,9 @@ KEPT_MODELS = [
     models.Occurrence,
     models.DuplicatePlayerCandidate,
     models.OwnerAPIToken,
+    # The commissioner's command schedule and its logs. A season reset leaves them.
+    models.ScheduledJob,
+    models.JobRun,
     # The rosters each half started with: the reset restores from them and a
     # later playoff rule reads them. Retaken until the half starts again.
     models.HalfRosterSnapshot,
