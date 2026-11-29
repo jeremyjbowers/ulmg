@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 from django.db import transaction
 from django.db.models import Q
+from django.template.defaultfilters import floatformat
 
 from ulmg import box_score, models, usage
 from ulmg.constants import CONFERENCE_BY_DIVISION
@@ -45,6 +46,23 @@ PITCHING_LEADERS = (
     ("w", "Wins"), ("sv", "Saves"), ("hld", "Holds"), ("so", "Strikeouts"), ("ip", "Innings"),
     ("g", "Games"), ("gs", "Starts"),
 )
+# Rate boards computed from the counting stats. The third item is true when a lower number ranks first.
+BATTING_RATE_LEADERS = (
+    ("avg", "Batting average", False),
+    ("obp", "On-base percentage", False),
+    ("slg", "Slugging percentage", False),
+    ("iso", "Isolated power", False),
+)
+PITCHING_RATE_LEADERS = (
+    ("era", "ERA", True),
+    ("whip", "WHIP", True),
+    ("k_9", "K/9", False),
+    ("bb_9", "BB/9", True),
+)
+RATE_KIND = {
+    "avg": "slash", "obp": "slash", "slg": "slash", "iso": "slash",
+    "era": "era", "whip": "era", "k_9": "nine", "bb_9": "nine",
+}
 LEADERS_SHOWN = 10
 
 
@@ -547,6 +565,11 @@ def team_results(team, season):
 class LeaderRow:
     player: object
     value: object
+    display: object = None
+
+    def __post_init__(self):
+        if self.display is None:
+            self.display = self.value
 
 
 @dataclass
@@ -562,27 +585,44 @@ class Leaders:
     pitching: list
 
 
-def _board(lines, attribute, key, label, limit):
+def _board(lines, attribute, key, label, limit, prepare=None, ascending=False, keep_zero=False):
     rows = []
     for line in lines:
-        stats = getattr(line, attribute) or {}
+        raw = getattr(line, attribute) or {}
+        stats = prepare(raw) if prepare else raw
+        if not stats:
+            continue
         value = stats.get(key)
-        if value:
-            rows.append(LeaderRow(line.player, value))
-    rows.sort(key=lambda r: (-r.value, r.player.name or ""))
+        if value is None or (not keep_zero and not value):
+            continue
+        display = format_sim_rate(value, RATE_KIND[key]) if key in RATE_KIND else None
+        rows.append(LeaderRow(line.player, value, display))
+    rows.sort(key=lambda r: (r.value if ascending else -r.value, r.player.name or ""))
     return Board(key, label, rows[:limit])
 
 
 def leaders(season, limit=LEADERS_SHOWN):
-    """The season's leaders in each counting stat, from its 6-ulmg lines."""
+    """The season's leaders, from its 6-ulmg lines. Rates are computed from the counting stats."""
     lines = list(
         models.PlayerStatSeason.objects.filter(season=season, classification=ULMG, is_career=False).select_related(
             "player__team"
         )
     )
     return Leaders(
-        batting=[_board(lines, "hit_stats", key, label, limit) for key, label in BATTING_LEADERS],
-        pitching=[_board(lines, "pitch_stats", key, label, limit) for key, label in PITCHING_LEADERS],
+        batting=[_board(lines, "hit_stats", key, label, limit) for key, label in BATTING_LEADERS] + [
+            _board(
+                lines, "hit_stats", key, label, limit,
+                prepare=hit_stats_from_line, ascending=low_first, keep_zero=True,
+            )
+            for key, label, low_first in BATTING_RATE_LEADERS
+        ],
+        pitching=[_board(lines, "pitch_stats", key, label, limit) for key, label in PITCHING_LEADERS] + [
+            _board(
+                lines, "pitch_stats", key, label, limit,
+                prepare=pitch_stats_from_line, ascending=low_first, keep_zero=True,
+            )
+            for key, label, low_first in PITCHING_RATE_LEADERS
+        ],
     )
 
 
@@ -613,6 +653,59 @@ def _count(value):
         return int(value or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def hit_stats_from_line(stats):
+    """A stored 6-ulmg hitting line with rates computed from its counting stats. Missing counts are zero."""
+    if not stats:
+        return None
+    return hit_stats({key: _count(stats.get(key)) for key in HIT_TOTAL_KEYS})
+
+
+def pitch_stats_from_line(stats):
+    """A stored 6-ulmg pitching line with rates computed from its counting stats. Outs win; otherwise innings."""
+    if not stats:
+        return None
+    row = {key: _count(stats.get(key)) for key in PITCH_TOTAL_KEYS}
+    if stats.get("outs") not in (None, ""):
+        row["outs"] = _count(stats.get("outs"))
+    else:
+        row["outs"] = usage.innings_to_outs(stats.get("ip"))
+    return pitch_stats(row)
+
+
+@dataclass
+class PresentedLine:
+    classification: str
+    hit_stats: object
+    pitch_stats: object
+
+
+def presented_line(line):
+    """The 6-ulmg line the player page shows, with rates computed from the counting stats."""
+    if line is None:
+        return None
+    return PresentedLine(
+        classification=line.classification,
+        hit_stats=hit_stats_from_line(line.hit_stats),
+        pitch_stats=pitch_stats_from_line(line.pitch_stats),
+    )
+
+
+def format_sim_rate(value, kind):
+    """The text the sim leaderboard and the player page share. A dash when the rate was not computed."""
+    if value is None or value == "":
+        return "-"
+    if kind == "slash":
+        text = str(floatformat(value, 3))
+        if text.startswith("0."):
+            return text[1:]
+        if text.startswith("-0."):
+            return "-" + text[2:]
+        return text
+    if kind == "era":
+        return str(floatformat(value, 2))
+    return str(floatformat(value, 1))
 
 
 def _batting_avg(value):

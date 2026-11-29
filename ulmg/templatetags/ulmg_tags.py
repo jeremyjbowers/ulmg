@@ -144,6 +144,14 @@ def percents_to_hundreds(value):
     return value * 100.0
 
 
+@register.filter(name="sim_rate")
+def sim_rate(value, kind):
+    """A sim rate printed the same way as the leaders page. A dash when it cannot be computed."""
+    from ulmg import season_record
+
+    return season_record.format_sim_rate(value, kind)
+
+
 @register.filter(name="kill_leading_zero")
 def kill_leading_zero(value):
     if isinstance(value, Decimal):

@@ -283,11 +283,11 @@
                 <td class="text-center py-1">{{ s.bb }}</td>
                 <td class="text-center py-1">{{ s.so }}</td>
                 <td class="text-center py-1">{{ s.sb }}</td>
-                <td class="text-center py-1">{{ s.avg|floatformat:3|kill_leading_zero|default_if_none:"-" }}</td>
-                <td class="text-center py-1">{{ s.obp|floatformat:3|kill_leading_zero|default_if_none:"-" }}</td>
-                <td class="text-center py-1">{{ s.slg|floatformat:3|kill_leading_zero|default_if_none:"-" }}</td>
-                <td class="text-center py-1">{{ s.ops|floatformat:3|kill_leading_zero|default_if_none:"-" }}</td>
-                <td class="text-center py-1">{{ s.iso|floatformat:3|kill_leading_zero|default_if_none:"-" }}</td>
+                <td class="text-center py-1">{{ s.avg|sim_rate:"slash" }}</td>
+                <td class="text-center py-1">{{ s.obp|sim_rate:"slash" }}</td>
+                <td class="text-center py-1">{{ s.slg|sim_rate:"slash" }}</td>
+                <td class="text-center py-1">{{ s.ops|sim_rate:"slash" }}</td>
+                <td class="text-center py-1">{{ s.iso|sim_rate:"slash" }}</td>
                 <td class="text-center py-1">{% with pct=s.k_pct|default_if_none:"" %}{% if pct != "" %}{{ pct|percents_to_hundreds|floatformat:"1" }}{% else %}-{% endif %}{% endwith %}</td>
                 <td class="text-center py-1">{% with pct=s.bb_pct|default_if_none:"" %}{% if pct != "" %}{{ pct|percents_to_hundreds|floatformat:"1" }}{% else %}-{% endif %}{% endwith %}</td>
             </tr>
@@ -336,10 +336,10 @@
                 <td class="text-center py-1">{{ s.hr }}</td>
                 <td class="text-center py-1">{{ s.bb }}</td>
                 <td class="text-center py-1">{{ s.so }}</td>
-                <td class="text-center py-1">{{ s.era|floatformat:2|default_if_none:"-" }}</td>
-                <td class="text-center py-1">{{ s.whip|floatformat:2|default_if_none:"-" }}</td>
-                <td class="text-center py-1">{{ s.k_9|floatformat:1|default_if_none:"-" }}</td>
-                <td class="text-center py-1">{{ s.bb_9|floatformat:1|default_if_none:"-" }}</td>
+                <td class="text-center py-1">{{ s.era|sim_rate:"era" }}</td>
+                <td class="text-center py-1">{{ s.whip|sim_rate:"era" }}</td>
+                <td class="text-center py-1">{{ s.k_9|sim_rate:"nine" }}</td>
+                <td class="text-center py-1">{{ s.bb_9|sim_rate:"nine" }}</td>
             </tr>
             {% endwith %}
         </tbody>
