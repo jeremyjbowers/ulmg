@@ -67,6 +67,25 @@ class DimensionFileTest(SimpleTestCase):
             for degrees, feet in fence:
                 self.assertTrue(280 <= feet <= 450, (entry["name"], degrees, feet))
 
+    def test_every_park_has_traced_foul_ground_from_home_out_to_each_pole(self):
+        for venue_id, entry in self.parks.items():
+            lines = entry["foul_line_ft"]
+            self.assertEqual(park.clean_rules(entry)["foul_line_ft"], lines, entry["name"])
+            for side, pole in (("third", "lf_line"), ("first", "rf_line")):
+                along = [feet for feet, _ in lines[side]]
+                self.assertEqual(along[0], 0, (entry["name"], side))
+                self.assertEqual(along[-1], entry["distances_ft"][pole], (entry["name"], side))
+                for feet, out in lines[side]:
+                    self.assertTrue(0 < out <= 80, (entry["name"], side, feet, out))
+                # The widest foul ground is near home, not out by the pole.
+                self.assertGreater(lines[side][1][1], lines[side][-1][1], (entry["name"], side))
+            self.assertTrue(40 <= entry["backstop_ft"] <= 70, (entry["name"], entry["backstop_ft"]))
+
+    def test_wrigley_has_less_foul_ground_than_progressive_field(self):
+        wrigley, progressive = self.parks["17"], self.parks["5"]
+        self.assertLess(wrigley["backstop_ft"], progressive["backstop_ft"])
+        self.assertLess(wrigley["foul_line_ft"]["third"][6][1], progressive["foul_line_ft"]["third"][6][1])
+
     def test_fenway_s_wall_turns_sharply_out_from_the_short_right_field_pole(self):
         fence = dict((degrees, feet) for degrees, feet in self.parks[FENWAY]["fence_ft"])
         pole = fence[45]

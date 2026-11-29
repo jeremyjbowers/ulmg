@@ -90,6 +90,33 @@ class FieldContractTest(SimpleTestCase):
             self.assertEqual(park.rules(_venue(rules={"fence_ft": fence}))["fence_ft"], [], fence)
         self.assertEqual(park.rule_problems({"fence_ft": [[0, 390]]}), ["fence_ft"])
 
+    def test_a_field_has_no_traced_foul_ground_until_one_is_stored(self):
+        drawn = park.rules(_venue())
+        self.assertEqual(drawn["foul_line_ft"], {})
+        self.assertEqual(drawn["backstop_ft"], 60)
+        traced = {"third": [[0, 55], [90, 48], [330, 6]], "first": [[0, 55], [120, 40], [325, 4]]}
+        drawn = park.rules(_venue(rules={"foul_line_ft": traced, "backstop_ft": 52}))
+        self.assertEqual(drawn["foul_line_ft"], traced)
+        self.assertEqual(drawn["backstop_ft"], 52)
+
+    def test_traced_foul_ground_runs_out_each_line_from_home(self):
+        good = [[0, 55], [90, 48], [330, 6]]
+        for side in (
+            [[10, 55], [90, 48], [330, 6]],
+            [[0, 55], [90, 48], [60, 40], [330, 6]],
+            [[0, 55], [90, -4], [330, 6]],
+            [[0, 55], [90, "wide"], [330, 6]],
+            [[0, 55], [90, True], [330, 6]],
+            [[0, 55, 1], [330, 6]],
+            [[0, 55]],
+            "a lot of grass",
+        ):
+            stored = {"foul_line_ft": {"third": side, "first": good}}
+            self.assertEqual(park.rules(_venue(rules=stored))["foul_line_ft"], {}, side)
+        self.assertEqual(park.rules(_venue(rules={"foul_line_ft": {"third": good}}))["foul_line_ft"], {})
+        self.assertEqual(park.rule_problems({"foul_line_ft": {"third": good}}), ["foul_line_ft"])
+        self.assertEqual(park.rule_problems({"backstop_ft": -3}), ["backstop_ft"])
+
     def test_event_scores_become_the_factors_the_sim_reads(self):
         team = _team("COL", _venue(park_factor=115, pf_runs=132, pf_1b=110, pf_2b=130, pf_3b=177, pf_hr=119))
         self.assertEqual(park.engine_park(team), {

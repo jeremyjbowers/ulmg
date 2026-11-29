@@ -1,4 +1,4 @@
-{# ABOUTME: The field from above in its stands: mowed and crosshatched grass, mottled foul ground, a raised mound, fielders tagged with their ratings, runners with their speed. #}
+{# ABOUTME: The field from above in its stands: mowed and crosshatched grass, mottled foul ground, on-deck circles and dugouts in club colors, a crowd in the stands, a raised mound, fielders tagged with their ratings, runners with their speed. #}
 {# ABOUTME: Expects `field` from game_hud.field. The SVG is the end state; the page script animates the last play onto it. #}
 {% with d=field.drawing c=field.drawing.colors s=field.drawing.stands %}
 <div class="hud-field{% if d.turf %} turf{% endif %}" id="hud-field">
@@ -35,6 +35,9 @@
             <path id="stand-edge" d="{{ s.edge }}" fill="none" stroke-linejoin="round"/>
             <mask id="lower-deck" maskUnits="userSpaceOnUse" x="-3000" y="-3000" width="6000" height="6000"><use href="#stand-edge" stroke="#fff" stroke-width="{{ s.lower_deck }}"/></mask>
             <mask id="bleacher-ring" maskUnits="userSpaceOnUse" x="-3000" y="-3000" width="6000" height="6000"><use href="#stand-edge" stroke="#fff" stroke-width="{{ s.bleacher_depth }}"/></mask>
+            <pattern id="crowd" width="{{ s.crowd_tile }}" height="{{ s.crowd_tile }}" patternUnits="userSpaceOnUse">
+                {% for fan in s.crowd %}<ellipse cx="{{ fan.x }}" cy="{{ fan.y }}" rx="1.9" ry="1.4" fill="{{ fan.shirt }}"/><circle cx="{{ fan.x }}" cy="{{ fan.y }}" r="1" fill="{{ fan.head }}"/>{% endfor %}
+            </pattern>
             <g id="stand-sections">
                 {% for section in s.sections %}<polygon points="{{ section }}" fill="#000" opacity="{{ s.section_shade }}"/>{% endfor %}
                 {% for a in s.aisles %}<line x1="{{ a.x1 }}" y1="{{ a.y1 }}" x2="{{ a.x2 }}" y2="{{ a.y2 }}" stroke="{{ s.aisle }}" stroke-width="2.5" opacity=".8"/>{% endfor %}
@@ -44,13 +47,16 @@
             <rect x="20" y="62" width="560" height="482" fill="{{ s.ground }}"/>
             <g class="grandstand" clip-path="url(#grandstand-clip)">
                 {% for band in s.grandstand %}{% if band.width > s.concourse_back %}<use href="#stand-edge" stroke-width="{{ band.width }}" stroke="{{ band.color }}"/>{% endif %}{% endfor %}
+                <use class="crowd" href="#stand-edge" stroke-width="{{ s.grandstand.0.width }}" stroke="url(#crowd)"/>
                 <use href="#stand-sections"/>
                 {% for band in s.grandstand %}{% if band.width <= s.concourse_back %}<use href="#stand-edge" stroke-width="{{ band.width }}" stroke="{{ band.color }}"/>{% endif %}{% endfor %}
+                <use class="crowd" href="#stand-edge" stroke-width="{{ s.lower_deck }}" stroke="url(#crowd)"/>
                 <use href="#stand-sections" mask="url(#lower-deck)"/>
                 {% for t in s.tunnels %}<rect class="tunnel" x="-6" y="-4.5" width="12" height="9" rx="1" transform="translate({{ t.x }} {{ t.y }}) rotate({{ t.turn }})" fill="{{ s.gap }}"/>{% endfor %}
             </g>
             <g class="bleachers" clip-path="url(#bleacher-clip)">
                 {% for band in s.bleachers %}<use href="#stand-edge" stroke-width="{{ band.width }}" stroke="{{ band.color }}"/>{% endfor %}
+                <use class="crowd" href="#stand-edge" stroke-width="{{ s.bleacher_depth }}" stroke="url(#crowd)"/>
                 <use href="#stand-sections" mask="url(#bleacher-ring)"/>
             </g>
         </g>
@@ -59,7 +65,12 @@
             <rect x="{{ dug.left }}" y="-2" width="{{ dug.length }}" height="{{ dug.depth|add:2 }}" rx="2" fill="{{ s.gap }}"/>
             <rect x="{{ dug.left }}" y="{{ dug.bench }}" width="{{ dug.length }}" height="3" fill="{{ s.aisle }}" opacity=".45"/>
             <rect x="{{ dug.left }}" y="{{ dug.roof }}" width="{{ dug.length }}" height="{{ dug.roof_depth }}" rx="1.5" fill="{{ dug.roof_color }}"/>
+            {% if dug.club %}<text class="dugout-letters" x="0" y="{{ dug.roof_middle }}" text-anchor="middle" dominant-baseline="central" fill="#fff" font-size="8" font-weight="700" letter-spacing="2">{{ dug.club.abbreviation }}</text>{% endif %}
             <line x1="{{ dug.left }}" y1="-1" x2="{{ dug.right }}" y2="-1" stroke="{{ s.aisle }}" stroke-width="2"/>
+        </g>{% endfor %}
+        {% for deck in d.on_deck %}<g class="on-deck" transform="translate({{ deck.x }} {{ deck.y }})">
+            <circle r="{{ deck.r }}" fill="{{ deck.color|default:c.foul_alt }}" stroke="#fff" stroke-width="1.5" opacity=".92"/>
+            {% if deck.club.logo %}<image href="{{ deck.club.logo }}" x="-{{ deck.r|add:-3 }}" y="-{{ deck.r|add:-3 }}" width="{{ deck.r|add:deck.r|add:-6 }}" height="{{ deck.r|add:deck.r|add:-6 }}" preserveAspectRatio="xMidYMid meet"/>{% elif deck.club %}<text text-anchor="middle" dominant-baseline="central" fill="#fff" font-size="10" font-weight="800">{{ deck.club.abbreviation }}</text>{% endif %}
         </g>{% endfor %}
         <g clip-path="url(#fair-clip)">
             <path d="{{ d.fence }}" fill="url(#grass-mow)"/>

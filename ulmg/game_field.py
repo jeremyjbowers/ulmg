@@ -45,8 +45,9 @@ TURF_COLORS = {
     "mound_lo": "#7a5a38",
     "shadow": "#101820",
 }
-# Foul ground is a band this many SVG units wide per foot of the park's foul_ft, along each line and around behind home.
-FOUL_SCALE = 1.2
+# Foul ground's outer edge is sampled this often down each line, in feet, and every this many degrees around behind home.
+FOUL_STEP_FT = 15
+BACKSTOP_STEP_DEG = 5
 # The foul ground's mottle: one square tile of this size, scattered with this many marks.
 FOUL_TILE = 120
 FOUL_MARKS = 44
@@ -84,6 +85,28 @@ DUGOUT_FROM_FT = 22
 DUGOUT_TO_FT = 84
 DUGOUT_DEPTH = 18
 DUGOUT_ROOF = "#4a4f55"
+# Each on-deck circle sits this far down its line from home, this share of the way out to the seats, and is this many SVG units across, so a club's logo fits.
+ON_DECK_FT = 32
+ON_DECK_SHARE = 0.42
+ON_DECK_RADIUS = 20
+# A club color this close to white is the road-grey or white of a palette, not a color to paint a stadium.
+NEAR_WHITE = 225
+# The bleachers take this share of the home club's second color over their own.
+BLEACHER_TINT = 0.35
+# The crowd: one square tile of this size, a seat every this many SVG units, and this share of the seats taken.
+CROWD_TILE = 36
+CROWD_SPACING = 4.5
+CROWD_FULL = 0.8
+# Of the fans, this share wear the home club's colors and this share the visitors'. The rest dress plain.
+CROWD_HOME = 0.55
+CROWD_AWAY = 0.1
+CROWD_PLAIN = ["#ece8de", "#2a2b2e", "#4f6584", "#8d9298", "#b7a88c", "#6d7d5b"]
+CROWD_SKIN = ["#f1c9a5", "#e0ac84", "#c68a62", "#9a6544", "#6e4630", "#4b2f20"]
+# A fan in a club's colors wears its cap this often.
+CROWD_CAP = 0.35
+# Seats in club colors are weathered toward this grey by this share, so a bright club color does not shout over the field.
+SEAT_WEATHER = "#3a3d42"
+SEAT_WEATHER_SHARE = 0.3
 # Distance labels sit this far inside the fence, and the two at the lines this many degrees inside fair territory.
 LABEL_INSET_FT = 24
 LINE_LABEL_INSET_DEG = 5
@@ -255,31 +278,63 @@ def park_random(rules):
     return random.Random(int(hashlib.sha256(text.encode()).hexdigest()[:16], 16))
 
 
+def foul_out(rules, side, along):
+    """Feet of foul ground beyond the third- or first-base line, `along` feet down it from home: the park's trace, or foul_ft everywhere."""
+    lines = rules.get("foul_line_ft") or {}
+    pairs = lines.get(side)
+    if not pairs:
+        return rules["foul_ft"]
+    for (a, left), (b, right) in zip(pairs, pairs[1:]):
+        if a <= along <= b:
+            return left + (right - left) * (along - a) / (b - a)
+    return pairs[-1][1] if along > pairs[-1][0] else pairs[0][1]
+
+
+def _line_spot(side, along, out):
+    """A world spot in feet: `along` feet down a foul line from home, then `out` feet into foul ground."""
+    root = math.sqrt(2)
+    if side == "third":
+        return ((-along - out) / root, (along - out) / root)
+    return ((along + out) / root, (along - out) / root)
+
+
 def foul_band(rules):
     """
-    Foul ground: a band along each foul line, the park's foul_ft wide, rounded behind home.
+    Foul ground: from the left-field pole down the third-base line, around
+    behind home at the backstop, and up the first-base line to the right-field
+    pole, as wide off each line as the park is.
 
-    Returns the band's outline (with fair territory inside it) and the band's outer
-    corners at the two foul poles.
+    Returns the outer edge as a path (with fair territory inside it) and as SVG points.
     """
     distances = rules["distances_ft"]
-    width = rules["foul_ft"] * FOUL_SCALE
+    outline = []
+    third_pole = distances["lf_line"]
+    steps = list(range(0, math.ceil(third_pole), FOUL_STEP_FT)) + [third_pole]
+    for along in reversed(steps):
+        outline.append(world_point(*_line_spot("third", along, foul_out(rules, "third", along))))
+    # Behind home: from straight out off the third-base line (-135 degrees) around to straight out off the first-base line (135).
+    third_out, first_out = foul_out(rules, "third", 0), foul_out(rules, "first", 0)
+    backstop = rules["backstop_ft"]
+    for degrees in range(-135 - BACKSTOP_STEP_DEG, -181, -BACKSTOP_STEP_DEG):
+        share = (-135 - degrees) / 45
+        outline.append(_behind(third_out + (backstop - third_out) * share, degrees))
+    for degrees in range(180 - BACKSTOP_STEP_DEG, 135, -BACKSTOP_STEP_DEG):
+        share = (degrees - 135) / 45
+        outline.append(_behind(first_out + (backstop - first_out) * share, degrees))
+    first_pole = distances["rf_line"]
+    steps = list(range(0, math.ceil(first_pole), FOUL_STEP_FT)) + [first_pole]
+    for along in steps:
+        outline.append(world_point(*_line_spot("first", along, foul_out(rules, "first", along))))
     left_pole = point(distances["lf_line"], -45)
     right_pole = point(distances["rf_line"], 45)
-    hx, hy = HOME
-    out = width / math.sqrt(2)
-    # Outward from each line: down and to the left of the left-field line, down and to the right of the right-field line.
-    left = (round(left_pole[0] - out, 1), round(left_pole[1] + out, 1))
-    right = (round(right_pole[0] + out, 1), round(right_pole[1] + out, 1))
-    beside_left = (round(hx - out, 1), round(hy + out, 1))
-    beside_right = (round(hx + out, 1), round(hy + out, 1))
-    behind = (hx, round(hy + width * math.sqrt(2), 1))
-    path = (
-        f"M {left_pole[0]} {left_pole[1]} L {left[0]} {left[1]} L {beside_left[0]} {beside_left[1]}"
-        f" Q {behind[0]} {behind[1]} {beside_right[0]} {beside_right[1]}"
-        f" L {right[0]} {right[1]} L {right_pole[0]} {right_pole[1]}"
-    )
-    return {"path": path, "left": left, "right": right, "beside_left": beside_left, "beside_right": beside_right, "behind": behind}
+    path = f"M {left_pole[0]} {left_pole[1]}" + "".join(f" L {x} {y}" for x, y in outline) + f" L {right_pole[0]} {right_pole[1]}"
+    return {"path": path, "outline": outline}
+
+
+def _behind(feet, degrees):
+    """SVG x, y of a spot `feet` from home at `degrees` off the line to center, for spots behind the plate."""
+    radians = math.radians(degrees)
+    return world_point(feet * math.sin(radians), feet * math.cos(radians))
 
 
 def foul_marks(rng):
@@ -333,19 +388,11 @@ def _shade(color, share):
     return "#" + "".join(f"{round(c * (1 - share)):02x}" for c in (red, green, blue))
 
 
-def _outline_points(band):
-    """The outer edge of the foul ground as points: from the left-field pole down the line, around behind home, and up to the right-field pole."""
-    (lx, ly), (rx, ry) = band["left"], band["right"]
-    bl, br, behind = band["beside_left"], band["beside_right"], band["behind"]
-    points = [(lx, ly), bl]
-    for step in range(1, 12):
-        t = step / 12
-        points.append((
-            (1 - t) ** 2 * bl[0] + 2 * (1 - t) * t * behind[0] + t ** 2 * br[0],
-            (1 - t) ** 2 * bl[1] + 2 * (1 - t) * t * behind[1] + t ** 2 * br[1],
-        ))
-    points += [br, (rx, ry)]
-    return points
+def _mix(color, other, share):
+    """A color moved toward `other` by `share` (0 to 1)."""
+    a = [int(color[i : i + 2], 16) for i in (1, 3, 5)]
+    b = [int(other[i : i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * share):02x}" for x, y in zip(a, b))
 
 
 def _ray_hit(points, angle):
@@ -365,15 +412,23 @@ def _ray_hit(points, angle):
     return None if best is None else (hx + dx * best, hy + dy * best, dx, dy)
 
 
-def stands(rng, fence_back, band):
+def stands(rng, fence_back, band, home=None, away=None):
     """
     The stadium around the field, all following the edge of the playing field:
     behind the foul lines a lower deck, a concourse and an upper deck, cut into
     sections by aisles with tunnels into the lower deck; behind the outfield wall
     bleachers to a back wall, with the ground beyond.
+
+    The seats are the home club's first color and the bleachers take a little of
+    its second. A club without colors gets the park's own seeded colors.
     """
     seat, seat_gap = rng.choice(SEAT_COLORS)
     bleacher = rng.choice(BLEACHER_COLORS)
+    if home and home["primary"]:
+        seat = _mix(home["primary"], SEAT_WEATHER, SEAT_WEATHER_SHARE)
+        seat_gap = _shade(seat, 0.35)
+        if home["secondary"]:
+            bleacher = _mix(bleacher, home["secondary"], BLEACHER_TINT)
     upper = _shade(seat, 0.28)
     depth = round(rng.uniform(5, 7.5), 1)
     concourse_back = LOWER_DECK + CONCOURSE_WIDTH
@@ -388,7 +443,7 @@ def stands(rng, fence_back, band):
     spacing = rng.choice((8, 9, 10, 11, 12))
     offset = rng.uniform(0, spacing)
     aisles, sections, tunnels = [], [], []
-    outline = _outline_points(band)
+    outline = band["outline"]
     angle = -180 + offset
     index = 0
     while angle < 180:
@@ -406,6 +461,8 @@ def stands(rng, fence_back, band):
         index += 1
     left_far, right_far = point(1000, -45), point(1000, 45)
     return {
+        "crowd": crowd(rng, home, away),
+        "crowd_tile": CROWD_TILE,
         "edge": band["path"] + fence_back + " Z",
         "seat": seat,
         "seat_gap": seat_gap,
@@ -428,22 +485,59 @@ def stands(rng, fence_back, band):
     }
 
 
-def dugouts(band_width):
+def crowd(rng, home=None, away=None):
+    """
+    The fans in one tile of seats, seen from above: a shirt and a head (or a
+    cap) at most seats, a little off the seat's center. Most wear the home
+    club's colors and a few the visitors'. The tile repeats across every deck.
+    """
+    home_colors = _club_colors(home)
+    away_colors = _club_colors(away)
+    fans = []
+    count = int(CROWD_TILE // CROWD_SPACING)
+    for row in range(count):
+        for seat in range(count):
+            if rng.random() > CROWD_FULL:
+                continue
+            pick = rng.random()
+            if home_colors and pick < CROWD_HOME:
+                colors = home_colors
+            elif away_colors and pick < CROWD_HOME + CROWD_AWAY:
+                colors = away_colors
+            else:
+                colors = None
+            shirt = rng.choice(colors) if colors else rng.choice(CROWD_PLAIN)
+            head = rng.choice(CROWD_SKIN)
+            if colors and rng.random() < CROWD_CAP:
+                head = colors[0]
+            x = (seat + 0.5) * CROWD_SPACING + rng.uniform(-0.6, 0.6)
+            y = (row + 0.5) * CROWD_SPACING + rng.uniform(-0.4, 0.4)
+            fans.append({"x": round(x, 1), "y": round(y, 1), "shirt": shirt, "head": head})
+    return fans
+
+
+def _club_colors(club):
+    if not club or not club["primary"]:
+        return []
+    return [color for color in (club["primary"], club["secondary"]) if color]
+
+
+def dugouts(rules, home=None, away=None):
     """
     Each team's dugout, cut into the front of the stands where the seats would
     be, along the third- and first-base lines between home and the base. Each
     is turned along its line with its open front on the edge of foul ground
-    and its roof behind, into the stands.
+    and its roof behind, into the stands. The visitors take the third-base
+    side and the home club the first-base side, each under a roof in its color.
     """
     middle = (DUGOUT_FROM_FT + DUGOUT_TO_FT) / 2
     length = round(warp(DUGOUT_TO_FT) - warp(DUGOUT_FROM_FT), 1)
-    out = band_width / math.sqrt(2)
     shown = []
-    for degrees, side, turn in ((-45, -1, 45), (45, 1, -45)):
-        x, y = point(middle, degrees)
+    for side, turn, club in (("third", 45, away), ("first", -45, home)):
+        x, y = world_point(*_line_spot(side, middle, foul_out(rules, side, middle)))
         shown.append({
-            "x": round(x + side * out, 1),
-            "y": round(y + out, 1),
+            "x": x,
+            "y": y,
             "turn": turn,
             "length": length,
             "depth": DUGOUT_DEPTH,
@@ -451,10 +545,52 @@ def dugouts(band_width):
             "right": round(length / 2, 1),
             "roof": round(DUGOUT_DEPTH * 0.45, 1),
             "roof_depth": round(DUGOUT_DEPTH * 0.55, 1),
+            "roof_middle": round(DUGOUT_DEPTH * 0.45 + DUGOUT_DEPTH * 0.55 / 2, 1),
             "bench": round(DUGOUT_DEPTH * 0.45 - 4, 1),
-            "roof_color": DUGOUT_ROOF,
+            "roof_color": club["primary"] if club and club["primary"] else DUGOUT_ROOF,
+            "club": club,
         })
     return shown
+
+
+def on_deck(rules, home=None, away=None):
+    """
+    The on-deck circles: one in foul ground between home and each dugout, big
+    enough to carry the club's logo, or its letters until the logo is ready.
+    """
+    shown = []
+    for side, club in (("third", away), ("first", home)):
+        out = foul_out(rules, side, ON_DECK_FT) * ON_DECK_SHARE
+        x, y = world_point(*_line_spot(side, ON_DECK_FT, out))
+        shown.append({
+            "x": x,
+            "y": y,
+            "r": ON_DECK_RADIUS,
+            "color": club["primary"] if club and club["primary"] else None,
+            "club": club,
+        })
+    return shown
+
+
+def club_look(team):
+    """
+    What the park shows of a club: its letters, its logo's address, and its
+    first two colors that are not white or road grey. None without a team.
+    """
+    if team is None:
+        return None
+    colors = [color.hex for color in team.colors.all() if not _near_white(color.hex)]
+    logo = getattr(team, "logo", None)
+    return {
+        "abbreviation": team.abbreviation,
+        "logo": logo.url if logo else "",
+        "primary": colors[0] if colors else None,
+        "secondary": colors[1] if len(colors) > 1 else None,
+    }
+
+
+def _near_white(color):
+    return all(int(color[i : i + 2], 16) >= NEAR_WHITE for i in (1, 3, 5))
 
 
 def foul_dirt():
@@ -530,8 +666,12 @@ def traced_wall(rules):
     return path, fence_back, tall, (corners[0], corners[-1])
 
 
-def park_drawing(rules):
-    """Every shape of the park, from its rules (see ulmg.park): fair territory, walls, dirt, bases, distance labels, foul ground, stands and the colors."""
+def park_drawing(rules, home=None, away=None):
+    """
+    Every shape of the park, from its rules (see ulmg.park): fair territory,
+    walls, dirt, bases, distance labels, foul ground, stands and the colors.
+    `home` and `away` are club_look results; the home club dresses the stands.
+    """
     distances = rules["distances_ft"]
     walls = rules["wall_ft"]
     keys = list(ANGLES)
@@ -567,8 +707,9 @@ def park_drawing(rules):
         "foul_tile": FOUL_TILE,
         "foul_marks": marks,
         "foul_tiled": _tiled(marks),
-        "stands": stands(rng, fence_back, band),
-        "dugouts": dugouts(rules["foul_ft"] * FOUL_SCALE),
+        "stands": stands(rng, fence_back, band, home, away),
+        "dugouts": dugouts(rules, home, away),
+        "on_deck": on_deck(rules, home, away),
         "tall_walls": tall,
         "dirt": dirt,
         "infield_grass": _xy(inset([bases["home"], bases["first"], bases["second"], bases["third"]], BASEPATH_WIDTH)),

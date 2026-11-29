@@ -579,9 +579,10 @@ def field(play, teams):
     corner = park_corner(sim_game.team_for(play.game, sim_game.HOME))
     defense = game_field.fielders(play, state, fielding, game_field.fence_points(corner["rules"]))
     on_base = game_field.runners(play, state["bases"])
+    home, away = (game_field.club_look(teams.get(side)) for side in (sim_game.HOME, sim_game.AWAY))
     return {
         "park": corner,
-        "drawing": game_field.park_drawing(corner["rules"]),
+        "drawing": game_field.park_drawing(corner["rules"], home=home, away=away),
         "fielders": defense,
         "runners": on_base,
         "text": game_field.describe(teams[fielding], defense, on_base),
