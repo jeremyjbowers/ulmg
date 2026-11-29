@@ -1,6 +1,6 @@
 #!/bin/bash
 # ABOUTME: Every 60 seconds, run the jobs that are due in the admin.
-# ABOUTME: Point a worker at this the way the ulmg-liveup worker runs bin/liveup.sh.
+# ABOUTME: The ulmg-scheduled-jobs App Platform worker runs this script.
 
 while [ 1 ];
 do

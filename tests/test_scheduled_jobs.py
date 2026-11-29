@@ -6,7 +6,8 @@ from io import StringIO
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.conf import settings
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -81,11 +82,14 @@ class CronUnitTests(SimpleTestCase):
         with self.assertRaises(ValueError):
             next_after("0 0 31 2 *", aware(2026, 1, 1, 0, 0))
 
-    @override_settings(TIME_ZONE="America/New_York")
-    def test_following_run_is_read_in_the_site_timezone(self):
+    def test_the_project_timezone_is_eastern(self):
+        self.assertEqual(settings.TIME_ZONE, "America/New_York")
+
+    def test_following_run_is_read_in_eastern_time(self):
         # 14:30 UTC on 15 Jan 2026 is 9:30 Eastern. The next 10:00 Eastern is 15:00 UTC.
         found = following_run("0 10 * * *", aware(2026, 1, 15, 14, 30))
         self.assertEqual(found, aware(2026, 1, 15, 15, 0))
+        self.assertEqual(found.tzinfo.key, "America/New_York")
 
 
 class LogTextUnitTests(SimpleTestCase):
@@ -289,12 +293,12 @@ class ScheduledJobIntegrationTests(TestCase):
         self.assertFalse(models.JobRun.objects.filter(pk=old.pk).exists())
         self.assertTrue(models.JobRun.objects.filter(pk=kept.pk).exists())
 
-    @override_settings(TIME_ZONE="America/New_York")
-    def test_a_finished_run_is_rescheduled_in_the_site_timezone(self):
+    def test_a_finished_run_is_rescheduled_in_eastern_time(self):
         job = due_job(name="Eastern", cron="0 10 * * *", args='-c "print(\'z\')"')
         run_due_jobs()
         job.refresh_from_db()
         local = timezone.localtime(job.next_run)
+        self.assertEqual(local.tzinfo.key, "America/New_York")
         self.assertEqual((local.hour, local.minute, local.second), (10, 0, 0))
         self.assertGreater(job.next_run, timezone.now() - timedelta(minutes=1))
 
@@ -316,13 +320,14 @@ class ScheduledJobE2ETests(TestCase):
         call_command("run_scheduled_jobs", stdout=out)
         self.assertIn("No jobs due.", out.getvalue())
 
-    def test_hourly_live_update_is_seeded_disabled(self):
+    def test_hourly_live_update_is_enabled(self):
         job = models.ScheduledJob.objects.get(name=SEEDED_JOB)
         self.assertEqual(job.command, "live_update")
         self.assertEqual(job.mode, models.ScheduledJob.RECURRING)
         self.assertEqual(job.cron, "0 * * * *")
-        self.assertFalse(job.enabled)
+        self.assertTrue(job.enabled)
         self.assertEqual(job.args, "")
+        self.assertIsNotNone(job.next_run)
 
     def test_the_add_page_lists_commands_and_hides_the_dispatcher(self):
         response = self.client.get(reverse("admin:ulmg_scheduledjob_add"))
@@ -351,6 +356,9 @@ class ScheduledJobE2ETests(TestCase):
         self.assertEqual(job.cron, "30 4 * * *")
         self.assertTrue(job.enabled)
         self.assertIsNotNone(job.next_run)
+        local = timezone.localtime(job.next_run)
+        self.assertEqual(local.tzinfo.key, "America/New_York")
+        self.assertEqual((local.hour, local.minute), (4, 30))
         self.assertGreater(job.next_run, timezone.now() - timedelta(minutes=1))
 
     def test_a_bad_cron_rule_is_rejected_on_the_add_page(self):
