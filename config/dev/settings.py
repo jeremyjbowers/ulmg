@@ -14,6 +14,9 @@ DEBUG = os.environ.get("DEBUG", True)
 
 ALLOWED_HOSTS = ["*"]
 
+# Cron rules in the admin are read in this zone. The league is on Eastern time.
+TIME_ZONE = "America/New_York"
+
 # Allow local ngrok tunnels for dev login / CSRF
 CSRF_TRUSTED_ORIGINS = [
     "https://*.ngrok-free.app",
