@@ -20,6 +20,7 @@ from nameparser import HumanName
 logger = logging.getLogger(__name__)
 
 from ulmg import cards, league, utils
+from ulmg.team_logo import logo_upload_to, team_logo_storage, validate_team_logo
 from ulmg.constants import HITTING_STATS, PITCHING_STATS, STAT_THRESHOLDS
 
 
@@ -252,6 +253,13 @@ class Team(BaseModel):
     city = models.CharField(max_length=255)
     abbreviation = models.CharField(max_length=3)
     nickname = models.CharField(max_length=255)
+    logo = models.FileField(
+        upload_to=logo_upload_to,
+        blank=True,
+        storage=team_logo_storage,
+        validators=[validate_team_logo],
+        help_text="SVG logo. Leave this empty until the art is ready.",
+    )
     division = models.CharField(max_length=255, null=True, blank=True)
     owner_obj = models.ForeignKey(
         Owner, on_delete=models.SET_NULL, null=True, blank=True

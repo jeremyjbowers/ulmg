@@ -502,6 +502,7 @@ class TeamAdmin(admin.ModelAdmin):
                     "city",
                     "abbreviation",
                     "nickname",
+                    "logo",
                     "division",
                     "owner_obj",
                     ("owner", "owner_email"),

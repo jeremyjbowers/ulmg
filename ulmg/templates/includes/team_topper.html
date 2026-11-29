@@ -1,5 +1,6 @@
 <div class="mb-6 pb-4 border-b border-gray-300">
     <h1 class="text-3xl font-bold mb-2">
+        {% if team.logo %}<img src="{{ team.logo.url }}" alt="{{ team.city }} {{ team.nickname }} logo" class="team-logo inline-block h-12 w-12 mr-2 align-middle">{% endif %}
         {{ team.city }} {{ team.nickname }}
     </h1>
     {% if team.championships != "" %}<p class="text-sm text-gray-600 mb-2">{% for c in team.championships %}🏆 {{ c }}{% if forloop.last %}{% else %}, {% endif %}{% endfor %}</p>{% endif %}
