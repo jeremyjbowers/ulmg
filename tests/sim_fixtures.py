@@ -86,6 +86,7 @@ def create_kept_rows(season, team, player):
     models.MagicLinkToken.objects.create(
         user=user, token="kept-token", expires_at=timezone.now() + datetime.timedelta(days=1)
     )
+    models.TeamColor.objects.create(team=team, name="Kept Red", hex="#CE1141", sort_order=1)
     models.Venue.objects.create(
         team=team, name="Kept Park", mlb_team="Kept", mlb_venue_id=1, mlb_venue_url="https://example.com"
     )
