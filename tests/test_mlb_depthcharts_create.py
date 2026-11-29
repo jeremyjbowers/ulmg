@@ -6,7 +6,10 @@ from unittest.mock import patch
 from django.test import TestCase
 
 from ulmg import models
-from ulmg.management.commands.live_update_status_from_mlb_depthcharts import Command
+from ulmg.management.commands.archive_mlb_update_status_from_depthcharts import Command
+from ulmg.management.commands.live_update_status_from_mlb_depthcharts import (
+    Command as LiveCommand,
+)
 
 
 class CreatePlayerFromMlbDepthchartsTestCase(TestCase):
@@ -71,7 +74,7 @@ class LiveUpdateStatusFromMlbDepthchartsCreateTestCase(TestCase):
         ]
         mock_open_func.return_value.__enter__.return_value.read.return_value = json.dumps(players)
 
-        cmd = Command()
+        cmd = LiveCommand()
         cmd.handle()
 
         self.assertEqual(models.Player.objects.count(), 1)

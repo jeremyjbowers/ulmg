@@ -91,4 +91,10 @@ class DependencyPinE2ETestCase(TestCase):
                 exported[_normalize_name(match.group(1))] = match.group(2)
 
         pyproject = _parse_pyproject_pins(ROOT / "pyproject.toml")
-        self.assertEqual(pyproject, exported)
+        # uv export writes the locked tree, direct pins and their dependencies.
+        missing = {
+            name: version
+            for name, version in pyproject.items()
+            if exported.get(name) != version
+        }
+        self.assertEqual(missing, {})
