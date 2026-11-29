@@ -6,7 +6,9 @@ DRAFT_MAPS = {"offseason": {"aa": 5, "open": 5}, "midseason": {"open": 3, "aa": 
 
 class Command(BaseCommand):
     """
+    django-admin draft_generate_order 2026 midseason aa
     django-admin draft_generate_order 2026 midseason aa data/ulmg/2026-midseason-aa-order.txt
+    when no file is given, the command reads data/ulmg/{year}-{season}-{draft_type}-order.txt.
     this relies on picks having been created with the generate_draft_picks management command.
     this command simply adds pick order to existing picks. helps with midseason drafts.
     also lets us assign picks years in advance (helpful for trades).
@@ -16,13 +18,15 @@ class Command(BaseCommand):
         parser.add_argument("year", type=str)
         parser.add_argument("season", type=str)
         parser.add_argument("draft_type", type=str)
-        parser.add_argument("draft_order_filepath", type=str)
+        parser.add_argument("draft_order_filepath", type=str, nargs="?")
 
     def handle(self, *args, **options):
         season = options.get("season", None)
         year = options.get("year", None)
         draft_type = options.get("draft_type", None)
         draft_order_filepath = options.get("draft_order_filepath", None)
+        if not draft_order_filepath:
+            draft_order_filepath = "data/ulmg/%s-%s-%s-order.txt" % (year, season, draft_type)
 
         with open(draft_order_filepath, "r") as readfile:
             order = [n for n in readfile.read().split("\n") if n != ""]
