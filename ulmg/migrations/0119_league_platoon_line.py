@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("ulmg", "0117_midseason_bonus_is_aa"),
+        ("ulmg", "0118_scheduled_jobs"),
     ]
 
     operations = [
