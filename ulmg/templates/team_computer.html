@@ -1,5 +1,5 @@
-{# ABOUTME: The computer manager: bullpen usage, and how often it pinch-hits, replaces a fielder, steals and takes an extra base. #}
-{# ABOUTME: Anyone can read it. The owner and the commissioner set the notches and save. #}
+{# ABOUTME: The computer manager: bullpen usage, the four rates, and filling lineups and the depth chart. #}
+{# ABOUTME: Anyone can read it. The owner and the commissioner set the notches, and fill the lineup cards. #}
 {% extends "base.html" %}
 
 {% block content %}
@@ -56,7 +56,26 @@
         <button type="submit" class="bg-gray-800 text-white rounded px-4 py-2 font-bold">Save computer manager</button>
         {% endif %}
     </form>
-    {% if can_edit %}{% include "includes/card_board_script.html" %}{% endif %}
+    {% if can_edit %}
+    <form method="post" class="space-y-3 text-sm border-t border-gray-300 pt-4 mt-4">
+        {% csrf_token %}
+        <fieldset>
+            <legend class="font-bold mb-1">Lineups and depth charts</legend>
+            <p class="text-xs text-gray-600 mb-2">Fill both lineup cards and each position on the depth chart from the current roster. Hitters already filed at those positions are replaced. The rotation and the bullpen stay as they are.</p>
+            <div data-lineup-strategy>
+                <div class="flex flex-wrap gap-1">
+                    {% for strategy in lineup_strategies %}
+                    <button type="button" data-lineup-choice="{{ strategy.value }}" data-note="{{ strategy.note }}" class="bullpen-choice border border-gray-400 px-2 py-1{% if forloop.first %} is-selected bg-gray-800 text-white{% endif %}">{{ strategy.label }}</button>
+                    {% endfor %}
+                </div>
+                <input type="hidden" name="lineup_strategy" value="{{ lineup_strategies.0.value }}">
+                <p class="lineup-strategy-note text-xs text-gray-600 mt-2">{{ lineup_strategies.0.note }}</p>
+            </div>
+        </fieldset>
+        <button type="submit" name="fill_lineups" value="1" class="bg-gray-800 text-white rounded px-4 py-2 font-bold">Fill lineups and depth charts</button>
+    </form>
+    {% include "includes/card_board_script.html" %}
+    {% endif %}
     {% endif %}
 </div>
 {% endblock %}
