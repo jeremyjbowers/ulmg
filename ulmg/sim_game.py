@@ -2228,7 +2228,7 @@ def lineup_form(season, roster_ids, rows, reads=None):
     """The nine-slot lineup editor: hitter choices and the current rows, each with plate appearances left."""
     labels = {}
     hitters = []
-    for player in plans.lineup_hitters(roster_ids):
+    for player in plans.lineup_hitters(roster_ids, season):
         label = plate_appearances_left_label(player, season, reads)
         labels[player.id] = label
         hitters.append({"id": player.id, "name": player.name, "pa_left": label})

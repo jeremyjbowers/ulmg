@@ -296,6 +296,26 @@ def _remaining(cap, used):
     return max(cap - used, 0)
 
 
+def ids_with_plate_appearances_left(player_ids, season):
+    """
+    Players in player_ids who have used at least one plate appearance this
+    season and still have one left. No counter means he has not played. A
+    cap of None is unlimited. Using part of a cap is not using all of it.
+    """
+    if not player_ids:
+        return set()
+    kept = set()
+    rows = models.UsageCounter.objects.filter(
+        player_id__in=list(player_ids),
+        season=season,
+        plate_appearances__gt=0,
+    ).values_list("player_id", "plate_appearances", "plate_appearances_cap")
+    for player_id, used, cap in rows:
+        if cap is None or used < cap:
+            kept.add(player_id)
+    return kept
+
+
 def _season(game):
     return game.series.slot.season
 
