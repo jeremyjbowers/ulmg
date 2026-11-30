@@ -90,17 +90,22 @@ def place_on_mlb_roster(player, season=None):
 
 
 def place_on_aaa_roster(player, season=None):
-    """Put a player on the AAA roster and keep his PlayerStatSeason copy in step."""
-    _clear_protections(player)
-    player.is_ulmg_mlb_roster = False
-    player.is_ulmg_aaa_roster = True
-    player.save()
-    update_player_stat_season_roster(
-        player,
-        season=season,
-        is_ulmg_mlb_roster=False,
-        is_ulmg_aaa_roster=True
-    )
+    """Put a player on the AAA roster, keep his PlayerStatSeason copy in step, and pull him out of the plan."""
+    season = season if season is not None else utils.get_current_season()
+    with transaction.atomic():
+        _clear_protections(player)
+        player.is_ulmg_mlb_roster = False
+        player.is_ulmg_aaa_roster = True
+        player.save()
+        update_player_stat_season_roster(
+            player,
+            season=season,
+            is_ulmg_mlb_roster=False,
+            is_ulmg_aaa_roster=True,
+        )
+        # Imported here: plans imports roster_moves at load time.
+        from ulmg import plans
+        plans.pull_from_plans(player, season)
 
 
 # Road games and stays

@@ -197,10 +197,28 @@ class PlanPagesAfterAMoveTestCase(TestCase):
         self.assertIn(self.option(self.up), road_pitchers)
         self.assertNotIn(self.option(self.sent), road_hitters)
 
-    def test_the_plan_page_flags_a_sent_down_batter_on_road_days(self):
-        page = self.client.get(f"/teams/atl/schedule/{SEASON}/")
-        road_days = sum(
-            1 for g in schedule.team_games(self.atl, SEASON)
-            if g.series.slot.half == 1 and g.series.road_team_id == self.atl.id
-        )
-        self.assertContains(page, "plan-unavailable", count=road_days)
+    def test_the_lineup_page_drops_a_sent_down_batter(self):
+        page = self.client.get(f"/teams/atl/plan/1/{SEASON}/")
+        lineups = page.content.decode().split('id="playing-time"', 1)[0]
+        self.assertNotIn(self.option(self.sent), lineups)
+        self.assertNotIn(self.sent.name, lineups)
+        schedule_page = self.client.get(f"/teams/atl/schedule/{SEASON}/")
+        self.assertContains(schedule_page, "Lineups are not filed.")
+
+    def test_the_rotation_and_bullpen_pages_drop_a_sent_down_pitcher(self):
+        starter = self.roster.starters[0]
+        closer = self.roster.relievers[0]
+        call_up = create_pitcher(self.atl, "ATL Next Arm", roster=False)
+        roster_moves.make_move(self.atl, call_up, starter, season=SEASON, half=1)
+        rotation = self.client.get(f"/teams/atl/plan/1/{SEASON}/rotation/").content.decode()
+        rotation_form = rotation.split("data-rotation", 1)[1].split('id="playing-time"', 1)[0]
+        self.assertNotIn(self.option(starter), rotation_form)
+        schedule_page = self.client.get(f"/teams/atl/schedule/{SEASON}/").content.decode()
+        grid = schedule_page.split("data-starter-grid", 1)[1]
+        self.assertNotIn(starter.name, grid)
+
+        pen_up = create_pitcher(self.atl, "ATL Next Pen", roster=False)
+        roster_moves.make_move(self.atl, pen_up, closer, season=SEASON, half=1)
+        bullpen = self.client.get(f"/teams/atl/plan/1/{SEASON}/bullpen/").content.decode()
+        closer_group = bullpen.split('data-bullpen-group="closer"', 1)[1].split("data-bullpen-group=", 1)[0]
+        self.assertNotIn(self.option(closer), closer_group)
