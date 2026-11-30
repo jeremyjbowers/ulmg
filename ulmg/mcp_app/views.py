@@ -8,7 +8,9 @@ from django.views.decorators.http import require_GET, require_POST
 
 from ulmg.mcp_app.auth import require_owner_api_token
 from ulmg.mcp_app import games as game_reads
+from ulmg.mcp_app import manager as manager_ops
 from ulmg.mcp_app import services
+from ulmg.mcp_app import staff as staff_ops
 from ulmg.mcp_app.wishlist import WishlistError
 from ulmg.mcp_app import wishlist as wishlist_ops
 
@@ -322,4 +324,220 @@ def usage(request):
         game_reads.get_usage,
         season=request.GET.get("season"),
         team=request.GET.get("team"),
+    )
+
+
+def _manager_call(fn, request, **kwargs):
+    try:
+        return JsonResponse(fn(request.mcp_owner, **kwargs))
+    except manager_ops.ManagerError as exc:
+        return JsonResponse(
+            {"error": exc.message, "errors": exc.errors, "status": exc.status},
+            status=exc.status,
+        )
+
+
+def _scope_from(source):
+    return {
+        "abbreviation": source.get("abbreviation"),
+        "season": source.get("season"),
+        "half": source.get("half"),
+    }
+
+
+def _read_or_write(request, read, write):
+    """GET reads. POST writes, and a read-only key is refused."""
+    if request.method == "GET":
+        return read(request)
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed"}, status=405)
+    if not request.mcp_token.allows_write:
+        return JsonResponse(
+            {"error": "Forbidden", "detail": "This API key is read-only"},
+            status=403,
+        )
+    body = _json_body(request)
+    if body is None:
+        return JsonResponse({"error": "Body must be a JSON object"}, status=400)
+    return write(request, body)
+
+
+@csrf_exempt
+@require_owner_api_token
+def lineup(request):
+    def read(request):
+        return _manager_call(manager_ops.get_lineup, request, **_scope_from(request.GET))
+
+    def write(request, body):
+        return _manager_call(
+            manager_ops.set_lineup,
+            request,
+            **_scope_from(body),
+            lineup_vs_lhp=body.get("lineup_vs_lhp"),
+            lineup_vs_rhp=body.get("lineup_vs_rhp"),
+            starter_hook=body.get("starter_hook"),
+            pinch_vs_rhp=body.get("pinch_vs_rhp"),
+            pinch_vs_lhp=body.get("pinch_vs_lhp"),
+            defensive_replacements=body.get("defensive_replacements"),
+            clear=body.get("clear"),
+        )
+
+    return _read_or_write(request, read, write)
+
+
+@csrf_exempt
+@require_owner_api_token
+def rotation(request):
+    def read(request):
+        return _manager_call(manager_ops.get_rotation, request, **_scope_from(request.GET))
+
+    def write(request, body):
+        if "rotation" not in body:
+            return JsonResponse({"error": "rotation is required"}, status=400)
+        return _manager_call(
+            manager_ops.set_rotation,
+            request,
+            **_scope_from(body),
+            rotation=body.get("rotation"),
+            starter_hooks=body.get("starter_hooks"),
+        )
+
+    return _read_or_write(request, read, write)
+
+
+@csrf_exempt
+@require_owner_api_token
+def bullpen(request):
+    def read(request):
+        return _manager_call(manager_ops.get_bullpen, request, **_scope_from(request.GET))
+
+    def write(request, body):
+        return _manager_call(
+            manager_ops.set_bullpen,
+            request,
+            **_scope_from(body),
+            closer=body.get("closer"),
+            sirp=body.get("sirp"),
+            mirp=body.get("mirp"),
+        )
+
+    return _read_or_write(request, read, write)
+
+
+@csrf_exempt
+@require_owner_api_token
+def computer_manager(request):
+    def read(request):
+        return _manager_call(manager_ops.get_computer, request, **_scope_from(request.GET))
+
+    def write(request, body):
+        return _manager_call(
+            manager_ops.set_computer,
+            request,
+            **_scope_from(body),
+            bullpen_logic=body.get("bullpen_logic"),
+            bullpen_rules=body.get("bullpen_rules"),
+            pinch_rate=body.get("pinch_rate"),
+            defense_rate=body.get("defense_rate"),
+            steal_rate=body.get("steal_rate"),
+            extra_base_rate=body.get("extra_base_rate"),
+            form=body,
+        )
+
+    return _read_or_write(request, read, write)
+
+
+@csrf_exempt
+@require_owner_api_token
+def roster_moves(request):
+    def read(request):
+        return _manager_call(manager_ops.get_roster_moves, request, **_scope_from(request.GET))
+
+    def write(request, body):
+        return _manager_call(
+            manager_ops.make_roster_move,
+            request,
+            abbreviation=body.get("abbreviation"),
+            player_up=body.get("player_up"),
+            player_down=body.get("player_down"),
+        )
+
+    return _read_or_write(request, read, write)
+
+
+def _staff_call(fn, request, **kwargs):
+    try:
+        return JsonResponse(fn(request.mcp_owner, **kwargs))
+    except staff_ops.StaffError as exc:
+        return JsonResponse({"error": exc.message, "status": exc.status}, status=exc.status)
+    except manager_ops.ManagerError as exc:
+        return JsonResponse(
+            {"error": exc.message, "errors": exc.errors, "status": exc.status},
+            status=exc.status,
+        )
+
+
+def _staff_post(fn, request, *names):
+    body = _json_body(request)
+    if body is None:
+        return JsonResponse({"error": "Body must be a JSON object"}, status=400)
+    kwargs = _scope_from(body)
+    for name in names:
+        if name in body:
+            kwargs[name] = body.get(name)
+    return _staff_call(fn, request, **kwargs)
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token
+def staff_lineup(request):
+    return _staff_post(
+        staff_ops.explain_lineup, request,
+        "player_id", "lineup_vs_lhp", "lineup_vs_rhp",
+    )
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token
+def staff_rotation(request):
+    return _staff_post(staff_ops.explain_rotation, request, "rotation", "starter_hooks")
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token
+def staff_bullpen(request):
+    return _staff_post(staff_ops.explain_bullpen, request, "closer", "sirp", "mirp")
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token
+def staff_computer(request):
+    body = _json_body(request)
+    if body is None:
+        return JsonResponse({"error": "Body must be a JSON object"}, status=400)
+    return _staff_call(
+        staff_ops.explain_computer,
+        request,
+        **_scope_from(body),
+        bullpen_logic=body.get("bullpen_logic"),
+        bullpen_rules=body.get("bullpen_rules"),
+        pinch_rate=body.get("pinch_rate"),
+        defense_rate=body.get("defense_rate"),
+        steal_rate=body.get("steal_rate"),
+        extra_base_rate=body.get("extra_base_rate"),
+        form=body,
+    )
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token
+def staff_roster_move(request):
+    return _staff_post(
+        staff_ops.explain_roster_move, request,
+        "player_up", "player_down", "player_id", "direction",
     )
