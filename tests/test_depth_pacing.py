@@ -101,6 +101,69 @@ class LineupPacerTest(SimpleTestCase):
         lineup = pacer.choose(full_card(SS="seager"), lambda player, position: True)
         self.assertEqual(lineup[plans.LINEUP_POSITIONS.index("SS")]["player"], "griffin")
 
+    def test_a_player_already_starting_is_not_written_into_a_second_spot(self):
+        pacer = depth_pacing.LineupPacer(
+            {
+                "3B": depth.Allotment(shares={"stott": 400, "mayo": 277}, rest=0),
+                "2B": depth.Allotment(shares={"stott": 677}, rest=0),
+            },
+            counts={("mayo", "3B"): 4, ("stott", "2B"): 4},
+        )
+        lineup = pacer.choose(
+            full_card(**{"2B": "stott", "3B": "mayo"}),
+            lambda player, position: player != "mayo",
+        )
+        by_position = {entry["position"]: entry["player"] for entry in lineup}
+        players = [entry["player"] for entry in lineup]
+        self.assertEqual(by_position["3B"], "stott")
+        self.assertEqual(players.count("stott"), 1)
+        self.assertIsNone(by_position["2B"])
+        self.assertNotIn("mayo", players)
+
+    def test_a_depth_chart_beats_a_better_glove(self):
+        chosen = depth_pacing.pick_replacement(
+            "3B",
+            chart=["charted"],
+            candidates=["glove", "charted"],
+            used=set(),
+            available=lambda player, position: True,
+            defense=lambda player, position: 9.0 if player == "glove" else 0.0,
+        )
+        self.assertEqual(chosen, "charted")
+
+    def test_without_a_depth_chart_the_best_glove_starts(self):
+        chosen = depth_pacing.pick_replacement(
+            "3B",
+            chart=None,
+            candidates=["earlier", "glove"],
+            used=set(),
+            available=lambda player, position: True,
+            defense=lambda player, position: None if player == "earlier" else 4.0,
+        )
+        self.assertEqual(chosen, "glove")
+
+    def test_a_used_up_depth_chart_keeps_candidate_order(self):
+        chosen = depth_pacing.pick_replacement(
+            "3B",
+            chart=["used", "capped"],
+            candidates=["earlier", "glove"],
+            used={"used"},
+            available=lambda player, position: player != "capped",
+            defense=lambda player, position: 9.0 if player == "glove" else 0.0,
+        )
+        self.assertEqual(chosen, "earlier")
+
+    def test_someone_already_in_the_lineup_is_not_the_replacement(self):
+        chosen = depth_pacing.pick_replacement(
+            "3B",
+            chart=None,
+            candidates=["stott", "other"],
+            used={"stott"},
+            available=lambda player, position: True,
+            defense=lambda player, position: 8.0 if player == "stott" else 1.0,
+        )
+        self.assertEqual(chosen, "other")
+
 
 class PlanPacingTest(TestCase):
     """The plan's game sheets read the depth chart, and a played game's lineup counts."""

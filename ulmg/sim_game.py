@@ -1289,7 +1289,10 @@ def _require_in_progress(play):
 def _sheet_starter_and_lineup(play, side):
     sheet = play.sheet_side(side)
     starter = play.player(sheet["starter"]) if sheet.get("starter") else None
-    lineup = [(play.player(e["player"]), e["position"]) for e in sheet.get("lineup") or []]
+    lineup = []
+    for entry in sheet.get("lineup") or []:
+        player_id = entry.get("player")
+        lineup.append((play.player(player_id) if player_id is not None else None, entry["position"]))
     return starter, lineup
 
 
@@ -1338,34 +1341,122 @@ def _opening_starter(play, side, human, planned):
     return choice.player, None
 
 
+def _opening_charts(play, side):
+    """{position: player ids} for spots with a depth chart, in the order the filed card would start them."""
+    team = team_for(play.game, side)
+    pacer = depth_pacing.lineup_pacer(team, play.season)
+    if not pacer:
+        return {}
+    plan = plans.find_plan(team, play.season, play.game.series.slot.half)
+    vs = play.sheet_side(side).get("vs")
+    entries = []
+    if plan is not None:
+        entries = plan.lineup_vs_lhp if vs == plans.LEFT else plan.lineup_vs_rhp
+    card = {entry["position"]: entry["player"] for entry in entries or []}
+    return {position: depth_pacing.chart_priority(pacer, card, position) for position in pacer.allotments}
+
+
+def _opening_replacement(play, side, position, taken, charts):
+    """
+    The computer's replacement at an open spot. A depth chart is followed when
+    one is filed. Otherwise the pinch-hitter list comes first, then the best
+    glove on the roster. Someone already in the lineup is not seated again.
+    """
+    sheet = play.sheet_side(side)
+    bench = [
+        player
+        for player in play.players(sheet.get("bench") or [])
+        if player.id not in taken and not plans.is_pitcher(player)
+    ]
+    benched = {player.id for player in bench}
+    others = [
+        player
+        for player in play.roster_players(side)
+        if player.id not in taken and player.id not in benched and not plans.is_pitcher(player)
+    ]
+    others.sort(key=lambda player: player.name)
+    candidates = bench + others
+    by_id = {player.id: player for player in candidates}
+
+    def defense(player_id, spot):
+        player = by_id.get(player_id)
+        if player is None:
+            return None
+        card = play.card(player)
+        if card is None:
+            return None
+        return cards.slotted_runs(card.defense, cards.playing_primary(card, player), spot)
+
+    chart = charts.get(position)
+    order = depth_pacing.replacement_ids(
+        position,
+        chart=chart,
+        candidates=[player.id for player in candidates],
+        used=taken,
+        defense=defense,
+    )
+    if chart is None:
+        pinch = []
+        seen = set()
+        for player_id in _designation_ids(play, side, False):
+            if player_id in by_id and player_id not in seen:
+                pinch.append(player_id)
+                seen.add(player_id)
+        order = pinch + [player_id for player_id in order if player_id not in seen]
+    ordered = [by_id[player_id] for player_id in order if player_id in by_id]
+    return computer_manager.designated_then_bench(
+        [], ordered, lambda player: play.batter_problem(side, player, position)
+    )
+
+
 def _opening_lineup(play, side, planned, starter):
-    """The side's lineup at the opening: a capped or unavailable planned batter gives way to the pinch-hitter list, then the bench."""
+    """
+    The side's lineup at the opening. A planned batter who can't play, or a
+    second copy of someone already in the lineup, gives way to the depth chart
+    when that position has one, and otherwise to the pinch-hitter list and then
+    the best glove on the roster.
+    """
     team = team_for(play.game, side)
     lineup = []
-    taken = {p.id for p, _ in planned} | {starter.id}
+    seated = set()
+    taken = {player.id for player, _ in planned if player is not None} | {starter.id}
+    charts = _opening_charts(play, side)
     problems = []
     for player, position in planned:
-        problem = play.batter_problem(side, player)
-        if problem is None:
-            lineup.append((player, position))
-            continue
-        bench = [p for p in play.players(play.sheet_side(side)["bench"]) if p.id not in taken]
-        choice = _designated_choice(
-            play, side, bench, lambda p: play.batter_problem(side, p, position), skip_ids=taken,
-        )
+        if player is not None and player.id not in seated:
+            problem = play.batter_problem(side, player)
+            if problem is None:
+                lineup.append((player, position))
+                seated.add(player.id)
+                continue
+        elif player is not None:
+            problem = f"{player.name} is already in the lineup."
+        else:
+            problem = "nobody is filed at this spot."
+        choice = _opening_replacement(play, side, position, taken, charts)
         if choice.player is None:
-            problems.append(
-                f"{team.abbreviation}'s {player.name} cannot play ({problem}) and no one on the bench can replace him at {position}."
-            )
+            if player is None:
+                problems.append(f"{team.abbreviation} has nobody who can play {position}.")
+            else:
+                problems.append(
+                    f"{team.abbreviation}'s {player.name} cannot play ({problem}) "
+                    f"and no one on the bench can replace him at {position}."
+                )
             continue
         taken.add(choice.player.id)
+        seated.add(choice.player.id)
+        replaced = player.name if player is not None else "An open spot"
         decision(
             play,
             side,
-            f"{team.abbreviation} computer: {player.name} cannot play. {problem} {choice.player.name} "
+            f"{team.abbreviation} computer: {replaced} cannot play. {problem} {choice.player.name} "
             f"takes his place at {position}. {skipped_text(choice.skipped)}",
-            {"need": "lineup", "replaced": player.id, "chose": choice.player.id,
-             "skipped": [[p.id, r] for p, r in choice.skipped]},
+            {
+                "need": "lineup",
+                "replaced": player.id if player is not None else None,
+                "chose": choice.player.id,
+                "skipped": [[skipped.id, reason] for skipped, reason in choice.skipped],
+            },
         )
         lineup.append((choice.player, position))
     return lineup, problems
@@ -2143,8 +2234,10 @@ def lineup_form(season, roster_ids, rows, reads=None):
         hitters.append({"id": player.id, "name": player.name, "pa_left": label})
     missing = [row["player_id"] for row in rows if row["player_id"] not in labels]
     if missing:
-        for player in models.Player.objects.filter(id__in=missing):
-            labels[player.id] = plate_appearances_left_label(player, season, reads)
+        for player in models.Player.objects.filter(id__in=missing).order_by("name"):
+            label = plate_appearances_left_label(player, season, reads)
+            labels[player.id] = label
+            hitters.append({"id": player.id, "name": player.name, "pa_left": label})
     return {
         "rows": [{**row, "pa_left": labels.get(row["player_id"], "")} for row in rows],
         "hitters": hitters,
