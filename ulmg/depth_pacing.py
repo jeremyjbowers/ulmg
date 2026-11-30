@@ -88,7 +88,8 @@ class LineupPacer:
         stored is the lineup card. available(player id, position) says
         whether a player can start there today. A player the chart moves
         off the card's position leaves that spot to someone the card no
-        longer starts, then to anyone filed there.
+        longer starts, then to anyone filed there. A spot with nobody left
+        who can start stays empty, so a player is never written in twice.
         """
         if not self or not stored:
             return list(stored)
@@ -117,17 +118,60 @@ class LineupPacer:
             filed = list(self.allotments.get(position).shares) if position in self.allotments else []
             pool = [player_id for player_id in displaced + filed if player_id not in used]
             pick = next((player_id for player_id in pool if available(player_id, position)), None)
-            if pick is None:
-                pick = next(iter(pool), entry["player"])
+            if pick is None and entry["player"] not in used and available(entry["player"], position):
+                pick = entry["player"]
             chosen[position] = pick
-            used.add(pick)
+            if pick is not None:
+                used.add(pick)
         return [{"player": chosen[entry["position"]], "position": entry["position"]} for entry in stored]
 
     def record(self, stored):
         """Count a lineup's starts, for the days after it."""
         for entry in stored:
-            self.counts[(entry["player"], entry["position"])] += 1
+            player_id = entry["player"]
+            if player_id is None:
+                continue
+            self.counts[(player_id, entry["position"])] += 1
             self.totals[entry["position"]] += 1
+
+
+def chart_priority(pacer, card, position):
+    """Player ids in the order the depth chart would start them here, or None when this position has no chart."""
+    if not pacer or position not in pacer.allotments:
+        return None
+    return [player_id for _, _, _, player_id, pos in pacer._candidates(card) if pos == position]
+
+
+def replacement_ids(position, *, chart, candidates, used, defense):
+    """
+    Who to try at an open position, best first.
+    chart is that position's depth-chart order, or None when it has no chart.
+    candidates are the bench, then the rest of the roster, in that order.
+    A chart is followed before anyone else, and what it cannot fill stays in
+    candidate order. With no chart, the best glove at the position is first
+    and a tie stays in candidate order. Someone already used is left out.
+    """
+    used = set(used)
+    if chart is not None:
+        ordered = []
+        seen = set()
+        for player_id in list(chart) + list(candidates):
+            if player_id in seen or player_id in used:
+                continue
+            seen.add(player_id)
+            ordered.append(player_id)
+        return ordered
+    pool = [player_id for player_id in candidates if player_id not in used]
+    pool.sort(key=lambda player_id: (defense(player_id, position) is None, -(defense(player_id, position) or 0)))
+    return pool
+
+
+def pick_replacement(position, *, chart, candidates, used, available, defense):
+    """The first player in replacement_ids who can start at the position, or None."""
+    for player_id in replacement_ids(position, chart=chart, candidates=candidates, used=used, defense=defense):
+        if available(player_id, position):
+            return player_id
+    return None
 
 
 def lineup_pacer(team, season):

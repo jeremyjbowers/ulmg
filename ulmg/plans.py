@@ -1380,10 +1380,105 @@ class PlanBook:
             return not self._is_capped(player_id)
 
         lineup = pacer.choose(stored, available)
+        lineup = self._fill_open_spots(game, team, stored, lineup, pacer, eligible)
         if (team.id, game.id) not in self.paced_games:
             self.paced_games.add((team.id, game.id))
             pacer.record(lineup)
         return lineup
+
+    def _load_cards(self, ids):
+        if not hasattr(self, "_cards"):
+            self._cards = {}
+        missing = [player_id for player_id in ids if player_id not in self._cards]
+        if not missing:
+            return
+        found = {
+            row.player_id: row
+            for row in models.Card.objects.filter(player_id__in=missing, season=self.season - 1)
+        }
+        for player_id in missing:
+            self._cards[player_id] = found.get(player_id)
+
+    def _fill_open_spots(self, game, team, stored, lineup, pacer, eligible):
+        """
+        A spot the depth chart left empty is filled from that chart, then
+        from the bench and the rest of the roster. A position with no chart
+        takes the best glove. A player already in the lineup is not seated again.
+        """
+        card = {entry["position"]: entry["player"] for entry in stored}
+        plan, _ = self._row(team, game.day)
+        resolved = [
+            player
+            for player in self._resolve(list(eligible))
+            if player is not None and not is_pitcher(player)
+        ]
+        on_roster = {player.id: player for player in resolved}
+        bench_ids = [player_id for player_id in (plan.bench if plan else []) if player_id in on_roster]
+        benched = set(bench_ids)
+        others = [
+            player.id
+            for player in sorted(
+                (player for player in resolved if player.id not in benched),
+                key=lambda player: player.name,
+            )
+        ]
+        candidates = bench_ids + others
+        self._load_cards(candidates)
+
+        def can_fill(player_id, position):
+            player = on_roster.get(player_id)
+            if player is None or self._is_capped(player_id):
+                return False
+            if player.throws == LEFT and position in cards.LEFTY_BLOCKED_POSITIONS:
+                return False
+            card_row = self._cards.get(player_id)
+            if card_row is None or not card_row.hitter_rates:
+                return False
+            return cards.cannot_play(
+                player,
+                position,
+                card_row.defense,
+                cards.playing_primary(card_row, player),
+                self.season,
+            ) is None
+
+        def defense_at(player_id, position):
+            player = on_roster.get(player_id)
+            card_row = self._cards.get(player_id)
+            if player is None or card_row is None:
+                return None
+            return cards.slotted_runs(card_row.defense, cards.playing_primary(card_row, player), position)
+
+        used = set()
+        for entry in lineup:
+            player_id = entry["player"]
+            if player_id is not None and player_id not in used:
+                used.add(player_id)
+        filled = []
+        claimed = set()
+        for entry in lineup:
+            player_id, position = entry["player"], entry["position"]
+            if player_id is not None and player_id not in claimed:
+                claimed.add(player_id)
+                filled.append(entry)
+                continue
+            pick = depth_pacing.pick_replacement(
+                position,
+                chart=depth_pacing.chart_priority(pacer, card, position),
+                candidates=candidates,
+                used=used,
+                available=can_fill,
+                defense=defense_at,
+            )
+            if pick is None:
+                fallback = card.get(position)
+                if fallback is not None and fallback not in used:
+                    pick = fallback
+            if pick is not None:
+                used.add(pick)
+                claimed.add(pick)
+            filled.append({"player": pick, "position": position})
+        return filled
 
     def _lineup(self, stored):
         players = self._resolve([e["player"] for e in stored])

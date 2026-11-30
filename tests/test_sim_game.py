@@ -8,7 +8,8 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from tests import game_fixtures as gf
-from ulmg import box_score, cards, models, plans, sim_game, usage
+from tests.plan_fixtures import create_hitter
+from ulmg import autoplay, box_score, cards, depth, models, plans, sim_game, usage
 
 Event = models.GameEvent
 AWAY, HOME = sim_game.AWAY, sim_game.HOME
@@ -201,6 +202,87 @@ class OpeningTestCase(SimGameTestCase):
         lineup = gf.refresh(log).state[AWAY]["lineup"]
         self.assertEqual(lineup[3]["id"], str(self.road.bench[1].id))
         self.assertIn(spare.name, gf.events(log, Event.DECISION)[0].text)
+
+    def _defense(self, player, defense, throws=None):
+        models.Card.objects.filter(player=player, season=gf.CARD_SEASON).update(defense=defense)
+        if throws is not None:
+            models.Player.objects.filter(pk=player.pk).update(throws=throws)
+            player.throws = throws
+
+    def _extra_hitter(self, name, defense):
+        player = create_hitter(self.road.team, name, position="3B", defense=defense)
+        gf.set_rates([player], gf.HITTER_RATES)
+        models.Card.objects.filter(player=player).update(wrc_plus=100.0)
+        return player
+
+    def _lefty_bench(self):
+        for player in self.road.bench:
+            self._defense(player, {}, throws="L")
+
+    def _cap_third(self):
+        gf.counter(self.road.hitters[3], plate_appearances_cap=100, plate_appearances=100)
+
+    def test_without_a_depth_chart_the_better_glove_fills_the_open_spot(self):
+        self._defense(self.road.bench[1], {"3B": 8.0})
+        self._cap_third()
+        log = self.open()
+        lineup = gf.refresh(log).state[AWAY]["lineup"]
+        self.assertEqual(lineup[3]["id"], str(self.road.bench[1].id))
+        self.assertEqual(lineup[3]["position"], "3B")
+        self.assertEqual([b["id"] for b in lineup].count(str(self.road.bench[1].id)), 1)
+
+    def test_the_pinch_list_beats_a_better_glove_when_that_position_has_no_depth_chart(self):
+        spare = self._extra_hitter("Road Spare Bat", {})
+        self._defense(self.road.bench[1], {"3B": 9.0})
+        self.road.file(pinch_vs_rhp=[spare])
+        self._cap_third()
+        log = self.open()
+        self.assertEqual(gf.refresh(log).state[AWAY]["lineup"][3]["id"], str(spare.id))
+
+    def test_a_roster_player_off_the_bench_fills_a_spot_the_bench_cannot_play(self):
+        self._lefty_bench()
+        wizard = self._extra_hitter("Road Wizard", {"3B": 6.0})
+        self._cap_third()
+        result = autoplay.autoplay_game(self.game, self.manager, seeds=self.next_seed)
+        self.assertGreater(result.plate_appearances, 0)
+        lineup = result.log.state[AWAY]["lineup"]
+        self.assertEqual(lineup[3]["id"], str(wizard.id))
+        self.assertEqual([b["id"] for b in lineup].count(str(wizard.id)), 1)
+        self.assertNotIn(str(self.road.hitters[3].id), [b["id"] for b in lineup])
+
+    def test_a_depth_chart_fills_the_spot_instead_of_the_better_glove(self):
+        stott, mayo = self.road.hitters[2], self.road.hitters[3]
+        self._lefty_bench()
+        able = self._extra_hitter("Able Third", {"3B": 1.0})
+        zest = self._extra_hitter("Zest Third", {"3B": 12.0})
+        chart = depth.ensure(self.road.team, gf.SEASON)
+        spot = depth.position_plate_appearances()
+        depth.add_player(chart, stott, "2B", spot, False)
+        depth.add_player(chart, stott, "3B", spot // 2, False)
+        depth.add_player(chart, mayo, "3B", spot - spot // 2, False)
+        self._cap_third()
+        sheet = [p.id for p, _ in plans.game_sheet(self.game)["road"]["lineup"]]
+        self.assertEqual(sheet.count(stott.id), 1)
+        self.assertNotIn(mayo.id, sheet)
+        self.assertIn(able.id, sheet)
+        self.assertNotIn(zest.id, sheet)
+        log = self.open()
+        lineup = gf.refresh(log).state[AWAY]["lineup"]
+        ids = [b["id"] for b in lineup]
+        self.assertEqual(ids.count(str(stott.id)), 1)
+        self.assertEqual(ids.count(str(able.id)), 1)
+        self.assertNotIn(str(mayo.id), ids)
+        self.assertNotIn(str(zest.id), ids)
+
+    def test_an_open_spot_with_nobody_eligible_still_refuses_to_start(self):
+        self._lefty_bench()
+        self._cap_third()
+        with self.assertRaises(sim_game.GameRefused) as refused:
+            self.open()
+        message = str(refused.exception)
+        self.assertIn("3B", message)
+        self.assertIn("no one on the bench can replace him", message)
+        self.assertFalse(models.GameLog.objects.exists())
 
     def test_the_park_is_the_home_teams_venue(self):
         models.Venue.objects.create(

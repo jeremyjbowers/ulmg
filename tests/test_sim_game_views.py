@@ -51,6 +51,35 @@ class GamePageTestCase(gf.EngineMixin, TestCase):
         self.client.force_login(self.tester)
         self.assertContains(self.client.get(self.url), 'name="home-player-1"')
 
+    def _batter_columns(self, body, order):
+        """The selected option text and the trailing plate-appearance label for one batting-order row."""
+        marker = f'name="away-player-{order}"'
+        start = body.index(marker)
+        player_end = body.index("</select>", start)
+        player_select = body[start:player_end]
+        selected = ""
+        if " selected>" in player_select:
+            selected = player_select.split(" selected>", 1)[1].split("</option>", 1)[0]
+        rest = body[player_end + len("</select>"):]
+        rest = rest[rest.index("</select>") + len("</select>"):]
+        span = rest.split("</span>", 1)[0].split(">")[-1].strip()
+        return selected, span
+
+    def test_both_plate_appearance_columns_show_the_same_remaining_total(self):
+        finite = self.road.hitters[4]
+        gf.counter(finite, plate_appearances_cap=437, plate_appearances=0)
+        sent_down = self.road.hitters[0]
+        sent_down.is_ulmg_mlb_roster = False
+        sent_down.save(update_fields=["is_ulmg_mlb_roster"])
+        self.client.force_login(self.manager)
+        body = self.client.get(self.url).content.decode()
+        selected, span = self._batter_columns(body, 5)
+        self.assertEqual(selected, f"{finite.name} — 437 PA left")
+        self.assertEqual(span, "437 PA left")
+        selected, span = self._batter_columns(body, 1)
+        self.assertEqual(selected, f"{sent_down.name} — unlimited PA left")
+        self.assertEqual(span, "unlimited PA left")
+
     def test_the_hud_drops_the_play_bar_and_the_player_filter(self):
         self.client.force_login(self.manager)
         lineup = self.client.get(self.url)
