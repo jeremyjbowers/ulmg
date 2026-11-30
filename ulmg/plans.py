@@ -764,6 +764,126 @@ def _assign_bullpen_logic(plan, bullpen_logic, bullpen_rules):
         plan.bullpen_rules = {}
 
 
+def _sent_down_ids(players):
+    """
+    Ids of players on AAA and off the MLB roster. Flags are read from the
+    database, so a stale in-memory player is not treated as sent down, and
+    a hitter who is only missing both flags is left in the plan.
+    """
+    ids = [player.id for player in players if player is not None]
+    if not ids:
+        return set()
+    return set(
+        models.Player.objects.filter(
+            pk__in=ids, is_ulmg_aaa_roster=True, is_ulmg_mlb_roster=False
+        ).values_list("pk", flat=True)
+    )
+
+
+def _without_sent_down(players, sent=None):
+    sent = _sent_down_ids(players) if sent is None else sent
+    return [player for player in players if player.id not in sent]
+
+
+def _without_sent_down_entries(entries, sent=None):
+    sent = _sent_down_ids(entry["player"] for entry in entries) if sent is None else sent
+    return [entry for entry in entries if entry["player"].id not in sent]
+
+
+def _clear_unopened_assignments(plan, player_ids):
+    """
+    Drop these players from unopened days: the starter and any lineup spot.
+    An opened game keeps the sheet it opened with. Returns whether a day changed.
+    """
+    if not player_ids:
+        return False
+    games = half_games(plan.team, plan.season, plan.half)
+    if not games:
+        return False
+    rows = _day_rows(plan, games)
+    changed = False
+    for day, game in games.items():
+        if is_locked(game):
+            continue
+        row = rows[day]
+        updates = []
+        if row.manual_starter_id in player_ids:
+            row.manual_starter = None
+            updates.append("manual_starter")
+        if row.auto_starter_id in player_ids:
+            row.auto_starter = None
+            updates.append("auto_starter")
+        if row.manual_lineup:
+            kept = [entry for entry in row.manual_lineup if entry.get("player") not in player_ids]
+            if len(kept) != len(row.manual_lineup):
+                row.manual_lineup = kept or None
+                updates.append("manual_lineup")
+        if updates:
+            row.save(update_fields=updates + ["last_modified"])
+            changed = True
+    return changed
+
+
+def _refill_open_days(plan):
+    """Re-fill unopened days from the rotation. An empty rotation leaves the days as they are."""
+    if not plan.rotation:
+        return
+    rosters = roster_moves.HalfRosters(plan.team, plan.season, plan.half)
+    games = half_games(plan.team, plan.season, plan.half)
+    rows = _day_rows(plan, games)
+    _auto_fill(plan, games, rows, rosters, usage.LedgerReads(plan.season))
+
+
+def pull_from_plans(player, season):
+    """
+    Take a player sent to AAA out of his team's plans for the season.
+    Lineup cards, day lineups, the rotation, the bullpen and unopened
+    starts lose him. An opened game keeps the sheet it opened with.
+    """
+    if player.team_id is None:
+        return
+    plans = models.HalfPlan.objects.filter(team_id=player.team_id, season=season).select_related("team")
+    for plan in plans:
+        _pull_player(plan, player.id)
+
+
+def _pull_player(plan, player_id):
+    previous = _bullpen_ids(plan)
+    changed = False
+    rotation = [i for i in (plan.rotation or []) if i != player_id]
+    if rotation != list(plan.rotation or []):
+        plan.rotation = rotation
+        changed = True
+    if plan.closer_id == player_id:
+        plan.closer = None
+        changed = True
+    for name in ("sirp", "mirp"):
+        kept = [i for i in (getattr(plan, name) or []) if i != player_id]
+        if kept != list(getattr(plan, name) or []):
+            setattr(plan, name, kept)
+            changed = True
+    for name in ("lineup_vs_lhp", "lineup_vs_rhp"):
+        kept = [entry for entry in (getattr(plan, name) or []) if entry.get("player") != player_id]
+        if kept != list(getattr(plan, name) or []):
+            setattr(plan, name, kept)
+            changed = True
+    hooks = {
+        key: value
+        for key, value in (plan.starter_hooks or {}).items()
+        if str(key) != str(player_id)
+    }
+    if hooks != (plan.starter_hooks or {}):
+        plan.starter_hooks = hooks
+        changed = True
+    if changed:
+        plan.save()
+    cleared = _clear_unopened_assignments(plan, {player_id})
+    if changed or cleared:
+        _refill_open_days(plan)
+        if plan.half == current_half():
+            _designate(plan, previous)
+
+
 def save_lineups(
     plan, *, lineup_vs_lhp, lineup_vs_rhp, starter_hook=None,
     pinch_vs_rhp=None, pinch_vs_lhp=None, defensive_replacements=None,
@@ -771,8 +891,8 @@ def save_lineups(
     """
     Save the two lineup cards, the starter hook, and the pinch-hitter and
     defensive-replacement lists. A list of None keeps the plan's. Lineups
-    stay until the next save. This does not touch the rotation or the
-    schedule's starters.
+    stay until the next save. A player sent to AAA is left off the cards.
+    This does not touch the rotation or the schedule's starters.
     """
     if not is_open(plan.half):
         raise PlanError([closed_message(plan.half)])
@@ -808,8 +928,8 @@ def save_lineups(
         raise PlanError(_unique_errors(errors))
 
     with transaction.atomic():
-        plan.lineup_vs_lhp = stored_lineup(lineup_vs_lhp)
-        plan.lineup_vs_rhp = stored_lineup(lineup_vs_rhp)
+        plan.lineup_vs_lhp = stored_lineup(_without_sent_down_entries(lineup_vs_lhp))
+        plan.lineup_vs_rhp = stored_lineup(_without_sent_down_entries(lineup_vs_rhp))
         if starter_hook is not None:
             plan.starter_hook = starter_hook
         for key, players in orders.items():
@@ -841,7 +961,8 @@ def push_rotation(plan, rotation, starter_hooks=None):
     from it, including days the manager cleared. Days with a manual starter
     stay as they are. The rotation is a way to fill the schedule, not a
     lineup that keeps applying itself. starter_hooks of None keeps each
-    remaining starter's hook; a map replaces them.
+    remaining starter's hook; a map replaces them. A player sent to AAA is
+    left out of the rotation and off unopened starts.
     """
     if not is_open(plan.half):
         raise PlanError([closed_message(plan.half)])
@@ -852,11 +973,14 @@ def push_rotation(plan, rotation, starter_hooks=None):
         raise PlanError(errors)
     if len(rotation) > 6:
         raise PlanError(["A rotation is one to six starters."])
+    sent_down = _sent_down_ids(rotation)
+    rotation = _without_sent_down(list(rotation), sent_down)
 
     with transaction.atomic():
         plan.rotation = [player.id for player in rotation]
         plan.starter_hooks = _kept_starter_hooks(plan, plan.rotation, starter_hooks)
         plan.save()
+        _clear_unopened_assignments(plan, sent_down)
         _release_blanks(plan)
         _refill(plan, rosters)
         return _designate(plan)
@@ -925,9 +1049,9 @@ def save_bullpen(plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=
     """
     Save the closer, single-inning relief, multi-inning relief and the
     bullpen usage. Lineups, the rotation and the schedule's starters stay
-    as they are. A bullpen_logic of None keeps the plan's usage and its
-    advanced rules. A shortcut clears advanced rules. Returns warnings
-    to show.
+    as they are. A player sent to AAA is left out of every bullpen role.
+    A bullpen_logic of None keeps the plan's usage and its advanced rules.
+    A shortcut clears advanced rules. Returns warnings to show.
     """
     if not is_open(plan.half):
         raise PlanError([closed_message(plan.half)])
@@ -938,6 +1062,11 @@ def save_bullpen(plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=
     if errors:
         raise PlanError(_unique_errors(errors))
 
+    sent_down = _sent_down_ids(([closer] if closer else []) + list(sirp) + list(mirp))
+    if closer is not None and closer.id in sent_down:
+        closer = None
+    sirp = _without_sent_down(list(sirp), sent_down)
+    mirp = _without_sent_down(list(mirp), sent_down)
     previous = _bullpen_ids(plan) if plan.pk else set()
     with transaction.atomic():
         plan.closer = closer
@@ -960,8 +1089,10 @@ def save_plan(
     the computer manager's rates, re-run auto-fill and set swingman
     designations. A starter_hook, starter_hooks, bullpen_logic or rate of
     None keeps the plan's. A shortcut clears advanced rules. A starter who
-    leaves the rotation loses his own hook. Nothing is saved when a rule is
-    broken or a day has no legal starter. Returns warnings to show.
+    leaves the rotation loses his own hook. A player sent to AAA is left
+    out of the rotation, the bullpen and the lineup cards, and off unopened
+    starts. Nothing is saved when a rule is broken or a day has no legal
+    starter. Returns warnings to show.
     """
     if not is_open(plan.half):
         raise PlanError([closed_message(plan.half)])
@@ -991,11 +1122,25 @@ def save_plan(
     if errors:
         raise PlanError(errors)
 
+    sent_down = _sent_down_ids(
+        fields["rotation"] + fields["sirp"] + fields["mirp"]
+        + ([fields["closer"]] if fields["closer"] else [])
+        + [entry["player"] for entry in fields["lineup_vs_lhp"] + fields["lineup_vs_rhp"]]
+    )
+    if sent_down:
+        fields["rotation"] = _without_sent_down(fields["rotation"], sent_down)
+        fields["sirp"] = _without_sent_down(fields["sirp"], sent_down)
+        fields["mirp"] = _without_sent_down(fields["mirp"], sent_down)
+        fields["lineup_vs_lhp"] = _without_sent_down_entries(fields["lineup_vs_lhp"], sent_down)
+        fields["lineup_vs_rhp"] = _without_sent_down_entries(fields["lineup_vs_rhp"], sent_down)
+        if fields["closer"] is not None and fields["closer"].id in sent_down:
+            fields["closer"] = None
+
     previous = _bullpen_ids(plan) if plan.pk else set()
     rosters = roster_moves.HalfRosters(plan.team, plan.season, plan.half)
     with transaction.atomic():
         plan.rotation = [p.id for p in fields["rotation"]]
-        plan.closer = closer
+        plan.closer = fields["closer"]
         plan.sirp = [p.id for p in fields["sirp"]]
         plan.mirp = [p.id for p in fields["mirp"]]
         plan.bench = [p.id for p in fields["bench"]]
@@ -1015,6 +1160,7 @@ def save_plan(
             "extra_base_rate": extra_base_rate,
         })
         plan.save()
+        _clear_unopened_assignments(plan, sent_down)
         _release_blanks(plan)
         _refill(plan, rosters)
         return _designate(plan, previous)
@@ -1501,9 +1647,9 @@ class PlanBook:
         A team's sheet for a game from the plans as they stand now. The bench,
         pinch-hitter lists, defensive replacements and bullpen hold only
         that game's roster. unavailable holds the starter and batters who
-        aren't on it, such as a sent-down player on a road lineup card: the
-        next plan save re-fills a starter, and the bench replaces a batter
-        when the game opens (#164).
+        aren't on it. A send-down takes him off the lineup cards, the
+        rotation and the bullpen, and off unopened starts. The bench
+        replaces a batter the card still names when the game opens (#164).
         """
         eligible = self._rosters(team).for_game(game)
 

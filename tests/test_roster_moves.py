@@ -1,10 +1,10 @@
 # ABOUTME: Tests for paired call-ups and send-downs in ulmg.roster_moves: the 10-move cap, 15-road-game stays and games in progress.
-# ABOUTME: Also covers the half plan's road/home eligibility rules, the half-start roster snapshot and the sim reset's restore step.
+# ABOUTME: Also covers a send-down leaving the plan, road/home eligibility, the half-start roster snapshot and the sim reset.
 
 from django.contrib.auth.models import User
 from django.test import Client, TestCase, override_settings
 
-from ulmg import league, models, plans, roster_moves, schedule, sim_data
+from ulmg import league, models, plans, roster_moves, schedule, sim_data, usage
 from tests.plan_fixtures import CARD_SEASON, SEASON, Roster, create_hitter, create_pitcher, create_season
 
 
@@ -374,57 +374,126 @@ class PlanEligibilityTestCase(RosterMoveTestCase):
         self.assertEqual(len(self.plan.lineup_vs_lhp), 9)
         self.assertTrue(all(plans.starters(self.plan).values()))
 
-    def test_a_sent_down_player_still_starts_his_planned_home_game(self):
-        sent = self.roster.starters[0]
+    def _unopened(self, games):
+        return [game for game in games if not plans.is_locked(game)]
+
+    def test_a_send_down_pulls_a_starter_out_of_the_rotation_and_off_the_schedule(self):
+        starter = self.roster.starters[0]
+        self.assertIn(starter.id, self.plan.rotation)
+        self.assertTrue(any(plans.starters(self.plan).values()))
+
+        self.move(self.call_ups[0], starter)
+
+        self.plan.refresh_from_db()
+        self.assertNotIn(starter.id, self.plan.rotation)
+        self.assertNotIn(str(starter.id), self.plan.starter_hooks or {})
+        unopened = self._unopened(home_games(self.atl) + road_games(self.atl))
         starts = plans.starters(self.plan)
-        home_days = [g.day for g in home_games(self.atl) if starts[g.day] == sent]
-        road_days = [g.day for g in road_games(self.atl) if starts[g.day] == sent]
-        self.assertTrue(home_days and road_days)
+        self.assertTrue(unopened)
+        self.assertFalse(any(starts[game.day] == starter for game in unopened))
+        self.assertTrue(any(starts[game.day] is not None for game in self._unopened(home_games(self.atl))))
 
-        self.move(self.call_ups[0], sent)
-        # His planned home starts stand: the move leaves the plan as it was.
-        home = next(g for g in home_games(self.atl) if g.day == home_days[0])
-        self.assertEqual(plans.game_sheet(home)["home"]["starter"], sent)
-        self.assertNotIn(sent.id, plans.game_sheet(home)["home"]["unavailable"])
-        road = next(g for g in road_games(self.atl) if g.day == road_days[0])
-        self.assertIn(sent.id, plans.game_sheet(road)["road"]["unavailable"])
+        # Saving the plan with him still listed does not put him back on the mound.
+        saved = self.roster.file()
+        self.assertNotIn(starter.id, saved.rotation)
+        starts = plans.starters(saved)
+        self.assertFalse(any(starts[game.day] == starter for game in unopened))
 
-        # The plan saves with him still in the rotation, and auto-fill gives him home games only.
-        plan = self.roster.file()
-        starts = plans.starters(plan)
-        self.assertTrue(any(starts[g.day] == sent for g in home_games(self.atl)))
-        self.assertFalse(any(starts[g.day] == sent for g in road_games(self.atl)))
-
-    def test_a_sent_down_swingmans_home_spot_start_stands(self):
+    def test_a_send_down_pulls_him_out_of_every_bullpen_role(self):
+        closer = self.roster.relievers[0]
+        sirp = self.roster.relievers[1]
         swingman = self.roster.swingman
         home_day = home_games(self.atl)[3].day
         plans.save_day(self.plan, home_day, starter=swingman)
-        self.move(self.call_ups[0], swingman)
+        self.move(self.call_ups[0], closer)
+        self.move(self.call_ups[1], sirp)
+        self.move(self.call_ups[2], swingman)
 
-        plan = self.roster.file()
-        self.assertEqual(plans.starters(plan)[home_day], swingman)
-        home = next(g for g in home_games(self.atl) if g.day == home_day)
-        self.assertEqual(plans.game_sheet(home)["home"]["starter"], swingman)
-        # He stays in the home bullpen and leaves the road one.
-        self.assertIn(swingman, plans.game_sheet(home)["home"]["mirp"])
-        road = road_games(self.atl)[0]
-        self.assertNotIn(swingman, plans.game_sheet(road)["road"]["mirp"])
-        with self.assertRaisesMessage(plans.PlanError, "sent down and can be planned into home games only"):
-            plans.save_day(self.plan, road.day, starter=swingman)
-
-    def test_a_sent_down_hitter_keeps_his_home_lineup_spot(self):
-        sent = self.roster.hitters[3]
-        self.move(self.call_ups[0], sent)
-        self.roster.file()
+        self.plan.refresh_from_db()
+        self.assertIsNone(self.plan.closer_id)
+        self.assertNotIn(sirp.id, self.plan.sirp)
+        self.assertNotIn(swingman.id, self.plan.mirp)
+        self.assertNotEqual(plans.starters(self.plan)[home_day], swingman)
         home = plans.game_sheet(home_games(self.atl)[0])["home"]
         road = plans.game_sheet(road_games(self.atl)[0])["road"]
-        self.assertIn(sent, [p for p, _ in home["lineup"]])
-        # On the road he is flagged for the bench to replace when the game opens.
-        self.assertIn(sent.id, road["unavailable"])
-        self.assertNotIn(sent.id, home["unavailable"])
+        for side in (home, road):
+            self.assertNotEqual(side["closer"], closer)
+            self.assertNotIn(sirp, side["sirp"])
+            self.assertNotIn(swingman, side["mirp"])
+
+        restored = plans.save_bullpen(
+            self.plan, closer=closer, sirp=[sirp], mirp=[swingman]
+        )
+        self.assertEqual(restored, [])
+        self.plan.refresh_from_db()
+        self.assertIsNone(self.plan.closer_id)
+        self.assertEqual(self.plan.sirp, [])
+        self.assertEqual(self.plan.mirp, [])
         with self.assertRaisesMessage(plans.PlanError, "sent down and can be planned into home games only"):
-            plans.save_day(self.plan, road_games(self.atl)[1].day, lineup=self.roster.lineup())
-        plans.save_day(self.plan, home_games(self.atl)[1].day, lineup=self.roster.lineup())
+            plans.save_day(self.plan, road_games(self.atl)[0].day, starter=swingman)
+
+    def test_a_send_down_pulls_a_hitter_out_of_every_lineup(self):
+        sent = self.roster.hitters[3]
+        day = home_games(self.atl)[1].day
+        plans.save_day(self.plan, day, lineup=self.roster.lineup())
+        self.move(self.call_ups[0], sent)
+
+        self.plan.refresh_from_db()
+        for stored in (self.plan.lineup_vs_lhp, self.plan.lineup_vs_rhp):
+            self.assertNotIn(sent.id, [entry["player"] for entry in stored])
+            self.assertEqual(len(stored), 8)
+        manual = self.plan.days.get(day=day).manual_lineup
+        self.assertNotIn(sent.id, [entry["player"] for entry in manual])
+        home = plans.game_sheet(home_games(self.atl)[0])["home"]
+        road = plans.game_sheet(road_games(self.atl)[0])["road"]
+        self.assertNotIn(sent, [player for player, _ in home["lineup"]])
+        self.assertNotIn(sent, [player for player, _ in road["lineup"]])
+        self.assertNotIn(sent.id, home["unavailable"])
+        self.assertNotIn(sent.id, road["unavailable"])
+
+        saved = self.roster.file()
+        self.assertNotIn(sent.id, [entry["player"] for entry in saved.lineup_vs_lhp])
+        self.assertNotIn(sent.id, [entry["player"] for entry in saved.lineup_vs_rhp])
+        # Home games can still name him. Road games cannot. The short cards have to be refiled first.
+        rosters = roster_moves.HalfRosters(self.atl, SEASON, 1)
+        self.assertIsNone(rosters.problem(sent, home_games(self.atl)[2]))
+        self.assertIn("home games only", rosters.problem(sent, road_games(self.atl)[1]))
+
+    def test_an_opened_game_keeps_the_starter_it_opened_with(self):
+        starter = self.roster.starters[0]
+        game = next(g for g in home_games(self.atl) if plans.starters(self.plan)[g.day] == starter)
+        plans.open_game(game)
+        self.move(self.call_ups[0], starter)
+
+        self.assertEqual(plans.game_sheet(game)["home"]["starter"], starter)
+        later = [g for g in self._unopened(home_games(self.atl) + road_games(self.atl))]
+        starts = plans.starters(self.plan)
+        self.assertFalse(any(starts[g.day] == starter for g in later))
+
+    def test_a_hitter_missing_roster_flags_with_plate_appearances_left_stays_in_the_lineup(self):
+        # PR 396: spending part of a cap is not a send-down. He is on neither roster.
+        hitter = self.roster.hitters[4]
+        plans.open_game(road_games(self.atl)[0])
+        counter = usage.counter_for(hitter, SEASON)
+        counter.plate_appearances = 17
+        counter.plate_appearances_cap = 454
+        counter.save()
+        hitter.is_ulmg_mlb_roster = False
+        hitter.is_ulmg_aaa_roster = False
+        hitter.save()
+
+        saved = self.roster.file()
+        self.assertIn(hitter.id, [entry["player"] for entry in saved.lineup_vs_rhp])
+        self.assertIn(hitter.id, [entry["player"] for entry in saved.lineup_vs_lhp])
+        self.assertIn(hitter.id, roster_moves.HalfRosters(self.atl, SEASON, 1).all)
+
+        roster_moves.place_on_aaa_roster(hitter, season=SEASON)
+        saved.refresh_from_db()
+        self.assertNotIn(hitter.id, [entry["player"] for entry in saved.lineup_vs_rhp])
+        self.assertNotIn(hitter.id, [entry["player"] for entry in saved.lineup_vs_lhp])
+        again = self.roster.file()
+        self.assertNotIn(hitter.id, [entry["player"] for entry in again.lineup_vs_rhp])
+        self.assertNotIn(hitter.id, [entry["player"] for entry in again.lineup_vs_lhp])
 
 
 @override_settings(CURRENT_SEASON=SEASON, CURRENT_SEASON_TYPE="midseason", TEAM_SEASON_HALF="1h")
