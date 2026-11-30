@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 
-from ulmg import computer_manager, decision_cards, depth, models, plans, roster_moves, usage, utils
+from ulmg import computer_manager, decision_cards, depth, lineup_fill, models, plans, roster_moves, usage, utils
 from ulmg.views import depth as depth_views
 from ulmg.season_paths import bounce, season_url
 
@@ -849,7 +849,7 @@ def team_plan_bullpen(request, abbreviation, half, season=None):
 
 @never_cache
 def team_plan_computer(request, abbreviation, half, season=None):
-    """Bullpen usage and the four rates the computer manager reads."""
+    """Bullpen usage, the four rates, and filling lineups and the depth chart."""
     team = _team_and_half(abbreviation, half)
     bounced = bounce(
         request,
@@ -870,27 +870,36 @@ def team_plan_computer(request, abbreviation, half, season=None):
     if request.method == "POST":
         if not plans.can_edit(request.user, team):
             return HttpResponseForbidden("Only this team's owner and the commissioner can set the computer manager.")
-        state = _manager_from_post(request.POST)
-        if state["bullpen_logic"] == models.HalfPlan.ADVANCED_PEN:
-            rules, rule_errors = computer_manager.rules_from_post(request.POST)
-            state["bullpen_rules"] = rules or {}
-            errors.extend(rule_errors)
-        if not errors:
+        if request.POST.get("fill_lineups"):
             try:
-                plans.save_manager(
-                    plan,
-                    bullpen_logic=state["bullpen_logic"],
-                    bullpen_rules=state.get("bullpen_rules"),
-                    pinch_rate=state["pinch_rate"],
-                    defense_rate=state["defense_rate"],
-                    steal_rate=state["steal_rate"],
-                    extra_base_rate=state["extra_base_rate"],
-                )
+                lineup_fill.fill(plan, request.POST.get("lineup_strategy"))
             except plans.PlanError as error:
                 errors = error.errors
             else:
-                messages.success(request, "Saved the computer manager.")
+                messages.success(request, "Filled the lineups and the depth chart.")
                 return redirect(_computer_url(team, half, season))
+        else:
+            state = _manager_from_post(request.POST)
+            if state["bullpen_logic"] == models.HalfPlan.ADVANCED_PEN:
+                rules, rule_errors = computer_manager.rules_from_post(request.POST)
+                state["bullpen_rules"] = rules or {}
+                errors.extend(rule_errors)
+            if not errors:
+                try:
+                    plans.save_manager(
+                        plan,
+                        bullpen_logic=state["bullpen_logic"],
+                        bullpen_rules=state.get("bullpen_rules"),
+                        pinch_rate=state["pinch_rate"],
+                        defense_rate=state["defense_rate"],
+                        steal_rate=state["steal_rate"],
+                        extra_base_rate=state["extra_base_rate"],
+                    )
+                except plans.PlanError as error:
+                    errors = error.errors
+                else:
+                    messages.success(request, "Saved the computer manager.")
+                    return redirect(_computer_url(team, half, season))
 
     context = _common(request, team, half, season)
     labels = dict(models.HalfPlan.BULLPEN_LOGIC_CHOICES)
@@ -924,6 +933,10 @@ def team_plan_computer(request, abbreviation, half, season=None):
                 for value, label in models.HalfPlan.BULLPEN_LOGIC_CHOICES
             ],
             "adv_fields": computer_manager.adv_fields(adv_values),
+            "lineup_strategies": [
+                {"value": value, "label": label, "note": note}
+                for value, label, note in lineup_fill.STRATEGIES
+            ],
             "rates": [
                 {"name": name, "legend": legend, **rates[name]}
                 for name, legend in (
