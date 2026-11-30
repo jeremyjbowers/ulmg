@@ -10,7 +10,9 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 
 from ulmg.mcp_app import games as game_reads
+from ulmg.mcp_app import manager as manager_ops
 from ulmg.mcp_app import services
+from ulmg.mcp_app import staff as staff_ops
 from ulmg.mcp_app import wishlist as wishlist_ops
 from ulmg.mcp_app.context import (
     current_token_allows_write,
@@ -31,7 +33,21 @@ INSTRUCTIONS = (
     "Their season defaults to the league season, which turns over on "
     "November 1. Wishlist follow, unfollow, tier, and note tools "
     "write the authenticated owner's board and need a read-write API key. "
-    "There are no roster writes and no trade execution."
+    "Club-manager game tools read and set your club's lineups, rotation, "
+    "bullpen, computer manager, and mid-season roster moves, the same as "
+    "the Game tab. You are acting as a club manager. Writes need a "
+    "read-write API key, and only that club's manager or the commissioner "
+    "can change them. ULMG staff debug tools are not on this server. "
+    "There is no trade execution."
+)
+
+
+STAFF_INSTRUCTIONS = (
+    "ULMG staff debug tools. You are acting as ULMG staff, not a club manager. "
+    "These tools explain why a manager sees a lineup, rotation, bullpen, "
+    "computer-manager, or roster-move problem. They do not change the club. "
+    "Do not use them to set a lineup, rotation, bullpen, or roster. "
+    "A club manager uses the default ULMG server for that."
 )
 
 
@@ -85,6 +101,14 @@ def _wishlist_error(exc: WishlistError) -> dict:
     return {"error": exc.message, "status": exc.status}
 
 
+def _manager_error(exc: manager_ops.ManagerError) -> dict:
+    return {"error": exc.message, "errors": exc.errors, "status": exc.status}
+
+
+def _staff_error(exc: staff_ops.StaffError) -> dict:
+    return {"error": exc.message, "status": exc.status}
+
+
 async def _game_read(func, /, **kwargs) -> str:
     """Run a game_reads function; a missing game or team and a bad argument come back as JSON errors."""
     try:
@@ -98,13 +122,23 @@ def _params(**values) -> dict:
     return {k: v for k, v in values.items() if v is not None and v != ""}
 
 
-def build_mcp(*, mode: str = "local") -> FastMCP:
+def build_mcp(*, mode: str = "local", toolset: str = "manager") -> FastMCP:
     """
-    mode=local  — in-process Django ORM (used by HTTPS /mcp on the website)
-    mode=remote — HTTP client to ULMG_API_URL (used by stdio bridge)
+    mode=local   — in-process Django ORM (used by HTTPS /mcp on the website)
+    mode=remote  — HTTP client to ULMG_API_URL (used by stdio bridge)
+    toolset=manager — the default a club manager connects to
+    toolset=staff   — ULMG staff debug tools, a separate server
     """
+    if toolset not in ("manager", "staff"):
+        raise ValueError("toolset must be manager or staff")
+    if toolset == "staff":
+        mcp = FastMCP("ulmg-staff", instructions=STAFF_INSTRUCTIONS)
+        if mode == "remote":
+            _register_remote_staff_tools(mcp)
+        else:
+            _register_local_staff_tools(mcp)
+        return mcp
     mcp = FastMCP("ulmg", instructions=INSTRUCTIONS)
-
     if mode == "remote":
         _register_remote_tools(mcp)
     else:
@@ -408,6 +442,8 @@ def _register_local_tools(mcp: FastMCP) -> None:
         """Sim usage against caps: plate appearances, starts and innings per player, with each cap. Omitting team lists the league."""
         return await _game_read(game_reads.get_usage, season=season, team=team)
 
+    _register_local_manager_tools(mcp)
+
 
 def _register_remote_tools(mcp: FastMCP) -> None:
     @mcp.tool()
@@ -679,3 +715,576 @@ def _register_remote_tools(mcp: FastMCP) -> None:
         """Sim usage against caps per player."""
         params = _params(season=season, team=team)
         return _dump(_http_get("/api/mcp/v1/usage/", params=params))
+
+    _register_remote_manager_tools(mcp)
+
+
+def _register_local_manager_tools(mcp: FastMCP) -> None:
+    @mcp.tool()
+    async def get_lineup(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+    ) -> str:
+        """Club manager tool. Read a club's lineup cards, starter hook, pinch hitters, and defensive replacements. Same as the Game tab Lineups page. Omit abbreviation for your club. Any key can read; the page is public."""
+        owner = get_current_owner()
+        try:
+            data = await db_sync(
+                manager_ops.get_lineup, owner,
+                abbreviation=abbreviation, season=season, half=half,
+            )
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def set_lineup(
+        lineup_vs_lhp: Optional[list] = None,
+        lineup_vs_rhp: Optional[list] = None,
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        starter_hook: Optional[str] = None,
+        pinch_vs_rhp: Optional[list] = None,
+        pinch_vs_lhp: Optional[list] = None,
+        defensive_replacements: Optional[list] = None,
+        clear: Optional[str] = None,
+    ) -> str:
+        """Club manager tool. Save both lineup cards, or clear one with clear=vs_lhp or vs_rhp. Same as the Game tab Lineups editor. Needs a read-write key. Only that club's manager or the commissioner can save."""
+        if not current_token_allows_write():
+            return _dump(_READ_ONLY)
+        owner = require_current_owner()
+        try:
+            data = await db_sync(
+                manager_ops.set_lineup, owner,
+                abbreviation=abbreviation, season=season, half=half,
+                lineup_vs_lhp=lineup_vs_lhp, lineup_vs_rhp=lineup_vs_rhp,
+                starter_hook=starter_hook, pinch_vs_rhp=pinch_vs_rhp,
+                pinch_vs_lhp=pinch_vs_lhp, defensive_replacements=defensive_replacements,
+                clear=clear,
+            )
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def get_rotation(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+    ) -> str:
+        """Club manager tool. Read a club's rotation and each starter's hook. Same as the Game tab Rotation page. Omit abbreviation for your club. Any key can read; the page is public."""
+        owner = get_current_owner()
+        try:
+            data = await db_sync(
+                manager_ops.get_rotation, owner,
+                abbreviation=abbreviation, season=season, half=half,
+            )
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def set_rotation(
+        rotation: list,
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        starter_hooks: Optional[dict] = None,
+    ) -> str:
+        """Club manager tool. Push the rotation onto the schedule. Same as the Game tab Rotation page. rotation is player ids in order. starter_hooks maps a pitcher id to quick, normal, or slow. Needs a read-write key. Only that club's manager or the commissioner can save."""
+        if not current_token_allows_write():
+            return _dump(_READ_ONLY)
+        owner = require_current_owner()
+        try:
+            data = await db_sync(
+                manager_ops.set_rotation, owner,
+                abbreviation=abbreviation, season=season, half=half,
+                rotation=rotation, starter_hooks=starter_hooks,
+            )
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def get_bullpen(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+    ) -> str:
+        """Club manager tool. Read the closer, SIRP, and MIRP. Same as the Game tab Bullpen page. Omit abbreviation for your club. Any key can read; the page is public."""
+        owner = get_current_owner()
+        try:
+            data = await db_sync(
+                manager_ops.get_bullpen, owner,
+                abbreviation=abbreviation, season=season, half=half,
+            )
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def set_bullpen(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        closer: Optional[int] = None,
+        sirp: Optional[list] = None,
+        mirp: Optional[list] = None,
+    ) -> str:
+        """Club manager tool. Save the closer, SIRP, and MIRP. Same as the Game tab Bullpen page. Bullpen usage stays on the Computer page. Needs a read-write key. Only that club's manager or the commissioner can save."""
+        if not current_token_allows_write():
+            return _dump(_READ_ONLY)
+        owner = require_current_owner()
+        try:
+            data = await db_sync(
+                manager_ops.set_bullpen, owner,
+                abbreviation=abbreviation, season=season, half=half,
+                closer=closer, sirp=sirp, mirp=mirp,
+            )
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def get_computer_manager(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+    ) -> str:
+        """Club manager tool. Read bullpen usage, pinch-hitting, defensive substitutions, steals, and extra bases. Same as the Game tab Computer page. Omit abbreviation for your club. Any key can read; the page is public."""
+        owner = get_current_owner()
+        try:
+            data = await db_sync(
+                manager_ops.get_computer, owner,
+                abbreviation=abbreviation, season=season, half=half,
+            )
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def set_computer_manager(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        bullpen_logic: Optional[str] = None,
+        bullpen_rules: Optional[dict] = None,
+        pinch_rate: Optional[str] = None,
+        defense_rate: Optional[str] = None,
+        steal_rate: Optional[str] = None,
+        extra_base_rate: Optional[str] = None,
+    ) -> str:
+        """Club manager tool. Save bullpen usage and the four rates. Same as the Game tab Computer page. A field left out keeps the plan's value. Advanced usage sends bullpen_rules. Needs a read-write key. Only that club's manager or the commissioner can save."""
+        if not current_token_allows_write():
+            return _dump(_READ_ONLY)
+        owner = require_current_owner()
+        try:
+            data = await db_sync(
+                manager_ops.set_computer, owner,
+                abbreviation=abbreviation, season=season, half=half,
+                bullpen_logic=bullpen_logic, bullpen_rules=bullpen_rules,
+                pinch_rate=pinch_rate, defense_rate=defense_rate,
+                steal_rate=steal_rate, extra_base_rate=extra_base_rate,
+            )
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def get_roster_moves(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+    ) -> str:
+        """Club manager tool. Read who can be called up or sent down, why someone cannot, moves left, and the move log. Same as the Game tab Roster page. Omit abbreviation for your club. Any key can read; the page is public."""
+        owner = get_current_owner()
+        try:
+            data = await db_sync(
+                manager_ops.get_roster_moves, owner,
+                abbreviation=abbreviation, season=season, half=half,
+            )
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def make_roster_move(
+        player_up: int,
+        player_down: int,
+        abbreviation: Optional[str] = None,
+    ) -> str:
+        """Club manager tool. Call one player up and send one down. Same as the Game tab Roster page, for the half that page posts to. Needs a read-write key. Only that club's manager or the commissioner can move."""
+        if not current_token_allows_write():
+            return _dump(_READ_ONLY)
+        owner = require_current_owner()
+        try:
+            data = await db_sync(
+                manager_ops.make_roster_move, owner,
+                player_up=player_up, player_down=player_down, abbreviation=abbreviation,
+            )
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+
+def _register_local_staff_tools(mcp: FastMCP) -> None:
+    @mcp.tool()
+    async def staff_explain_lineup(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        player_id: Optional[int] = None,
+        lineup_vs_lhp: Optional[list] = None,
+        lineup_vs_rhp: Optional[list] = None,
+    ) -> str:
+        """ULMG staff debug tool, not a club-manager tool. Explain why a manager sees a lineup, including why a player cannot be filed at a position and why a proposed card would be refused. Does not change the lineup. Use only while acting as ULMG staff."""
+        owner = require_current_owner()
+        try:
+            data = await db_sync(
+                staff_ops.explain_lineup, owner,
+                abbreviation=abbreviation, season=season, half=half, player_id=player_id,
+                lineup_vs_lhp=lineup_vs_lhp, lineup_vs_rhp=lineup_vs_rhp,
+            )
+        except staff_ops.StaffError as exc:
+            return _dump(_staff_error(exc))
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def staff_explain_rotation(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        rotation: Optional[list] = None,
+        starter_hooks: Optional[dict] = None,
+    ) -> str:
+        """ULMG staff debug tool, not a club-manager tool. Explain why a manager sees this rotation, including a gap on the schedule and why a proposed order would be refused. Does not change the rotation. Use only while acting as ULMG staff."""
+        owner = require_current_owner()
+        try:
+            data = await db_sync(
+                staff_ops.explain_rotation, owner,
+                abbreviation=abbreviation, season=season, half=half,
+                rotation=rotation, starter_hooks=starter_hooks,
+            )
+        except staff_ops.StaffError as exc:
+            return _dump(_staff_error(exc))
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def staff_explain_bullpen(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        closer: Optional[int] = None,
+        sirp: Optional[list] = None,
+        mirp: Optional[list] = None,
+    ) -> str:
+        """ULMG staff debug tool, not a club-manager tool. Explain why a manager sees this bullpen, including an empty role and why a proposed pen would be refused. Does not change the bullpen. Use only while acting as ULMG staff."""
+        owner = require_current_owner()
+        try:
+            data = await db_sync(
+                staff_ops.explain_bullpen, owner,
+                abbreviation=abbreviation, season=season, half=half,
+                closer=closer, sirp=sirp, mirp=mirp,
+            )
+        except staff_ops.StaffError as exc:
+            return _dump(_staff_error(exc))
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def staff_explain_computer(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        bullpen_logic: Optional[str] = None,
+        bullpen_rules: Optional[dict] = None,
+        pinch_rate: Optional[str] = None,
+        defense_rate: Optional[str] = None,
+        steal_rate: Optional[str] = None,
+        extra_base_rate: Optional[str] = None,
+    ) -> str:
+        """ULMG staff debug tool, not a club-manager tool. Explain why a manager sees these computer settings: bullpen usage, pinch-hitting, defensive substitutions, steals, and extra bases. Does not change them. Use only while acting as ULMG staff."""
+        owner = require_current_owner()
+        try:
+            data = await db_sync(
+                staff_ops.explain_computer, owner,
+                abbreviation=abbreviation, season=season, half=half,
+                bullpen_logic=bullpen_logic, bullpen_rules=bullpen_rules,
+                pinch_rate=pinch_rate, defense_rate=defense_rate,
+                steal_rate=steal_rate, extra_base_rate=extra_base_rate,
+            )
+        except staff_ops.StaffError as exc:
+            return _dump(_staff_error(exc))
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def staff_explain_roster_move(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        player_up: Optional[int] = None,
+        player_down: Optional[int] = None,
+        player_id: Optional[int] = None,
+        direction: Optional[str] = None,
+    ) -> str:
+        """ULMG staff debug tool, not a club-manager tool. Explain why a manager can or cannot make a roster move, including the players the Roster page would offer. Does not make the move. Use only while acting as ULMG staff."""
+        owner = require_current_owner()
+        try:
+            data = await db_sync(
+                staff_ops.explain_roster_move, owner,
+                abbreviation=abbreviation, season=season, half=half,
+                player_up=player_up, player_down=player_down,
+                player_id=player_id, direction=direction,
+            )
+        except staff_ops.StaffError as exc:
+            return _dump(_staff_error(exc))
+        except manager_ops.ManagerError as exc:
+            return _dump(_manager_error(exc))
+        return _dump(data)
+
+
+def _manager_body(**values) -> dict:
+    body = {}
+    for key, value in values.items():
+        if value is not None:
+            body[key] = value
+    return body
+
+
+def _register_remote_manager_tools(mcp: FastMCP) -> None:
+    @mcp.tool()
+    def get_lineup(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+    ) -> str:
+        """Club manager tool. Read a club's lineup cards. Same as the Game tab Lineups page."""
+        params = _params(abbreviation=abbreviation, season=season, half=half)
+        return _dump(_http_get("/api/mcp/v1/lineup/", params=params))
+
+    @mcp.tool()
+    def set_lineup(
+        lineup_vs_lhp: Optional[list] = None,
+        lineup_vs_rhp: Optional[list] = None,
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        starter_hook: Optional[str] = None,
+        pinch_vs_rhp: Optional[list] = None,
+        pinch_vs_lhp: Optional[list] = None,
+        defensive_replacements: Optional[list] = None,
+        clear: Optional[str] = None,
+    ) -> str:
+        """Club manager tool. Save lineup cards, or clear one. Same as the Game tab Lineups editor. Needs a read-write key."""
+        body = _manager_body(
+            abbreviation=abbreviation, season=season, half=half,
+            lineup_vs_lhp=lineup_vs_lhp, lineup_vs_rhp=lineup_vs_rhp,
+            starter_hook=starter_hook, pinch_vs_rhp=pinch_vs_rhp,
+            pinch_vs_lhp=pinch_vs_lhp, defensive_replacements=defensive_replacements,
+            clear=clear,
+        )
+        return _dump(_http_json("POST", "/api/mcp/v1/lineup/", body=body))
+
+    @mcp.tool()
+    def get_rotation(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+    ) -> str:
+        """Club manager tool. Read the rotation. Same as the Game tab Rotation page."""
+        return _dump(_http_get("/api/mcp/v1/rotation/", params=_params(
+            abbreviation=abbreviation, season=season, half=half,
+        )))
+
+    @mcp.tool()
+    def set_rotation(
+        rotation: list,
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        starter_hooks: Optional[dict] = None,
+    ) -> str:
+        """Club manager tool. Push the rotation. Same as the Game tab Rotation page. Needs a read-write key."""
+        body = _manager_body(
+            abbreviation=abbreviation, season=season, half=half,
+            rotation=rotation, starter_hooks=starter_hooks,
+        )
+        return _dump(_http_json("POST", "/api/mcp/v1/rotation/", body=body))
+
+    @mcp.tool()
+    def get_bullpen(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+    ) -> str:
+        """Club manager tool. Read the bullpen roles. Same as the Game tab Bullpen page."""
+        return _dump(_http_get("/api/mcp/v1/bullpen/", params=_params(
+            abbreviation=abbreviation, season=season, half=half,
+        )))
+
+    @mcp.tool()
+    def set_bullpen(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        closer: Optional[int] = None,
+        sirp: Optional[list] = None,
+        mirp: Optional[list] = None,
+    ) -> str:
+        """Club manager tool. Save the bullpen roles. Same as the Game tab Bullpen page. Needs a read-write key."""
+        body = _manager_body(
+            abbreviation=abbreviation, season=season, half=half,
+            closer=closer, sirp=sirp, mirp=mirp,
+        )
+        return _dump(_http_json("POST", "/api/mcp/v1/bullpen/", body=body))
+
+    @mcp.tool()
+    def get_computer_manager(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+    ) -> str:
+        """Club manager tool. Read the computer manager. Same as the Game tab Computer page."""
+        return _dump(_http_get("/api/mcp/v1/computer-manager/", params=_params(
+            abbreviation=abbreviation, season=season, half=half,
+        )))
+
+    @mcp.tool()
+    def set_computer_manager(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        bullpen_logic: Optional[str] = None,
+        bullpen_rules: Optional[dict] = None,
+        pinch_rate: Optional[str] = None,
+        defense_rate: Optional[str] = None,
+        steal_rate: Optional[str] = None,
+        extra_base_rate: Optional[str] = None,
+    ) -> str:
+        """Club manager tool. Save the computer manager. Same as the Game tab Computer page. Needs a read-write key."""
+        body = _manager_body(
+            abbreviation=abbreviation, season=season, half=half,
+            bullpen_logic=bullpen_logic, bullpen_rules=bullpen_rules,
+            pinch_rate=pinch_rate, defense_rate=defense_rate,
+            steal_rate=steal_rate, extra_base_rate=extra_base_rate,
+        )
+        return _dump(_http_json("POST", "/api/mcp/v1/computer-manager/", body=body))
+
+    @mcp.tool()
+    def get_roster_moves(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+    ) -> str:
+        """Club manager tool. Read roster moves. Same as the Game tab Roster page."""
+        return _dump(_http_get("/api/mcp/v1/roster-moves/", params=_params(
+            abbreviation=abbreviation, season=season, half=half,
+        )))
+
+    @mcp.tool()
+    def make_roster_move(
+        player_up: int,
+        player_down: int,
+        abbreviation: Optional[str] = None,
+    ) -> str:
+        """Club manager tool. Make a roster move. Same as the Game tab Roster page. Needs a read-write key."""
+        body = _manager_body(
+            abbreviation=abbreviation, player_up=player_up, player_down=player_down,
+        )
+        return _dump(_http_json("POST", "/api/mcp/v1/roster-moves/", body=body))
+
+
+def _register_remote_staff_tools(mcp: FastMCP) -> None:
+    @mcp.tool()
+    def staff_explain_lineup(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        player_id: Optional[int] = None,
+        lineup_vs_lhp: Optional[list] = None,
+        lineup_vs_rhp: Optional[list] = None,
+    ) -> str:
+        """ULMG staff debug tool, not a club-manager tool. Explain a lineup the manager is looking at. Does not change it. Use only while acting as ULMG staff."""
+        body = _manager_body(
+            abbreviation=abbreviation, season=season, half=half, player_id=player_id,
+            lineup_vs_lhp=lineup_vs_lhp, lineup_vs_rhp=lineup_vs_rhp,
+        )
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/lineup/", body=body))
+
+    @mcp.tool()
+    def staff_explain_rotation(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        rotation: Optional[list] = None,
+        starter_hooks: Optional[dict] = None,
+    ) -> str:
+        """ULMG staff debug tool, not a club-manager tool. Explain a rotation the manager is looking at. Does not change it. Use only while acting as ULMG staff."""
+        body = _manager_body(
+            abbreviation=abbreviation, season=season, half=half,
+            rotation=rotation, starter_hooks=starter_hooks,
+        )
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/rotation/", body=body))
+
+    @mcp.tool()
+    def staff_explain_bullpen(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        closer: Optional[int] = None,
+        sirp: Optional[list] = None,
+        mirp: Optional[list] = None,
+    ) -> str:
+        """ULMG staff debug tool, not a club-manager tool. Explain a bullpen the manager is looking at. Does not change it. Use only while acting as ULMG staff."""
+        body = _manager_body(
+            abbreviation=abbreviation, season=season, half=half,
+            closer=closer, sirp=sirp, mirp=mirp,
+        )
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/bullpen/", body=body))
+
+    @mcp.tool()
+    def staff_explain_computer(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        bullpen_logic: Optional[str] = None,
+        bullpen_rules: Optional[dict] = None,
+        pinch_rate: Optional[str] = None,
+        defense_rate: Optional[str] = None,
+        steal_rate: Optional[str] = None,
+        extra_base_rate: Optional[str] = None,
+    ) -> str:
+        """ULMG staff debug tool, not a club-manager tool. Explain the computer settings a manager is looking at. Does not change them. Use only while acting as ULMG staff."""
+        body = _manager_body(
+            abbreviation=abbreviation, season=season, half=half,
+            bullpen_logic=bullpen_logic, bullpen_rules=bullpen_rules,
+            pinch_rate=pinch_rate, defense_rate=defense_rate,
+            steal_rate=steal_rate, extra_base_rate=extra_base_rate,
+        )
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/computer-manager/", body=body))
+
+    @mcp.tool()
+    def staff_explain_roster_move(
+        abbreviation: Optional[str] = None,
+        season: Optional[int] = None,
+        half: Optional[int] = None,
+        player_up: Optional[int] = None,
+        player_down: Optional[int] = None,
+        player_id: Optional[int] = None,
+        direction: Optional[str] = None,
+    ) -> str:
+        """ULMG staff debug tool, not a club-manager tool. Explain a roster move a manager is looking at. Does not make it. Use only while acting as ULMG staff."""
+        body = _manager_body(
+            abbreviation=abbreviation, season=season, half=half,
+            player_up=player_up, player_down=player_down,
+            player_id=player_id, direction=direction,
+        )
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/roster-move/", body=body))

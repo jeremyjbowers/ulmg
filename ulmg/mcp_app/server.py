@@ -6,10 +6,13 @@ Preferred for most owners: connect over HTTPS to https://YOUR-HOST/mcp
 with Authorization: Bearer <token> (see documents/MCP.md).
 
 This stdio bridge is for clients that only support local MCP processes.
-Wishlist writes need a read-write token. Roster and trade changes stay off.
+Wishlist writes need a read-write token. Club-manager game writes need one too.
+ULMG_MCP_TOOLSET=staff serves the staff debug tools instead of the manager set.
+Trade execution stays off.
 """
 from __future__ import annotations
 
+import os
 import sys
 from typing import Optional
 
@@ -17,7 +20,8 @@ from ulmg.mcp_app.tools import build_mcp
 
 
 def main(argv: Optional[list] = None) -> None:
-    mcp = build_mcp(mode="remote")
+    toolset = os.environ.get("ULMG_MCP_TOOLSET", "manager")
+    mcp = build_mcp(mode="remote", toolset=toolset)
     mcp.run(transport="stdio")
 
 

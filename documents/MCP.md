@@ -4,8 +4,12 @@
 # ULMG MCP
 
 Agents look up rosters, draft history, trades, draft pools, and wishlists for you.
-A read-write key can also follow and unfollow players and set wishlist tiers and notes.
-**No roster writes or trade execution.**
+A read-write key can also follow and unfollow players, set wishlist tiers and notes,
+and set the club's lineups, rotation, bullpen, computer manager, and mid-season
+roster moves. Trade execution stays off.
+
+The default server is the club-manager tool set. ULMG staff debug tools are a
+separate server and are not in that list.
 
 Works with Claude Desktop / Cowork, OpenAI Codex, GitHub Copilot, Cursor, Windsurf,
 and any other client that speaks MCP.
@@ -14,7 +18,8 @@ and any other client that speaks MCP.
 
 Same idea as a normal web API behind SSL:
 
-1. The ULMG website serves MCP at **`https://YOUR-HOST/mcp`** (Streamable HTTP).
+1. The ULMG website serves the club-manager MCP at **`https://YOUR-HOST/mcp`**
+   (Streamable HTTP). Staff debug tools are at **`https://YOUR-HOST/mcp/staff`**.
 2. You authenticate with a long-lived **owner API token** in the
    `Authorization: Bearer ulmg_…` header.
 3. Your AI client stores the URL + token once; no magic-link cookies, no OAuth dance.
@@ -29,7 +34,7 @@ export DJANGO_SETTINGS_MODULE=config.do_app_platform.settings  # or your prod se
 django-admin create_owner_api_token --list-owners
 django-admin create_owner_api_token --email OWNER@EMAIL --label "claude cowork"
 
-# Draft prep (follow, unfollow, tiers, notes) needs a read-write key.
+# Draft prep and Game-tab writes need a read-write key.
 django-admin create_owner_api_token --email OWNER@EMAIL --label "draft agent" --scope read_write
 ```
 
@@ -123,6 +128,16 @@ Read tools work with any key. The wishlist write tools need `--scope read_write`
 | `list_sim_stats` | Players' 6-ulmg sim lines. `kind` is `batting` or `pitching`; `sort` any stat key, `order` `desc` or `asc`; `min_pa`, `min_ip` |
 | `get_sim_leaders` | Leaders in each counting stat the leaders page shows |
 | `get_usage` | PA, starts and innings against each player's caps, for the league or one `team` |
+| `get_lineup` | **Club manager.** Lineup cards, starter hook, pinch hitters, defensive replacements. Game tab Lineups |
+| `set_lineup` | **Write.** Save both cards, or `clear` one (`vs_lhp` or `vs_rhp`). Game tab Lineups editor |
+| `get_rotation` | **Club manager.** Rotation and each starter's hook. Game tab Rotation |
+| `set_rotation` | **Write.** Push the rotation onto the schedule. `rotation` is player ids in order. Game tab Rotation |
+| `get_bullpen` | **Club manager.** Closer, SIRP, MIRP. Game tab Bullpen |
+| `set_bullpen` | **Write.** Save those roles. Usage stays on the Computer page. Game tab Bullpen |
+| `get_computer_manager` | **Club manager.** Bullpen usage, pinch-hitting, defensive substitutions, steals, extra bases. Game tab Computer |
+| `set_computer_manager` | **Write.** Save usage and the four rates. A field left out keeps the plan's value. Game tab Computer |
+| `get_roster_moves` | **Club manager.** Who can move, why someone cannot, moves left, the log. Game tab Roster |
+| `make_roster_move` | **Write.** Call one player up and send one down, for the half that page posts to. Game tab Roster |
 
 `get_draft_board` uses the same eligibility as the draft-prep pages. AA is unowned
 B-level players. Offseason Open is unowned V and A. Midseason Open is unowned
@@ -141,6 +156,49 @@ turns over on November 1, so pass `season` to read the year before. The JSON
 twins are `GET /api/mcp/v1/games/`, `/games/<id>/box-score/`, `/standings/`,
 `/team-season/` (your team) or `/teams/<abbr>/season/`, `/sim-stats/`,
 `/sim-leaders/` and `/usage/`, with the same arguments as query parameters.
+
+## Club manager (Game tab)
+
+These tools are on the default server, `/mcp`. Each one calls the same save
+the Game tab already uses. Omit `abbreviation` to use your own club. Any key
+can read any club, same as the public page. A write needs a read-write key,
+and only that club's manager or the commissioner can save.
+
+| Tool | Page | What the call does |
+|------|------|--------------------|
+| `get_lineup` / `set_lineup` | `/teams/<abbr>/plan/<half>/<season>/` and `…/edit/` | Read the cards, or `plans.save_lineups` / `clear_lineup` |
+| `get_rotation` / `set_rotation` | `…/rotation/` | Read the order, or `plans.push_rotation` |
+| `get_bullpen` / `set_bullpen` | `…/bullpen/` | Read the roles, or `plans.save_bullpen` (roles only) |
+| `get_computer_manager` / `set_computer_manager` | `…/computer/` | Read the settings, or `plans.save_manager` |
+| `get_roster_moves` / `make_roster_move` | `…/roster/` | Read the board, or `roster_moves.make_move` for the playing half |
+
+JSON twins, same Bearer auth: `GET` and `POST` `/api/mcp/v1/lineup/`,
+`/rotation/`, `/bullpen/`, `/computer-manager/`, and `/roster-moves/`.
+`GET` reads. `POST` writes and refuses a read-only key.
+
+## ULMG staff debug
+
+These tools are **not** on `/mcp`. Connect a second server at
+**`https://YOUR-HOST/mcp/staff`** when you are acting as ULMG staff and an
+agent is figuring out why a manager sees a lineup, rotation, bullpen,
+computer, or roster problem. A club-manager token is refused. The account
+must be staff or a superuser. A read-only key is enough: none of these save.
+
+Each description says it is a ULMG staff debug tool and not a club-manager
+tool, so an agent can tell the two modes apart.
+
+| Tool | What it explains |
+|------|------------------|
+| `staff_explain_lineup` | Why the stored card fails, why a player cannot be filed at a position, and why a proposed card would be refused |
+| `staff_explain_rotation` | Gaps on the rotation, and why a proposed order would be refused |
+| `staff_explain_bullpen` | An empty role, and why a proposed pen would be refused |
+| `staff_explain_computer` | Why the computer settings would be refused |
+| `staff_explain_roster_move` | Who the Roster page would offer, and why a proposed move would be refused |
+
+The stdio bridge serves this set instead of the manager set when
+`ULMG_MCP_TOOLSET=staff`. JSON twins are `POST` only:
+`/api/mcp/v1/staff/lineup/`, `/staff/rotation/`, `/staff/bullpen/`,
+`/staff/computer-manager/`, and `/staff/roster-move/`.
 
 Every player object includes a `stats` block when a `PlayerStatSeason` exists:
 

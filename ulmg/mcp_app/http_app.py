@@ -26,6 +26,37 @@ from ulmg.mcp_app.tools import build_mcp
 logger = logging.getLogger(__name__)
 
 
+class StaffOnlyMiddleware:
+    """Refuse a club manager. This server is the ULMG staff debug tool set."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        from ulmg.mcp_app.context import get_current_owner
+
+        owner = get_current_owner()
+        user = owner.user if owner is not None else None
+        if user is None or not (user.is_staff or user.is_superuser):
+            body = b'{"error":"Forbidden","detail":"ULMG staff only"}'
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 403,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode()),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": body})
+            return
+        await self.app(scope, receive, send)
+
+
 class OwnerBearerMiddleware:
     """
     Require Authorization: Bearer ulmg_… for MCP HTTP traffic.
@@ -91,10 +122,14 @@ class SlashlessMcpMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and scope.get("path") == "/mcp":
-            scope["path"] = "/mcp/"
-            if scope.get("raw_path") == b"/mcp":
-                scope["raw_path"] = b"/mcp/"
+        if scope["type"] == "http":
+            path = scope.get("path")
+            rewritten = {"/mcp": "/mcp/", "/mcp/staff": "/mcp/staff/"}.get(path)
+            if rewritten is not None:
+                scope["path"] = rewritten
+                raw = scope.get("raw_path")
+                if raw == path.encode():
+                    scope["raw_path"] = rewritten.encode()
         await self.app(scope, receive, send)
 
 
@@ -105,19 +140,28 @@ async def mcp_health(request: Request) -> Response:
             "phase": 1,
             "auth": "bearer",
             "transport": "streamable-http",
-            "writes": ["wishlist"],
+            "writes": [
+                "wishlist",
+                "lineup",
+                "rotation",
+                "bullpen",
+                "computer_manager",
+                "roster_move",
+            ],
         }
     )
 
 
-def create_mcp_http_app() -> Starlette:
+def create_mcp_http_app(*, toolset: str = "manager") -> Starlette:
     """
-    Streamable HTTP MCP at `/` (mount this under `/mcp` on the site ASGI app).
+    Streamable HTTP MCP at `/`.
 
-    Clients connect to https://YOUR-HOST/mcp with:
-      Authorization: Bearer ulmg_…
+    The default toolset is the club manager, mounted at `/mcp`.
+    toolset="staff" is the ULMG staff debug server, mounted at `/mcp/staff`.
+
+    Clients connect with Authorization: Bearer ulmg_…
     """
-    mcp = build_mcp(mode="local")
+    mcp = build_mcp(mode="local", toolset=toolset)
     mcp.settings.transport_security = TransportSecuritySettings(
         enable_dns_rebinding_protection=False,
     )
@@ -132,28 +176,34 @@ def create_mcp_http_app() -> Starlette:
         async with inner.router.lifespan_context(inner):
             yield
 
+    middleware = [Middleware(OwnerBearerMiddleware)]
+    if toolset == "staff":
+        middleware.append(Middleware(StaffOnlyMiddleware))
     return Starlette(
         routes=[
             Route("/health", endpoint=mcp_health, methods=["GET"]),
             Mount("/", app=inner),
         ],
-        middleware=[Middleware(OwnerBearerMiddleware)],
+        middleware=middleware,
         lifespan=lifespan,
     )
 
 
 def create_site_asgi_application(django_asgi_app: ASGIApp) -> Starlette:
-    """Compose Django + MCP under one HTTPS host."""
-    mcp_app = create_mcp_http_app()
+    """Compose Django + the manager MCP and the staff debug MCP under one host."""
+    manager_app = create_mcp_http_app(toolset="manager")
+    staff_app = create_mcp_http_app(toolset="staff")
 
     @asynccontextmanager
     async def lifespan(app: Starlette):
-        async with mcp_app.router.lifespan_context(mcp_app):
-            yield
+        async with manager_app.router.lifespan_context(manager_app):
+            async with staff_app.router.lifespan_context(staff_app):
+                yield
 
     return Starlette(
         routes=[
-            Mount("/mcp", app=mcp_app),
+            Mount("/mcp/staff", app=staff_app),
+            Mount("/mcp", app=manager_app),
             Mount("/", app=django_asgi_app),
         ],
         middleware=[Middleware(SlashlessMcpMiddleware)],
