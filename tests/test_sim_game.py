@@ -9,7 +9,7 @@ from django.test.utils import CaptureQueriesContext
 
 from tests import game_fixtures as gf
 from tests.plan_fixtures import create_hitter
-from ulmg import autoplay, box_score, cards, depth, models, plans, sim_game, usage
+from ulmg import autoplay, box_score, cards, depth, models, plans, roster_moves, sim_game, usage
 
 Event = models.GameEvent
 AWAY, HOME = sim_game.AWAY, sim_game.HOME
@@ -635,6 +635,48 @@ class PlayingTestCase(SimGameTestCase):
         with self.assertRaises(sim_game.GameRefused) as refused:
             sim_game.change_lineup(log, self.manager, AWAY, entries, self.play(log).sequence, seeds=self.next_seed)
         self.assertIn("all 40 of his plate appearances", str(refused.exception))
+
+    def _hitter_off_both_rosters(self, name, *, cap, used):
+        """A hitter still on the club, on neither the 30-man nor AAA, with a counter set by hand."""
+        player = create_hitter(
+            self.road.team, name, position="3B", defense={"3B": 1.0}, roster=False
+        )
+        gf.set_rates([player], gf.HITTER_RATES)
+        models.Card.objects.filter(player=player).update(wrc_plus=100.0)
+        gf.counter(player, plate_appearances_cap=cap, plate_appearances=used)
+        player.refresh_from_db()
+        self.assertFalse(player.is_ulmg_mlb_roster)
+        self.assertFalse(player.is_ulmg_aaa_roster)
+        return player
+
+    def test_a_hitter_with_plate_appearances_left_can_be_added_and_can_fill_in(self):
+        # 454 to spend and 17 used is 437 left. Spending some is not spending all.
+        # A hitter who has used his whole cap stays off the roster.
+        mayo = self._hitter_off_both_rosters("Coby Mayo", cap=454, used=17)
+        spent = self._hitter_off_both_rosters("Spent Bat", cap=17, used=17)
+        roster_ids = roster_moves.game_roster_ids(self.road.team, self.game)
+        self.assertIn(mayo.id, roster_ids)
+        self.assertNotIn(spent.id, roster_ids)
+        offered = {player.id: player for player in plans.lineup_hitters(roster_ids)}
+        self.assertIn(mayo.id, offered)
+        self.assertNotIn(spent.id, offered)
+        form = sim_game.lineup_form(gf.SEASON, roster_ids, [])
+        labels = {hitter["id"]: hitter["pa_left"] for hitter in form["hitters"]}
+        self.assertEqual(labels[mayo.id], "437 PA left")
+
+        log = self.open()
+        entries = self.road.lineup()
+        entries[3] = {"order": 4, "player": mayo, "position": "3B"}
+        sim_game.change_lineup(log, self.manager, AWAY, entries, self.play(log).sequence, seeds=self.next_seed)
+        self.assertEqual(self.play(log).state[AWAY]["lineup"][3]["id"], str(mayo.id))
+
+    def test_the_computer_uses_a_hitter_with_plate_appearances_left_as_the_fill(self):
+        mayo = self._hitter_off_both_rosters("Coby Mayo", cap=454, used=17)
+        for player in self.road.bench:
+            gf.counter(player, plate_appearances_cap=40, plate_appearances=40)
+        gf.counter(self.road.hitters[3], plate_appearances_cap=100, plate_appearances=100)
+        log = self.open()
+        self.assertEqual(gf.refresh(log).state[AWAY]["lineup"][3]["id"], str(mayo.id))
 
     def test_the_visitor_changes_his_lineup_for_this_game_only_before_the_first_pitch(self):
         log = self.open()

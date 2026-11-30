@@ -7,7 +7,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from ulmg import league, models, utils
+from ulmg import league, models, usage, utils
 
 MOVES_PER_HALF = 10
 STAY_ROAD_GAMES = 15
@@ -361,15 +361,30 @@ class HalfRosters:
     which is what a call-up and a send-down change. Home games use the 30-man
     the half opened with. Until the half starts, home and road are the same
     roster. A player has to still be on the team to be on either one.
+
+    A hitter on neither the 30-man nor AAA who has used some plate appearances
+    and has some left is on both. Spending part of his cap did not send him down.
     """
 
     def __init__(self, team, season, half):
         self.team = team
         self.season = season
         self.half = half
-        on_team = dict(models.Player.objects.filter(team=team).values_list("id", "is_ulmg_mlb_roster"))
+        on_team = {}
+        off_both = []
+        rows = models.Player.objects.filter(team=team).values_list(
+            "id", "is_ulmg_mlb_roster", "is_ulmg_aaa_roster", "position"
+        )
+        for player_id, mlb, aaa, position in rows:
+            on_team[player_id] = mlb
+            if not mlb and not aaa and position != models.Player.PITCHER:
+                off_both.append(player_id)
         self.road = {pid for pid, mlb in on_team.items() if mlb}
         self.home = self._home_roster(on_team)
+        if off_both:
+            still_playing = usage.ids_with_plate_appearances_left(off_both, season)
+            self.road |= still_playing
+            self.home |= still_playing
 
     def _home_roster(self, on_team):
         if not half_has_started(self.season, self.half):

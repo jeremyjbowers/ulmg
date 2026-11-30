@@ -84,16 +84,28 @@ def is_pitcher(player):
     return player.position == models.Player.PITCHER
 
 
-def lineup_hitters(ids):
+def lineup_hitters(ids, season=None):
     """
-    Hitters a lineup list offers, in name order. Only players on the MLB
-    roster now. The half's opening snapshot can still include someone who
-    has since left that roster; he is not in this list.
+    Hitters a lineup list offers, in name order. The MLB roster now, and a
+    hitter on neither MLB nor AAA who has used some plate appearances and
+    has some left. Someone the opening snapshot still names after he left
+    the MLB roster is not in this list: a send-down is on AAA, and a hitter
+    with nothing left stays out.
     """
+    season = league.current_season() if season is None else season
+    players = list(
+        models.Player.objects.filter(id__in=ids).exclude(position=models.Player.PITCHER).order_by("name")
+    )
+    off_both = [
+        player.id
+        for player in players
+        if not player.is_ulmg_mlb_roster and not player.is_ulmg_aaa_roster
+    ]
+    still_playing = usage.ids_with_plate_appearances_left(off_both, season) if off_both else set()
     return [
         player
-        for player in models.Player.objects.filter(id__in=ids, is_ulmg_mlb_roster=True).order_by("name")
-        if not is_pitcher(player)
+        for player in players
+        if player.is_ulmg_mlb_roster or player.id in still_playing
     ]
 
 

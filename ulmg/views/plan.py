@@ -260,7 +260,7 @@ def _roster(team, season, half, game=None):
     roster = by_last_name(models.Player.objects.filter(id__in=ids))
     return {
         "pitchers": [player for player in roster if plans.can_pitch(player)],
-        "hitters": by_last_name(plans.lineup_hitters(ids)),
+        "hitters": by_last_name(plans.lineup_hitters(ids, season)),
     }
 
 
