@@ -1,6 +1,7 @@
 # ABOUTME: Django JSON views for the MCP API.
 # ABOUTME: Reads take any OwnerAPIToken. Wishlist writes require a read-write key.
 import json
+import logging
 
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -13,6 +14,15 @@ from ulmg.mcp_app import services
 from ulmg.mcp_app import staff as staff_ops
 from ulmg.mcp_app.wishlist import WishlistError
 from ulmg.mcp_app import wishlist as wishlist_ops
+
+
+logger = logging.getLogger(__name__)
+
+
+def _unexpected_error():
+    """Log the failure. The client gets a generic status, not the exception."""
+    logger.exception("MCP request failed")
+    return JsonResponse({"error": "Something went wrong"}, status=500)
 
 
 @require_GET
@@ -335,6 +345,8 @@ def _manager_call(fn, request, **kwargs):
             {"error": exc.message, "errors": exc.errors, "status": exc.status},
             status=exc.status,
         )
+    except Exception:
+        return _unexpected_error()
 
 
 def _scope_from(source):
@@ -475,6 +487,8 @@ def _staff_call(fn, request, **kwargs):
             {"error": exc.message, "errors": exc.errors, "status": exc.status},
             status=exc.status,
         )
+    except Exception:
+        return _unexpected_error()
 
 
 def _staff_post(fn, request, *names):

@@ -1,6 +1,7 @@
 # ABOUTME: Tests for club-manager MCP tools and the separate ULMG staff debug set.
 # ABOUTME: Manager tools are the default. Staff tools stay off that list and do not save.
 import json
+from unittest.mock import patch
 
 from asgiref.sync import sync_to_async
 from django.contrib.auth.models import User
@@ -446,6 +447,43 @@ class ManagerGameToolsTest(TestCase):
         self.assertEqual(explained.status_code, 200, explained.content)
         self.assertIsNone(explained.json()["proposal_error"])
         self.assertFalse(models.RosterMove.objects.exists())
+
+    def test_an_unexpected_exception_stays_out_of_the_response(self):
+        secret = "vault-token-not-for-the-client"
+        boom = RuntimeError(secret)
+        self.client.raise_request_exception = False
+
+        def refused(response):
+            self.assertGreaterEqual(response.status_code, 400)
+            self.assertNotEqual(response.status_code, 200)
+            body = response.content.decode()
+            self.assertNotIn(secret, body)
+            self.assertNotIn("RuntimeError", body)
+            self.assertNotIn("Traceback", body)
+            self.assertEqual(response.json()["error"], "Something went wrong")
+
+        with patch.object(manager_ops, "get_lineup", side_effect=boom):
+            with self.assertLogs("ulmg.mcp_app.views", "ERROR") as logged, self.assertLogs(
+                "django.request", "ERROR"
+            ):
+                manager = self.client.get(
+                    "/api/mcp/v1/lineup/", **self._auth(self.read_raw)
+                )
+        refused(manager)
+        self.assertIn(secret, "\n".join(logged.output))
+
+        with patch.object(staff_ops, "explain_lineup", side_effect=boom):
+            with self.assertLogs("ulmg.mcp_app.views", "ERROR") as logged, self.assertLogs(
+                "django.request", "ERROR"
+            ):
+                staff = self.client.post(
+                    "/api/mcp/v1/staff/lineup/",
+                    data=json.dumps({"abbreviation": "ATL"}),
+                    content_type="application/json",
+                    **self._auth(self.staff_raw),
+                )
+        refused(staff)
+        self.assertIn(secret, "\n".join(logged.output))
 
 
 @override_settings(
