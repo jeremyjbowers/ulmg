@@ -1,6 +1,7 @@
 # ABOUTME: End-to-end tests for roster moves on the team page: the move form, the move log, moves left and active stays.
 # ABOUTME: Posts real forms over the test client as the owner, another owner, the commissioner and logged out.
 
+import re
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
@@ -163,7 +164,8 @@ class PlanPagesAfterAMoveTestCase(TestCase):
     def test_the_plan_editor_offers_the_current_mlb_roster(self):
         lineups = self.client.get(f"/teams/atl/plan/1/{SEASON}/edit/")
         stack = self.hitter_stack(lineups)
-        self.assertNotIn(self.option(self.sent), stack)
+        # The cards cover home days, so a send-down the half opened with stays on offer.
+        self.assertIn(self.option(self.sent), stack)
         self.assertIn(self.option(self.roster.bench[0]), stack)
         self.assertNotContains(lineups, self.option(self.up))
         rotation = self.client.get(f"/teams/atl/plan/1/{SEASON}/rotation/")
@@ -191,34 +193,45 @@ class PlanPagesAfterAMoveTestCase(TestCase):
         road = next(g for g in games if g.series.road_team_id == self.atl.id)
         home_pitchers, home_hitters = self.stacks(self.client.get(f"/teams/atl/plan/1/{SEASON}/day/{home.day}/"))
         self.assertNotIn(self.option(self.up), home_pitchers)
-        self.assertNotIn(self.option(self.sent), home_hitters)
+        self.assertIn(self.option(self.sent), home_hitters)
         self.assertIn(self.option(self.roster.bench[0]), home_hitters)
         road_pitchers, road_hitters = self.stacks(self.client.get(f"/teams/atl/plan/1/{SEASON}/day/{road.day}/"))
         self.assertIn(self.option(self.up), road_pitchers)
         self.assertNotIn(self.option(self.sent), road_hitters)
 
-    def test_the_lineup_page_drops_a_sent_down_batter(self):
+    def test_the_lineup_page_keeps_a_sent_down_batter_for_home_games(self):
         page = self.client.get(f"/teams/atl/plan/1/{SEASON}/")
         lineups = page.content.decode().split('id="playing-time"', 1)[0]
-        self.assertNotIn(self.option(self.sent), lineups)
-        self.assertNotIn(self.sent.name, lineups)
+        self.assertIn(self.option(self.sent), lineups)
+        self.assertIn(self.sent.name, lineups)
         schedule_page = self.client.get(f"/teams/atl/schedule/{SEASON}/")
-        self.assertContains(schedule_page, "Lineups are not filed.")
+        self.assertNotContains(schedule_page, "Lineups are not filed.")
 
-    def test_the_rotation_and_bullpen_pages_drop_a_sent_down_pitcher(self):
+    def test_the_schedule_keeps_a_sent_down_pitcher_on_home_days(self):
         starter = self.roster.starters[0]
         closer = self.roster.relievers[0]
         call_up = create_pitcher(self.atl, "ATL Next Arm", roster=False)
         roster_moves.make_move(self.atl, call_up, starter, season=SEASON, half=1)
         rotation = self.client.get(f"/teams/atl/plan/1/{SEASON}/rotation/").content.decode()
         rotation_form = rotation.split("data-rotation", 1)[1].split('id="playing-time"', 1)[0]
-        self.assertNotIn(self.option(starter), rotation_form)
+        self.assertIn(self.option(starter), rotation_form)
+
         schedule_page = self.client.get(f"/teams/atl/schedule/{SEASON}/").content.decode()
-        grid = schedule_page.split("data-starter-grid", 1)[1]
-        self.assertNotIn(starter.name, grid)
+        games = [g for g in schedule.team_games(self.atl, SEASON) if g.series.slot.half == 1]
+        saw_home = False
+        for game in games:
+            row = re.search(rf'(?s)<tr id="day-{game.day}".*?</tr>', schedule_page).group(0)
+            home = re.search(r'class="home-starter[^"]*"[^>]*>(.*?)</td>', row, re.S).group(1)
+            away = re.search(r'class="away-starter[^"]*"[^>]*>(.*?)</td>', row, re.S).group(1)
+            at_home = game.series.home_team_id == self.atl.id
+            if at_home and starter.name in home:
+                saw_home = True
+            if not at_home:
+                self.assertNotIn(starter.name, away)
+        self.assertTrue(saw_home)
 
         pen_up = create_pitcher(self.atl, "ATL Next Pen", roster=False)
         roster_moves.make_move(self.atl, pen_up, closer, season=SEASON, half=1)
         bullpen = self.client.get(f"/teams/atl/plan/1/{SEASON}/bullpen/").content.decode()
         closer_group = bullpen.split('data-bullpen-group="closer"', 1)[1].split("data-bullpen-group=", 1)[0]
-        self.assertNotIn(self.option(closer), closer_group)
+        self.assertIn(self.option(closer), closer_group)

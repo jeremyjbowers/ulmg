@@ -86,11 +86,12 @@ def is_pitcher(player):
 
 def lineup_hitters(ids, season=None):
     """
-    Hitters a lineup list offers, in name order. The MLB roster now, and a
-    hitter on neither MLB nor AAA who has used some plate appearances and
-    has some left. Someone the opening snapshot still names after he left
-    the MLB roster is not in this list: a send-down is on AAA, and a hitter
-    with nothing left stays out.
+    Hitters a lineup list offers, in name order. ids are already the roster
+    for the list: the current 30-man, the home roster the half opened with,
+    or one game's roster. A send-down who is still on the home roster is in
+    those ids and stays available for home. A hitter on neither MLB nor AAA
+    who has used some plate appearances and has some left stays in. A hitter
+    on neither roster with nothing left stays out.
     """
     season = league.current_season() if season is None else season
     players = list(
@@ -105,7 +106,7 @@ def lineup_hitters(ids, season=None):
     return [
         player
         for player in players
-        if player.is_ulmg_mlb_roster or player.id in still_playing
+        if player.is_ulmg_mlb_roster or player.is_ulmg_aaa_roster or player.id in still_playing
     ]
 
 
@@ -780,6 +781,22 @@ def _sent_down_ids(players):
     )
 
 
+def _away_sent_down_ids(players, team, season, half):
+    """
+    Sent-down players to take off a plan that is being saved.
+
+    Someone the home roster still names stays filed. Home games play that
+    roster, and the away sheet skips anyone who is not on the road roster.
+    A call-up sent back down, and a player sent down before the half starts,
+    is not on the home roster and comes off.
+    """
+    sent = _sent_down_ids(players)
+    if not sent:
+        return set()
+    home = roster_moves.HalfRosters(team, season, half).home
+    return {player_id for player_id in sent if player_id not in home}
+
+
 def _without_sent_down(players, sent=None):
     sent = _sent_down_ids(players) if sent is None else sent
     return [player for player in players if player.id not in sent]
@@ -824,21 +841,102 @@ def _clear_unopened_assignments(plan, player_ids):
     return changed
 
 
-def _refill_open_days(plan):
-    """Re-fill unopened days from the rotation. An empty rotation leaves the days as they are."""
-    if not plan.rotation:
+def _clear_road_assignments(plan, player_id):
+    """
+    Take this player off unopened road days: the starter and any lineup spot.
+    Home days keep the roster that was filed. An opened game keeps its sheet.
+    Returns whether a road day changed.
+    """
+    games = half_games(plan.team, plan.season, plan.half)
+    if not games:
+        return False
+    rows = _day_rows(plan, games)
+    changed = False
+    for day, game in games.items():
+        if is_locked(game) or _home_game(plan.team, game):
+            continue
+        row = rows[day]
+        updates = []
+        if row.manual_starter_id == player_id:
+            row.manual_starter = None
+            updates.append("manual_starter")
+        if row.auto_starter_id == player_id:
+            row.auto_starter = None
+            updates.append("auto_starter")
+        if row.manual_lineup:
+            kept = [entry for entry in row.manual_lineup if entry.get("player") != player_id]
+            if len(kept) != len(row.manual_lineup):
+                row.manual_lineup = kept or None
+                updates.append("manual_lineup")
+        if updates:
+            row.save(update_fields=updates + ["last_modified"])
+            changed = True
+    return changed
+
+
+def _fill_vacant_starts(plan, rosters):
+    """
+    Give a starter to unopened days that have none, from the rotation.
+    A day that already has a starter stays, home or road, so a move does
+    not rewrite the filed home schedule. A day the manager cleared stays
+    empty. The rotation cycle keeps its place from the starters those
+    days already hold. A home day takes a pitcher on the home roster.
+    """
+    rotation = _ordered_players(plan.rotation)
+    if not rotation:
         return
-    rosters = roster_moves.HalfRosters(plan.team, plan.season, plan.half)
     games = half_games(plan.team, plan.season, plan.half)
     rows = _day_rows(plan, games)
-    _auto_fill(plan, games, rows, rosters, usage.LedgerReads(plan.season))
+    reads = usage.LedgerReads(plan.season)
+    reads.preload(rotation)
+    limits = depth_pacing.start_limits(plan.team, plan.season)
+    planned = _planned_starts(plan, games, rows, lambda game, row: row.starter is not None)
+    rotation_ids = [player.id for player in rotation]
+    pointer = 0
+    for day in sorted(games):
+        game, row = games[day], rows[day]
+        held = row.starter
+        if is_locked(game) or row.blank_starter or held is not None:
+            if held is not None and row.manual_starter_id is None and held.id in rotation_ids:
+                pointer = rotation_ids.index(held.id) + 1
+            else:
+                pointer += 1
+            continue
+        chosen = None
+        for step in range(len(rotation)):
+            index = (pointer + step) % len(rotation)
+            candidate = rotation[index]
+            if candidate.id not in rosters.for_game(game):
+                continue
+            if _out_of_planned_starts(candidate, planned[candidate.id], reads, limits):
+                continue
+            if _out_of_starts(candidate, planned[candidate.id], reads):
+                if step == 0:
+                    break
+                continue
+            if usage.check_planned_start(candidate, game, planned[candidate.id], reads=reads).legal:
+                chosen = candidate
+                pointer = index + 1
+                break
+        if chosen is None:
+            pointer += 1
+            continue
+        planned[chosen.id].append(game)
+        row.auto_starter = chosen
+        row.save(update_fields=["auto_starter", "last_modified"])
 
 
 def pull_from_plans(player, season):
     """
-    Take a player sent to AAA out of his team's plans for the season.
-    Lineup cards, day lineups, the rotation, the bullpen and unopened
-    starts lose him. An opened game keeps the sheet it opened with.
+    Take a player sent to AAA out of the plans he no longer plays.
+
+    The home roster is the one the half opened with, and a move does not
+    change it. While he is still on that roster he stays in the lineup
+    cards, the rotation and the bullpen, and on home days. Unopened road
+    days lose him, and a road start he held is filled from the rotation.
+    A player the home roster never held, including a call-up sent back
+    down and anyone sent down before the half starts, comes off the plan.
+    An opened game keeps the sheet it opened with.
     """
     if player.team_id is None:
         return
@@ -848,6 +946,11 @@ def pull_from_plans(player, season):
 
 
 def _pull_player(plan, player_id):
+    rosters = roster_moves.HalfRosters(plan.team, plan.season, plan.half)
+    if player_id in rosters.home:
+        if _clear_road_assignments(plan, player_id):
+            _fill_vacant_starts(plan, rosters)
+        return
     previous = _bullpen_ids(plan)
     changed = False
     rotation = [i for i in (plan.rotation or []) if i != player_id]
@@ -879,7 +982,7 @@ def _pull_player(plan, player_id):
         plan.save()
     cleared = _clear_unopened_assignments(plan, {player_id})
     if changed or cleared:
-        _refill_open_days(plan)
+        _fill_vacant_starts(plan, rosters)
         if plan.half == current_half():
             _designate(plan, previous)
 
@@ -891,7 +994,8 @@ def save_lineups(
     """
     Save the two lineup cards, the starter hook, and the pinch-hitter and
     defensive-replacement lists. A list of None keeps the plan's. Lineups
-    stay until the next save. A player sent to AAA is left off the cards.
+    stay until the next save. A player sent to AAA who is not on the home
+    roster is left off the cards. Someone the home roster still names stays.
     This does not touch the rotation or the schedule's starters.
     """
     if not is_open(plan.half):
@@ -927,9 +1031,15 @@ def save_lineups(
     if errors:
         raise PlanError(_unique_errors(errors))
 
+    dropped = _away_sent_down_ids(
+        [entry["player"] for entry in lineup_vs_lhp + lineup_vs_rhp],
+        plan.team,
+        plan.season,
+        plan.half,
+    )
     with transaction.atomic():
-        plan.lineup_vs_lhp = stored_lineup(_without_sent_down_entries(lineup_vs_lhp))
-        plan.lineup_vs_rhp = stored_lineup(_without_sent_down_entries(lineup_vs_rhp))
+        plan.lineup_vs_lhp = stored_lineup(_without_sent_down_entries(lineup_vs_lhp, dropped))
+        plan.lineup_vs_rhp = stored_lineup(_without_sent_down_entries(lineup_vs_rhp, dropped))
         if starter_hook is not None:
             plan.starter_hook = starter_hook
         for key, players in orders.items():
@@ -961,8 +1071,10 @@ def push_rotation(plan, rotation, starter_hooks=None):
     from it, including days the manager cleared. Days with a manual starter
     stay as they are. The rotation is a way to fill the schedule, not a
     lineup that keeps applying itself. starter_hooks of None keeps each
-    remaining starter's hook; a map replaces them. A player sent to AAA is
-    left out of the rotation and off unopened starts.
+    remaining starter's hook; a map replaces them. A player sent to AAA who
+    is not on the home roster is left out of the rotation and off unopened
+    starts. Someone the home roster still names stays, and road days skip
+    him because he is not on that game's roster.
     """
     if not is_open(plan.half):
         raise PlanError([closed_message(plan.half)])
@@ -973,7 +1085,7 @@ def push_rotation(plan, rotation, starter_hooks=None):
         raise PlanError(errors)
     if len(rotation) > 6:
         raise PlanError(["A rotation is one to six starters."])
-    sent_down = _sent_down_ids(rotation)
+    sent_down = _away_sent_down_ids(rotation, plan.team, plan.season, plan.half)
     rotation = _without_sent_down(list(rotation), sent_down)
 
     with transaction.atomic():
@@ -1049,8 +1161,10 @@ def save_bullpen(plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=
     """
     Save the closer, single-inning relief, multi-inning relief and the
     bullpen usage. Lineups, the rotation and the schedule's starters stay
-    as they are. A player sent to AAA is left out of every bullpen role.
-    A bullpen_logic of None keeps the plan's usage and its advanced rules.
+    as they are. A player sent to AAA who is not on the home roster is left
+    out of every bullpen role. Someone the home roster still names stays
+    filed for home games, and road games skip him. A bullpen_logic of None
+    keeps the plan's usage and its advanced rules.
     A shortcut clears advanced rules. Returns warnings to show.
     """
     if not is_open(plan.half):
@@ -1062,7 +1176,12 @@ def save_bullpen(plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=
     if errors:
         raise PlanError(_unique_errors(errors))
 
-    sent_down = _sent_down_ids(([closer] if closer else []) + list(sirp) + list(mirp))
+    sent_down = _away_sent_down_ids(
+        ([closer] if closer else []) + list(sirp) + list(mirp),
+        plan.team,
+        plan.season,
+        plan.half,
+    )
     if closer is not None and closer.id in sent_down:
         closer = None
     sirp = _without_sent_down(list(sirp), sent_down)
@@ -1089,10 +1208,11 @@ def save_plan(
     the computer manager's rates, re-run auto-fill and set swingman
     designations. A starter_hook, starter_hooks, bullpen_logic or rate of
     None keeps the plan's. A shortcut clears advanced rules. A starter who
-    leaves the rotation loses his own hook. A player sent to AAA is left
-    out of the rotation, the bullpen and the lineup cards, and off unopened
-    starts. Nothing is saved when a rule is broken or a day has no legal
-    starter. Returns warnings to show.
+    leaves the rotation loses his own hook. A player sent to AAA who is not
+    on the home roster is left out of the rotation, the bullpen and the
+    lineup cards, and off unopened starts. Someone the home roster still
+    names stays filed for home games. Nothing is saved when a rule is
+    broken or a day has no legal starter. Returns warnings to show.
     """
     if not is_open(plan.half):
         raise PlanError([closed_message(plan.half)])
@@ -1122,10 +1242,13 @@ def save_plan(
     if errors:
         raise PlanError(errors)
 
-    sent_down = _sent_down_ids(
+    sent_down = _away_sent_down_ids(
         fields["rotation"] + fields["sirp"] + fields["mirp"]
         + ([fields["closer"]] if fields["closer"] else [])
-        + [entry["player"] for entry in fields["lineup_vs_lhp"] + fields["lineup_vs_rhp"]]
+        + [entry["player"] for entry in fields["lineup_vs_lhp"] + fields["lineup_vs_rhp"]],
+        plan.team,
+        plan.season,
+        plan.half,
     )
     if sent_down:
         fields["rotation"] = _without_sent_down(fields["rotation"], sent_down)
@@ -1642,14 +1765,30 @@ class PlanBook:
         players = self._resolve([e["player"] for e in stored])
         return [(p, e["position"]) for p, e in zip(players, stored) if p is not None]
 
+    def _without_ineligible(self, game, team, stored, eligible):
+        """
+        A lineup spot whose batter is not on this game's roster is open.
+        Home games keep a player the half opened with. Road games drop a
+        send-down. The open spot is filled from the bench and the rest of
+        that game's roster when someone there can play it.
+        """
+        if not stored or all(entry.get("player") in eligible for entry in stored):
+            return list(stored)
+        opened = [
+            entry if entry.get("player") in eligible else {"player": None, "position": entry["position"]}
+            for entry in stored
+        ]
+        return self._fill_open_spots(game, team, list(stored), opened, self._pacer(team), eligible)
+
     def live_side(self, game, team, opponent):
         """
         A team's sheet for a game from the plans as they stand now. The bench,
         pinch-hitter lists, defensive replacements and bullpen hold only
         that game's roster. unavailable holds the starter and batters who
-        aren't on it. A send-down takes him off the lineup cards, the
-        rotation and the bullpen, and off unopened starts. The bench
-        replaces a batter the card still names when the game opens (#164).
+        aren't on it. Home games play the filed lineup, rotation and bullpen.
+        A road game drops a send-down, and an open spot is filled from that
+        game's roster. The bench replaces a batter the card still names when
+        the game opens (#164).
         """
         eligible = self._rosters(team).for_game(game)
 
@@ -1663,14 +1802,17 @@ class PlanBook:
         vs = LEFT if opponent_starter is not None and opponent_starter.throws == LEFT else RIGHT
         manual = row.manual_lineup if row else None
         paced = False
+        card = []
         if manual:
             stored = manual
         elif plan:
             card = plan.lineup_vs_lhp if vs == LEFT else plan.lineup_vs_rhp
             stored = self._paced(game, team, card, eligible)
-            paced = stored != list(card)
         else:
             stored = []
+        stored = self._without_ineligible(game, team, stored, eligible)
+        if plan and not manual:
+            paced = stored != list(card)
         lineup = self._lineup(stored)
         closer = plan.closer if plan else None
         return {
