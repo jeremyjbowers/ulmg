@@ -389,7 +389,8 @@ def _load_rows(jsonl_path):
 def _rewrite_jsonl(path, order, stored):
     with path.open("w") as handle:
         for mlbam_id in order:
-            handle.write(json.dumps(stored[mlbam_id]) + "\n")  # lgtm[py/clear-text-storage-sensitive-data] -- public MLB birth date, already stored on Player.birthdate
+            # codeql[py/clear-text-storage-sensitive-data] -- public MLB birth date, already stored on Player.birthdate
+            handle.write(json.dumps(stored[mlbam_id]) + "\n")
 
 
 _STATUS_RANK = {"": 0, "MINORS": 1, "IL-7": 2, "IL-10": 3, "IL-15": 4, "IL-60": 5, "MLB": 6}
@@ -432,7 +433,8 @@ def _consume_people(
         mlbam_id = row["mlbam_id"]
         if mlbam_id not in saved_ids:
             with jsonl_path.open("a") as handle:
-                handle.write(json.dumps(row) + "\n")  # lgtm[py/clear-text-storage-sensitive-data] -- public MLB birth date, already stored on Player.birthdate
+                # codeql[py/clear-text-storage-sensitive-data] -- public MLB birth date, already stored on Player.birthdate
+                handle.write(json.dumps(row) + "\n")
                 handle.flush()
             saved_ids.add(mlbam_id)
             stored[mlbam_id] = row
@@ -567,7 +569,8 @@ def _write_csv(path, rows):
         writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS, extrasaction="ignore", lineterminator="\n")
         writer.writeheader()
         for row in rows:
-            writer.writerow({field: row.get(field, "") for field in CSV_FIELDS})  # lgtm[py/clear-text-storage-sensitive-data] -- public MLB birth date, already stored on Player.birthdate
+            # codeql[py/clear-text-storage-sensitive-data] -- public MLB birth date, already stored on Player.birthdate
+            writer.writerow({field: row.get(field, "") for field in CSV_FIELDS})
 
 
 def _read_jsonl(path):
