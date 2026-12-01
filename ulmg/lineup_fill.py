@@ -104,7 +104,7 @@ def _roster_hitters(plan):
         for game in games.values()
     )
     ids = rosters.home if home_left else rosters.road
-    return [player for player in plans.lineup_hitters(ids, plan.season) if player.is_ulmg_mlb_roster]
+    return plans.lineup_hitters(ids, plan.season)
 
 
 def _cards_and_wars(players, season):

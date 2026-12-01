@@ -340,11 +340,11 @@ def make_move(team, player_up, player_down, *, season, half, user=None):
             raise MoveError(error)
 
         ensure_snapshot(season, half)
-        place_on_mlb_roster(player_up, season=season)
-        place_on_aaa_roster(player_down, season=season)
-
         stay = list(_not_final(road_games(team, season, half))[:STAY_ROAD_GAMES])
-        return models.RosterMove.objects.create(
+        # Recorded before the flags change, so the half has started and the
+        # send-down reads the snapshot as the home roster. Home keeps the
+        # filed plan. The away schedule takes the move.
+        move = models.RosterMove.objects.create(
             season=season,
             half=half,
             team=team,
@@ -355,6 +355,9 @@ def make_move(team, player_up, player_down, *, season, half, user=None):
             stay_last_day=stay[-1].day if stay else None,
             game=road_game_in_progress(team, season),
         )
+        place_on_mlb_roster(player_up, season=season)
+        place_on_aaa_roster(player_down, season=season)
+        return move
 
 
 # Rosters by game
