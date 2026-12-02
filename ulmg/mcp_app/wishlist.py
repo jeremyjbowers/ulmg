@@ -74,7 +74,7 @@ def _load_brief(wp):
         models.WishlistPlayer.objects.filter(pk=wp.pk)
         .select_related("player", "player__team")
         .prefetch_related(
-            serializers.player_stat_season_prefetch("player__playerstatseason_set")
+            *serializers.mcp_player_prefetches("player__playerstatseason_set")
         )
         .get()
     )
@@ -304,7 +304,7 @@ def _board_rows(owner, filters):
         models.WishlistPlayer.objects.filter(wishlist=wishlist, **player_filters)
         .select_related("player", "player__team")
         .prefetch_related(
-            serializers.player_stat_season_prefetch("player__playerstatseason_set")
+            *serializers.mcp_player_prefetches("player__playerstatseason_set")
         )
     )
 
@@ -330,7 +330,7 @@ def get_draft_board(owner, draft_type="open", list_type=None):
         )
         .select_related("team", "original_team", "player", "player__team")
         .prefetch_related(
-            serializers.player_stat_season_prefetch("player__playerstatseason_set")
+            *serializers.mcp_player_prefetches("player__playerstatseason_set")
         )
         .order_by("overall_pick_number", "draft_round", "pick_number", "id")
     )

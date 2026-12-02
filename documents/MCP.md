@@ -110,7 +110,7 @@ Read tools work with any key. The wishlist write tools need `--scope read_write`
 | `list_teams` | All teams |
 | `get_team_roster` | MLB / AAA / AA split + flags |
 | `get_roster_compliance` | 30-man, 40-man protect, 75/76, 20 B-floor |
-| `search_players` | Filter (level, pos, owned, stats…). `count` is the total number of matches. `limit` returns at most 500; pass `offset` for the next page. Omit `projection` for real stats; `steamer` or `oopsy` searches that system's line for `season` |
+| `search_players` | Filter (level, pos, owned, stats…). `count` is the total number of matches. `limit` returns at most 500; pass `offset` for the next page. Every player includes `projections` (Steamer, OOPSY) when those lines exist. Omit `projection` to search real stats; `steamer` or `oopsy` searches that system's line for `season` |
 | `list_draft_picks` | Picks by year / season / type |
 | `list_trades` | Structured trade history |
 | `list_trade_block` | Trade block |
@@ -207,6 +207,8 @@ Every player object includes a `stats` block when a `PlayerStatSeason` exists:
 - `pitch` — IP, ERA, WHIP, K/9, BB/9, FIP, **xFIP / SIERA**, WAR, …
 - `xstats` — expected-stat fields collected in one place
 - `hit_stats_raw` / `pitch_stats_raw` — full FanGraphs JSON if agents need anything else
+
+`projections` is the Steamer and OOPSY lines for that player (same stat shape, plus `system`). It is present on search, roster, wishlist, draft-pool, and trade payloads. `stats` stays the real line unless `search_players` was called with `projection`.
 
 Naming for agents:
 

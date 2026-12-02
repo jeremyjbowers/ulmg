@@ -165,6 +165,52 @@ def player_stat_season_prefetch(lookup="playerstatseason_set"):
     )
 
 
+def projection_prefetch(lookup="playerstatseason_set"):
+    """Prefetch Steamer and OOPSY lines, newest season first.
+
+    Kept off all_stat_seasons so a projection never becomes the best real line.
+    """
+    return Prefetch(
+        lookup,
+        queryset=models.PlayerStatSeason.objects.filter(
+            is_career=False,
+            classification__in=models.PlayerStatSeason.PROJECTIONS,
+        ).order_by("-season", "classification"),
+        to_attr="projection_seasons",
+    )
+
+
+def mcp_player_prefetches(lookup="playerstatseason_set"):
+    """Real stat seasons plus projection lines for an MCP player payload."""
+    return [
+        player_stat_season_prefetch(lookup),
+        projection_prefetch(lookup),
+    ]
+
+
+def _projection_rows(player):
+    cached = getattr(player, "projection_seasons", None)
+    if cached is not None:
+        return cached
+    return models.PlayerStatSeason.objects.filter(
+        player_id=player.pk,
+        is_career=False,
+        classification__in=models.PlayerStatSeason.PROJECTIONS,
+    ).order_by("-season", "classification")
+
+
+def projection_briefs(player):
+    """Steamer and OOPSY lines for one player. Empty when none are loaded."""
+    briefs = []
+    for row in _projection_rows(player):
+        payload = stat_season_brief(row)
+        if payload is None:
+            continue
+        payload["system"] = row.projection_label
+        briefs.append(payload)
+    return briefs
+
+
 def player_brief(player, stat_season=None):
     """Player dict for search / roster / pools, including best available stats."""
     if stat_season is None:
@@ -201,6 +247,7 @@ def player_brief(player, stat_season=None):
             "fg_id": player.fg_id,
         },
         "stats": stat_season_brief(stat_season),
+        "projections": projection_briefs(player),
     }
 
 
@@ -256,7 +303,7 @@ def trade_brief(trade):
             Prefetch(
                 "players",
                 queryset=models.Player.objects.select_related("team").prefetch_related(
-                    player_stat_season_prefetch()
+                    *mcp_player_prefetches()
                 ),
             ),
             "picks__original_team",

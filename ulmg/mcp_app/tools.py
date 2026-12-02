@@ -204,7 +204,7 @@ def _register_local_tools(mcp: FastMCP) -> None:
         limit: int = 100,
         offset: int = 0,
     ) -> str:
-        """Search/filter players (level V/A/B, position, owned, stats cutoffs, roster flags). count is the total number of matches. limit is capped at 500; pass offset to page. projection is steamer or oopsy; omit it for real stats."""
+        """Search/filter players (level V/A/B, position, owned, stats cutoffs, roster flags). count is the total number of matches. limit is capped at 500; pass offset to page. Each player includes projections (Steamer, OOPSY) when loaded. projection=steamer|oopsy searches that system's line; omit it to search real stats."""
         data = await db_sync(
             services.search_players,
             name=name,
@@ -498,7 +498,7 @@ def _register_remote_tools(mcp: FastMCP) -> None:
         limit: int = 100,
         offset: int = 0,
     ) -> str:
-        """Search/filter players. count is the total number of matches. limit is capped at 500; pass offset to page. projection is steamer or oopsy; omit it for real stats."""
+        """Search/filter players. count is the total number of matches. limit is capped at 500; pass offset to page. Each player includes projections (Steamer, OOPSY) when loaded. projection=steamer|oopsy searches that system's line; omit it to search real stats."""
         params = {
             k: v
             for k, v in {

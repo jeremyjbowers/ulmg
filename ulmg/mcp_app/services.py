@@ -48,7 +48,7 @@ def get_team_roster(abbreviation=None, owner=None):
     players = list(
         models.Player.objects.filter(team=team)
         .select_related("team")
-        .prefetch_related(serializers.player_stat_season_prefetch())
+        .prefetch_related(*serializers.mcp_player_prefetches())
         .order_by("position", "-level_order", "last_name", "first_name")
     )
     mlb = [
@@ -176,7 +176,8 @@ def search_players(
 
     count is the number of matching players. limit is a page, capped at 500,
     and offset skips that many players so a caller can fetch the rest.
-    projection is steamer or oopsy; otherwise sim lines and projections are omitted.
+    Each player includes projections (Steamer, OOPSY) when those lines exist.
+    projection=steamer|oopsy searches that system's line; omit it to search real stats.
     """
     projection_key = str(projection).strip().lower() if projection not in (None, "") else ""
     if projection_key:
@@ -259,6 +260,9 @@ def search_players(
         if qualified_at:
             qs = qs.filter(fg_positions__contains=[qualified_at.upper()])
 
+        qs = qs.prefetch_related(
+            serializers.projection_prefetch("player__playerstatseason_set")
+        )
         # player_id groups a player's rows. pk makes that row order unique.
         qs = qs.order_by(
             "player__position",
@@ -273,7 +277,7 @@ def search_players(
 
     # Player-only path (no season/stats filters) — still attach best stats.
     qs = models.Player.objects.select_related("team").prefetch_related(
-        serializers.player_stat_season_prefetch()
+        *serializers.mcp_player_prefetches()
     )
     owned_bool = _to_bool(owned) if owned is not None and str(owned) != "" else None
     if owned_bool is True:
@@ -326,7 +330,7 @@ def list_draft_picks(
     qs = models.DraftPick.objects.select_related(
         "team", "original_team", "player", "player__team"
     ).prefetch_related(
-        serializers.player_stat_season_prefetch("player__playerstatseason_set")
+        *serializers.mcp_player_prefetches("player__playerstatseason_set")
     )
     if team:
         qs = qs.filter(team__abbreviation__iexact=team)
@@ -361,7 +365,7 @@ def list_trade_block():
     players = (
         models.Player.objects.filter(team__isnull=False, is_ulmg_trade_block=True)
         .select_related("team")
-        .prefetch_related(serializers.player_stat_season_prefetch())
+        .prefetch_related(*serializers.mcp_player_prefetches())
         .order_by("position", "last_name", "first_name")
     )
     return {
@@ -412,7 +416,7 @@ def list_draft_pool(pool="unprotected"):
             ).distinct()
 
     players = players.select_related("team").prefetch_related(
-        serializers.player_stat_season_prefetch()
+        *serializers.mcp_player_prefetches()
     ).order_by(
         "position", "-level_order", "last_name", "first_name"
     )
@@ -433,7 +437,7 @@ def get_my_wishlist(owner):
         models.WishlistPlayer.objects.filter(wishlist=wishlist)
         .select_related("player", "player__team")
         .prefetch_related(
-            serializers.player_stat_season_prefetch("player__playerstatseason_set")
+            *serializers.mcp_player_prefetches("player__playerstatseason_set")
         )
         .order_by("tier", "rank", "player__last_name")
     )
