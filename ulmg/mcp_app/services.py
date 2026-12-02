@@ -168,6 +168,7 @@ def search_players(
     ip_cutoff=None,
     gs_cutoff=None,
     qualified_at=None,
+    projection=None,
     limit=100,
     offset=0,
 ):
@@ -175,10 +176,24 @@ def search_players(
 
     count is the number of matching players. limit is a page, capped at 500,
     and offset skips that many players so a caller can fetch the rest.
+    projection is steamer or oopsy; otherwise sim lines and projections are omitted.
     """
+    projection_key = str(projection).strip().lower() if projection not in (None, "") else ""
+    if projection_key:
+        classification = {
+            "steamer": models.PlayerStatSeason.STEAMER,
+            "oopsy": models.PlayerStatSeason.OOPSY,
+        }.get(projection_key)
+        if classification is None:
+            return {
+                "season": int(season) if str(season or "").isdigit() else None,
+                "count": 0,
+                "players": [],
+                "error": "projection must be steamer or oopsy",
+            }
     use_stats = any(
         v not in (None, "")
-        for v in (season, carded, classification, pa_cutoff, ip_cutoff, gs_cutoff, qualified_at)
+        for v in (season, carded, classification, pa_cutoff, ip_cutoff, gs_cutoff, qualified_at, projection_key)
     )
     limit, offset = _search_page(limit, offset)
 
@@ -194,9 +209,13 @@ def search_players(
 
         qs = models.PlayerStatSeason.objects.select_related("player", "player__team").filter(
             is_career=False, season=search_season
-        ).exclude(classification=models.PlayerStatSeason.ULMG)
-        if classification:
+        )
+        if classification in models.PlayerStatSeason.NOT_REAL:
             qs = qs.filter(classification=classification)
+        else:
+            qs = qs.exclude(classification__in=models.PlayerStatSeason.NOT_REAL)
+            if classification:
+                qs = qs.filter(classification=classification)
         if carded is not None and str(carded).strip():
             qs = qs.filter(classification="1-mlb").filter(utils.mlb_appearances_q())
         owned_bool = _to_bool(owned) if owned is not None and str(owned) != "" else None

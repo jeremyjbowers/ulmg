@@ -559,6 +559,11 @@ def build_context(request):
 
     # Season for stat display (honors the league stat-season cap when set)
     context["stats_season"] = get_stats_display_season_cap()
+    context["projection_years"] = [
+        context["stats_season"] + 1,
+        context["stats_season"],
+        context["stats_season"] - 1,
+    ]
 
     # to build the nav. Imported here so this module can load before models finishes.
     from ulmg import drafts
