@@ -110,7 +110,7 @@ Read tools work with any key. The wishlist write tools need `--scope read_write`
 | `list_teams` | All teams |
 | `get_team_roster` | MLB / AAA / AA split + flags |
 | `get_roster_compliance` | 30-man, 40-man protect, 75/76, 20 B-floor |
-| `search_players` | Filter (level, pos, owned, stats…) |
+| `search_players` | Filter (level, pos, owned, stats…). `count` is the total number of matches. `limit` returns at most 500; pass `offset` for the next page |
 | `list_draft_picks` | Picks by year / season / type |
 | `list_trades` | Structured trade history |
 | `list_trade_block` | Trade block |
