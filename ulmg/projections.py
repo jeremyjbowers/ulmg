@@ -46,6 +46,9 @@ def _row_stats(row):
 
 def _projection_files(directory):
     folder = Path(directory)
+    # Job arguments are relative to the repository, not the process working directory.
+    if not folder.is_absolute():
+        folder = Path(__file__).resolve().parents[1] / folder
     if not folder.is_dir():
         raise FileNotFoundError(f"{directory} is not a directory")
     found = []
