@@ -30,7 +30,7 @@ def update_player_stat_season_roster(player, season=None, **kwargs):
     player_stat_season = models.PlayerStatSeason.objects.filter(
         player=player,
         season=current_season,
-    ).exclude(classification=models.PlayerStatSeason.ULMG).first()
+    ).exclude(classification__in=models.PlayerStatSeason.NOT_REAL).first()
 
     if not player_stat_season:
         player_stat_season = models.PlayerStatSeason.objects.create(
@@ -572,7 +572,7 @@ def restore_snapshot(season):
         target = (row.is_ulmg_mlb_roster, row.is_ulmg_aaa_roster)
         stats = (
             models.PlayerStatSeason.objects.filter(player=player, season=season)
-            .exclude(classification=models.PlayerStatSeason.ULMG)
+            .exclude(classification__in=models.PlayerStatSeason.NOT_REAL)
             .first()
         )
         player_changed = (player.is_ulmg_mlb_roster, player.is_ulmg_aaa_roster) != target

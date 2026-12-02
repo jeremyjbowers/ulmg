@@ -660,13 +660,13 @@ class Player(BaseModel):
         return self.name
 
     def latest_hit_stats(self):
-        stats = PlayerStatSeason.objects.filter(player=self, is_career=False).exclude(classification=PlayerStatSeason.ULMG).first()
+        stats = PlayerStatSeason.objects.filter(player=self, is_career=False).exclude(classification__in=PlayerStatSeason.NOT_REAL).first()
         if stats:
             return stats.hit_stats
         return None
 
     def latest_pit_stats(self):
-        stats = PlayerStatSeason.objects.filter(player=self, is_career=False).exclude(classification=PlayerStatSeason.ULMG).first()
+        stats = PlayerStatSeason.objects.filter(player=self, is_career=False).exclude(classification__in=PlayerStatSeason.NOT_REAL).first()
         if stats:
             return stats.pitch_stats
         return None
@@ -867,7 +867,7 @@ class Player(BaseModel):
             player=self,
             season=stats_season,
             is_career=False,
-        ).exclude(classification=PlayerStatSeason.ULMG).order_by("classification").first()
+        ).exclude(classification__in=PlayerStatSeason.NOT_REAL).order_by("classification").first()
 
     @property
     def stat_season_level(self):
@@ -942,7 +942,7 @@ class Player(BaseModel):
             # Filter out career stats and cap at stats_season
             non_career = [
                 s for s in self.all_stat_seasons
-                if not s.is_career and (s.season or 0) <= stats_season and s.classification != PlayerStatSeason.ULMG
+                if not s.is_career and (s.season or 0) <= stats_season and s.classification not in PlayerStatSeason.NOT_REAL
             ]
             if non_career:
                 # Sort by season desc, then classification (1-mlb is highest)
@@ -954,7 +954,7 @@ class Player(BaseModel):
             player=self,
             is_career=False,
             season__lte=stats_season,
-        ).exclude(classification=PlayerStatSeason.ULMG).order_by('-season', 'classification').first()
+        ).exclude(classification__in=PlayerStatSeason.NOT_REAL).order_by('-season', 'classification').first()
 
     def set_current_mlb_org(self):
         """
@@ -967,7 +967,7 @@ class Player(BaseModel):
                 player=self, 
                 season=current_season,
                 is_career=False,
-            ).exclude(classification=PlayerStatSeason.ULMG).first()
+            ).exclude(classification__in=PlayerStatSeason.NOT_REAL).first()
             current_mlb_org = current_status.mlb_org if current_status else None
             self.current_mlb_org = current_mlb_org
         except ValueError:
@@ -984,7 +984,7 @@ class Player(BaseModel):
                 player=self, 
                 season=current_season,
                 is_career=False,
-            ).exclude(classification=PlayerStatSeason.ULMG).first()
+            ).exclude(classification__in=PlayerStatSeason.NOT_REAL).first()
         except ValueError:
             pass
 
@@ -1065,8 +1065,13 @@ class PlayerStatSeason(BaseModel):
     # When True, this row represents an aggregated "career" season for the player
     is_career = models.BooleanField(default=False)
     # A ULMG sim season's line, the sum of its final games' box scores
-    # (ulmg.season_record). Every other classification is real stats.
+    # (ulmg.season_record). Steamer and OOPSY are projection systems for a
+    # season that has not been played. Every other classification is real stats.
     ULMG = "6-ulmg"
+    STEAMER = "7-steamer"
+    OOPSY = "8-oopsy"
+    NOT_REAL = (ULMG, STEAMER, OOPSY)
+    PROJECTIONS = (STEAMER, OOPSY)
     CLASSIFICATION_CHOICES = (
         ("1-mlb", "1-mlb"),
         ("2-milb", "2-milb"),
@@ -1074,6 +1079,8 @@ class PlayerStatSeason(BaseModel):
         ("4-kbo", "4-kbo"),
         ("5-college", "5-college"),
         (ULMG, ULMG),
+        (STEAMER, STEAMER),
+        (OOPSY, OOPSY),
     )
     classification = models.CharField(max_length=255, choices=CLASSIFICATION_CHOICES, null=True)
     level = models.CharField(max_length=255, blank=True, null=True)
@@ -1169,6 +1176,15 @@ class PlayerStatSeason(BaseModel):
             pass
         return None
 
+    @property
+    def projection_label(self):
+        """Display name for a projection classification, or None for a played line."""
+        if self.classification == self.STEAMER:
+            return "Steamer"
+        if self.classification == self.OOPSY:
+            return "OOPSY"
+        return None
+
     def player_level_class(self):
         """
         Determine the player's level classification for CSS styling:
@@ -1176,6 +1192,9 @@ class PlayerStatSeason(BaseModel):
         - 'milb': Has MiLB stats (classification="2-milb") or MLB organization but no MLB stats
         - 'amateur': Foreign leagues (NPB, KBO, NCAA), no stats, or no professional organization
         """
+        if self.classification in (self.STEAMER, self.OOPSY):
+            return "amateur"
+
         # Check for MLB stats (classification="1-mlb" with actual stats)
         if (self.classification == "1-mlb" and 
             ((self.hit_stats and self.hit_stats.get('plate_appearances', 0) > 0) or
@@ -2022,7 +2041,7 @@ class WishlistPlayer(BaseModel):
             player=self.player,
             pitch_stats__isnull=False,
             is_career=False,
-        ).exclude(classification=PlayerStatSeason.ULMG).order_by('-season', 'classification')
+        ).exclude(classification__in=PlayerStatSeason.NOT_REAL).order_by('-season', 'classification')
         
         for stat_season in stat_seasons:
             if stat_season.pitch_stats and stat_season.pitch_stats.get('g', 0) >= 1:
@@ -2038,7 +2057,7 @@ class WishlistPlayer(BaseModel):
             player=self.player,
             hit_stats__isnull=False,
             is_career=False,
-        ).exclude(classification=PlayerStatSeason.ULMG).order_by('-season', 'classification')
+        ).exclude(classification__in=PlayerStatSeason.NOT_REAL).order_by('-season', 'classification')
         
         for stat_season in stat_seasons:
             if stat_season.hit_stats and stat_season.hit_stats.get('pa', 0) >= 1:

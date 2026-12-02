@@ -113,10 +113,17 @@ def player(request, playerid):
                 'details': f"{pick.season.title()} {pick.draft_type.upper()} Draft - Round {pick.draft_round}, Pick {pick.pick_number}" if pick.draft_round and pick.pick_number else f"{pick.season.title()} {pick.draft_type.upper()} Draft"
             })
         transactions.sort(key=lambda x: (x['year'] or 0, x['type'] == 'draft'), reverse=True)
-        # The ULMG sim line is shown on its own, apart from the real stats.
+        # Sim lines and projections are shown on their own, apart from the real stats.
         player_stats = models.PlayerStatSeason.objects.filter(player_id=playerid, is_career=False).exclude(
-            classification=models.PlayerStatSeason.ULMG
+            classification__in=models.PlayerStatSeason.NOT_REAL
         ).order_by('-season', 'classification')
+        projections = list(
+            models.PlayerStatSeason.objects.filter(
+                player_id=playerid,
+                is_career=False,
+                classification__in=models.PlayerStatSeason.PROJECTIONS,
+            ).order_by("-season", "classification")
+        )
         if plans.is_pitcher(p):
             pitcher_stats = list(player_stats.filter(pitch_stats__isnull=False))
             hitter_stats = None
@@ -131,6 +138,7 @@ def player(request, playerid):
             "transactions": transactions,
             "hitter_stats": hitter_stats,
             "pitcher_stats": pitcher_stats,
+            "projections": projections,
         }
 
     # Real-time: no cache for player (ownership changes during drafts)
@@ -139,6 +147,7 @@ def player(request, playerid):
     context["transactions"] = player_data["transactions"]
     context["hitter_stats"] = player_data["hitter_stats"]
     context["pitcher_stats"] = player_data["pitcher_stats"]
+    context["projections"] = player_data["projections"]
     context["card"] = models.Card.objects.filter(player_id=playerid, season=cards.card_season()).first()
     # Live: usage changes as games are played, so it is read on every request.
     context["usage"] = usage.usage_summary(player_data["p"], league.current_season())
@@ -164,11 +173,11 @@ def team_detail(request, abbreviation):
         context["own_team"] = True
 
     stat_season, classification = utils.parse_team_roster_stat_filters(request)
-    # The roster shows real stats; the ULMG record is shown on its own.
+    # The roster shows real stats. Sim lines and projections are shown on their own.
     stat_season_queryset = models.PlayerStatSeason.objects.filter(
         season=stat_season,
         is_career=False,
-    ).exclude(classification=models.PlayerStatSeason.ULMG)
+    ).exclude(classification__in=models.PlayerStatSeason.NOT_REAL)
     if classification:
         stat_season_queryset = stat_season_queryset.filter(classification=classification)
     stat_season_queryset = stat_season_queryset.order_by("classification")
@@ -634,18 +643,23 @@ def filter_players(request):
             except ValueError:
                 pass  # Invalid year, skip carded filter
     
-    # Filter by season first (uses index and is most selective). ULMG sim lines
-    # are not real stats and are listed on the leaders page instead.
-    stat_season_query = stat_season_query.filter(season=search_season).exclude(
-        classification=models.PlayerStatSeason.ULMG
-    )
-    
-    # Handle classification filter early (uses classification index)
+    # Filter by season first (uses index and is most selective). Sim lines
+    # and projections are not real stats. A projection classification is
+    # how search asks for Steamer or OOPSY instead.
+    classification = ""
     if request.GET.get("classification", None):
         classification = request.GET["classification"].strip()
         if classification:
+            context["classification"] = classification
+    stat_season_query = stat_season_query.filter(season=search_season)
+    if classification in models.PlayerStatSeason.NOT_REAL:
+        stat_season_query = stat_season_query.filter(classification=classification)
+    else:
+        stat_season_query = stat_season_query.exclude(
+            classification__in=models.PlayerStatSeason.NOT_REAL
+        )
+        if classification:
             stat_season_query = stat_season_query.filter(classification=classification)
-            context['classification'] = classification
     
     # Handle ownership filters early (uses indexed fields)
     if request.GET.get("owned", None):
@@ -654,7 +668,7 @@ def filter_players(request):
             stat_season_query = stat_season_query.exclude(player__team__isnull=to_bool(owned))
             context["owned"] = owned
     
-    if carded_year is not None:
+    if carded_year is not None and classification not in models.PlayerStatSeason.NOT_REAL:
         stat_season_query = stat_season_query.filter(
             classification="1-mlb",
         ).filter(utils.mlb_appearances_q())

@@ -1,0 +1,82 @@
+{# ABOUTME: Steamer and OOPSY lines on the player page, apart from played seasons. #}
+{# ABOUTME: Counting stats stay fractional; rates use the same percent scale as real lines. #}
+{% load ulmg_tags %}
+{% if projections %}
+<div class="projections mb-6">
+    <h2 class="text-lg font-bold mb-2 border-b border-gray-300 pb-1">Projections</h2>
+    <p class="text-xs text-gray-600 mb-2">Steamer and OOPSY for a season that has not been played. The real stats are below.</p>
+    {% for row in projections %}
+    <h3 class="text-sm font-bold mt-3 mb-1">{{ row.season }} {{ row.projection_label }}</h3>
+    {% if row.hit_stats %}
+    <div class="overflow-x-auto mb-2">
+    <table class="w-full text-xs border-collapse min-w-max">
+        <thead>
+            <tr class="border-b border-gray-300">
+                <th class="text-center py-1">Team</th>
+                <th class="text-center py-1">PA</th>
+                <th class="text-center py-1">HR</th>
+                <th class="text-center py-1">SB</th>
+                <th class="text-center py-1">AVG</th>
+                <th class="text-center py-1">OBP</th>
+                <th class="text-center py-1">SLG</th>
+                <th class="text-center py-1">wRC+</th>
+                <th class="text-center py-1">K%</th>
+                <th class="text-center py-1">BB%</th>
+                <th class="text-center py-1">WAR</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% with s=row.hit_stats %}
+            <tr class="border-b border-gray-100">
+                <td class="text-center py-1">{{ s.team|default:"—" }}</td>
+                <td class="text-center py-1">{{ s.pa|floatformat:1 }}</td>
+                <td class="text-center py-1">{{ s.hr|floatformat:1 }}</td>
+                <td class="text-center py-1">{{ s.sb|floatformat:1 }}</td>
+                <td class="text-center py-1">{{ s.avg|floatformat:3|kill_leading_zero }}</td>
+                <td class="text-center py-1">{{ s.obp|floatformat:3|kill_leading_zero }}</td>
+                <td class="text-center py-1">{{ s.slg|floatformat:3|kill_leading_zero }}</td>
+                <td class="text-center py-1">{{ s.wrc_plus|floatformat:0 }}</td>
+                <td class="text-center py-1">{% with pct=s.k_pct|default_if_none:"" %}{% if pct != "" %}{{ pct|percents_to_hundreds|floatformat:1 }}{% else %}—{% endif %}{% endwith %}</td>
+                <td class="text-center py-1">{% with pct=s.bb_pct|default_if_none:"" %}{% if pct != "" %}{{ pct|percents_to_hundreds|floatformat:1 }}{% else %}—{% endif %}{% endwith %}</td>
+                <td class="text-center py-1">{{ s.war|floatformat:1 }}</td>
+            </tr>
+            {% endwith %}
+        </tbody>
+    </table>
+    </div>
+    {% endif %}
+    {% if row.pitch_stats %}
+    <div class="overflow-x-auto mb-2">
+    <table class="w-full text-xs border-collapse min-w-max">
+        <thead>
+            <tr class="border-b border-gray-300">
+                <th class="text-center py-1">Team</th>
+                <th class="text-center py-1">IP</th>
+                <th class="text-center py-1">ERA</th>
+                <th class="text-center py-1">WHIP</th>
+                <th class="text-center py-1">K/9</th>
+                <th class="text-center py-1">BB/9</th>
+                <th class="text-center py-1">FIP</th>
+                <th class="text-center py-1">WAR</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% with s=row.pitch_stats %}
+            <tr class="border-b border-gray-100">
+                <td class="text-center py-1">{{ s.team|default:"—" }}</td>
+                <td class="text-center py-1">{{ s.ip|floatformat:1 }}</td>
+                <td class="text-center py-1">{{ s.era|floatformat:2 }}</td>
+                <td class="text-center py-1">{{ s.whip|floatformat:2 }}</td>
+                <td class="text-center py-1">{{ s.k_9|floatformat:1 }}</td>
+                <td class="text-center py-1">{{ s.bb_9|floatformat:1 }}</td>
+                <td class="text-center py-1">{{ s.fip|floatformat:2 }}</td>
+                <td class="text-center py-1">{{ s.war|floatformat:1 }}</td>
+            </tr>
+            {% endwith %}
+        </tbody>
+    </table>
+    </div>
+    {% endif %}
+    {% endfor %}
+</div>
+{% endif %}

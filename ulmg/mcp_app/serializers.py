@@ -149,7 +149,7 @@ def stat_season_brief(stat_season):
 
 
 def player_stat_season_prefetch(lookup="playerstatseason_set"):
-    """Prefetch non-career stat seasons newest-first for get_best_stat_season.
+    """Prefetch non-career real stat seasons newest-first for get_best_stat_season.
 
     Use lookup='player__playerstatseason_set' when the root queryset is not Player
     (e.g. WishlistPlayer or DraftPick).
@@ -160,7 +160,7 @@ def player_stat_season_prefetch(lookup="playerstatseason_set"):
         queryset=models.PlayerStatSeason.objects.filter(
             is_career=False,
             season__lte=stats_season,
-        ).exclude(classification=models.PlayerStatSeason.ULMG).order_by("-season", "classification"),
+        ).exclude(classification__in=models.PlayerStatSeason.NOT_REAL).order_by("-season", "classification"),
         to_attr="all_stat_seasons",
     )
 

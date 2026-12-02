@@ -72,6 +72,16 @@
                     </div>
                     
                     <div>
+                        <label class="block text-xs font-bold mb-1">Stat season</label>
+                        <select name="season" class="w-full border border-gray-300 px-2 py-1 text-sm">
+                            <option value="">Default</option>
+                            {% for year in projection_years %}
+                            <option value="{{ year }}"{% if season == year|stringformat:"s" %} selected{% endif %}>{{ year }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div>
                         <label class="block text-xs font-bold mb-1">Stats Level</label>
                         <select name="classification" class="w-full border border-gray-300 px-2 py-1 text-sm">
                             <option value="">All</option>
@@ -80,6 +90,8 @@
                             <option value="3-npb"{% if classification == "3-npb" %} selected{% endif %}>NPB</option>
                             <option value="4-kbo"{% if classification == "4-kbo" %} selected{% endif %}>KBO</option>
                             <option value="5-college"{% if classification == "5-college" %} selected{% endif %}>College</option>
+                            <option value="7-steamer"{% if classification == "7-steamer" %} selected{% endif %}>Steamer</option>
+                            <option value="8-oopsy"{% if classification == "8-oopsy" %} selected{% endif %}>OOPSY</option>
                         </select>
                     </div>
                     
