@@ -106,6 +106,7 @@ def players_search(request):
             gs_cutoff=params.get("gs_cutoff"),
             qualified_at=params.get("qualified_at"),
             limit=params.get("limit", 100),
+            offset=params.get("offset", 0),
         )
     )
 

@@ -111,6 +111,45 @@ def _to_bool(value):
     return str(value).lower() in ("y", "yes", "t", "true", "on", "1")
 
 
+def _search_page(limit, offset):
+    """Page size is capped at 500. offset skips that many matches."""
+    limit = min(int(limit or 100), 500)
+    offset = max(int(offset or 0), 0)
+    return limit, offset
+
+
+def _page_stat_rows(qs, *, limit, offset):
+    """One stat row per player, in qs order, after skipping offset players.
+
+    A player can match on more than one classification. count is distinct
+    players, and the page walks that same sequence.
+    """
+    total = qs.order_by().values("player_id").distinct().count()
+    if offset >= total:
+        return total, []
+    seen = set()
+    skipped = 0
+    players = []
+    start = 0
+    chunk = 500
+    while len(players) < limit:
+        rows = list(qs[start : start + chunk])
+        if not rows:
+            break
+        for row in rows:
+            if row.player_id in seen:
+                continue
+            seen.add(row.player_id)
+            if skipped < offset:
+                skipped += 1
+                continue
+            players.append(serializers.player_brief(row.player, stat_season=row))
+            if len(players) >= limit:
+                break
+        start += chunk
+    return total, players
+
+
 def search_players(
     *,
     season=None,
@@ -130,13 +169,18 @@ def search_players(
     gs_cutoff=None,
     qualified_at=None,
     limit=100,
+    offset=0,
 ):
-    """Filter players; prefers PlayerStatSeason when season/stats filters apply."""
+    """Filter players; prefers PlayerStatSeason when season/stats filters apply.
+
+    count is the number of matching players. limit is a page, capped at 500,
+    and offset skips that many players so a caller can fetch the rest.
+    """
     use_stats = any(
         v not in (None, "")
         for v in (season, carded, classification, pa_cutoff, ip_cutoff, gs_cutoff, qualified_at)
     )
-    limit = min(int(limit or 100), 500)
+    limit, offset = _search_page(limit, offset)
 
     if use_stats:
         search_season = utils.get_current_season()
@@ -196,22 +240,17 @@ def search_players(
         if qualified_at:
             qs = qs.filter(fg_positions__contains=[qualified_at.upper()])
 
+        # player_id groups a player's rows. pk makes that row order unique.
         qs = qs.order_by(
             "player__position",
             "-player__level_order",
             "player__last_name",
             "player__first_name",
+            "player_id",
+            "pk",
         )
-        seen = set()
-        players = []
-        for row in qs[: limit * 3]:
-            if row.player_id in seen:
-                continue
-            seen.add(row.player_id)
-            players.append(serializers.player_brief(row.player, stat_season=row))
-            if len(players) >= limit:
-                break
-        return {"season": search_season, "count": len(players), "players": players}
+        total, players = _page_stat_rows(qs, limit=limit, offset=offset)
+        return {"season": search_season, "count": total, "players": players}
 
     # Player-only path (no season/stats filters) — still attach best stats.
     qs = models.Player.objects.select_related("team").prefetch_related(
@@ -250,9 +289,10 @@ def search_players(
     if _to_bool(trade_block) is True:
         qs = qs.filter(is_ulmg_trade_block=True)
 
-    qs = qs.order_by("position", "-level_order", "last_name", "first_name")[:limit]
-    players = [serializers.player_brief(p) for p in qs]
-    return {"season": None, "count": len(players), "players": players}
+    qs = qs.order_by("position", "-level_order", "last_name", "first_name", "id")
+    total = qs.count()
+    players = [serializers.player_brief(p) for p in qs[offset : offset + limit]]
+    return {"season": None, "count": total, "players": players}
 
 
 def list_draft_picks(

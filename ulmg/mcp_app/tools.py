@@ -201,8 +201,9 @@ def _register_local_tools(mcp: FastMCP) -> None:
         gs_cutoff: Optional[int] = None,
         qualified_at: Optional[str] = None,
         limit: int = 100,
+        offset: int = 0,
     ) -> str:
-        """Search/filter players (level V/A/B, position, owned, stats cutoffs, roster flags)."""
+        """Search/filter players (level V/A/B, position, owned, stats cutoffs, roster flags). count is the total number of matches. limit is capped at 500; pass offset to page."""
         data = await db_sync(
             services.search_players,
             name=name,
@@ -222,6 +223,7 @@ def _register_local_tools(mcp: FastMCP) -> None:
             gs_cutoff=gs_cutoff,
             qualified_at=qualified_at,
             limit=limit,
+            offset=offset,
         )
         return _dump(data)
 
@@ -491,8 +493,9 @@ def _register_remote_tools(mcp: FastMCP) -> None:
         gs_cutoff: Optional[int] = None,
         qualified_at: Optional[str] = None,
         limit: int = 100,
+        offset: int = 0,
     ) -> str:
-        """Search/filter players."""
+        """Search/filter players. count is the total number of matches. limit is capped at 500; pass offset to page."""
         params = {
             k: v
             for k, v in {
@@ -513,6 +516,7 @@ def _register_remote_tools(mcp: FastMCP) -> None:
                 "gs_cutoff": gs_cutoff,
                 "qualified_at": qualified_at,
                 "limit": limit,
+                "offset": offset,
             }.items()
             if v is not None and v != ""
         }
