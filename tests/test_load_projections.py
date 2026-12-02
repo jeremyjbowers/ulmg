@@ -180,3 +180,30 @@ class LoadProjectionsTestCase(TestCase):
 
         refused = services.search_players(season=2027, projection="zips")
         self.assertIn("error", refused)
+
+    def test_mcp_player_query_includes_projections_beside_real_stats(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _write(directory, "2027_steamer_hit.csv", HIT)
+            _write(directory, "2027_oopsy_hit.csv", OOPSY_HIT)
+            self._load(directory)
+
+        found = services.search_players(name="Crow")
+        self.assertEqual(found["count"], 1)
+        player = found["players"][0]
+        self.assertEqual(player["stats"]["classification"], "1-mlb")
+        self.assertEqual(player["stats"]["season"], 2026)
+        by_system = {row["system"]: row for row in player["projections"]}
+        self.assertEqual(set(by_system), {"Steamer", "OOPSY"})
+        self.assertEqual(by_system["Steamer"]["season"], 2027)
+        self.assertEqual(by_system["Steamer"]["classification"], models.PlayerStatSeason.STEAMER)
+        self.assertEqual(by_system["Steamer"]["hit"]["war"], 6.4)
+        self.assertEqual(by_system["OOPSY"]["hit"]["war"], 6.8)
+
+        real = services.search_players(name="Crow", season=2026)
+        self.assertEqual(real["count"], 1)
+        real_player = real["players"][0]
+        self.assertEqual(real_player["stats"]["classification"], "1-mlb")
+        self.assertEqual(
+            {row["system"] for row in real_player["projections"]},
+            {"Steamer", "OOPSY"},
+        )
