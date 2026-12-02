@@ -1,16 +1,18 @@
 # ABOUTME: Tests that Steamer and OOPSY projections load as their own stat seasons.
 # ABOUTME: Real stats, sim lines, search, and the player page keep those rows separate.
 import csv
+import os
 import tempfile
 from pathlib import Path
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
+from django.utils import timezone
 
 from ulmg import models
 from ulmg.mcp_app import services
-from ulmg.projections import load_projections
+from ulmg.projections import _projection_files, load_projections
 
 
 HIT = [
@@ -206,4 +208,47 @@ class LoadProjectionsTestCase(TestCase):
         self.assertEqual(
             {row["system"] for row in real_player["projections"]},
             {"Steamer", "OOPSY"},
+        )
+
+
+class ProjectionLoadJobTests(TestCase):
+    def test_the_projection_csvs_live_in_the_data_directory(self):
+        folder = Path(__file__).resolve().parents[1] / "data" / "projections"
+        names = sorted(path.name for path in folder.glob("*.csv"))
+        self.assertEqual(
+            names,
+            [
+                "2027_oopsy_hit.csv",
+                "2027_oopsy_pit.csv",
+                "2027_steamer_hit.csv",
+                "2027_steamer_pit.csv",
+            ],
+        )
+
+    def test_a_one_off_job_is_queued_to_load_them(self):
+        job = models.ScheduledJob.objects.get(name="Load 2027 projections")
+        self.assertEqual(job.command, "load_projections")
+        self.assertEqual(job.args, "data/projections")
+        self.assertEqual(job.mode, models.ScheduledJob.ONCE)
+        self.assertTrue(job.enabled)
+        self.assertIsNotNone(job.run_at)
+        self.assertEqual(job.next_run, job.run_at)
+        self.assertLessEqual(job.next_run, timezone.now())
+
+    def test_the_loader_finds_that_directory_from_another_cwd(self):
+        with tempfile.TemporaryDirectory() as elsewhere:
+            previous = os.getcwd()
+            os.chdir(elsewhere)
+            try:
+                found = _projection_files("data/projections")
+            finally:
+                os.chdir(previous)
+        self.assertEqual(
+            sorted(path.name for path, _match in found),
+            [
+                "2027_oopsy_hit.csv",
+                "2027_oopsy_pit.csv",
+                "2027_steamer_hit.csv",
+                "2027_steamer_pit.csv",
+            ],
         )

@@ -238,7 +238,18 @@ def due_job(**overrides):
     return models.ScheduledJob.objects.create(**fields)
 
 
+def hold_projection_load():
+    """The seeded load is due immediately. These tests run the dispatcher themselves."""
+    models.ScheduledJob.objects.filter(name="Load 2027 projections").update(
+        enabled=False,
+        next_run=timezone.now() + timedelta(days=30),
+    )
+
+
 class ScheduledJobIntegrationTests(TestCase):
+    def setUp(self):
+        hold_projection_load()
+
     def test_a_due_job_runs_and_a_future_job_waits(self):
         due = due_job(name="Due")
         waiting = due_job(name="Waiting", next_run=timezone.now() + timedelta(hours=2))
@@ -403,6 +414,7 @@ class ScheduledJobIntegrationTests(TestCase):
 
 class ScheduledJobE2ETests(TestCase):
     def setUp(self):
+        hold_projection_load()
         self.user = User.objects.create_superuser("commish", "c@example.com", "password")
         self.client.force_login(self.user)
 
