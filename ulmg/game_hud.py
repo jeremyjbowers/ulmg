@@ -39,6 +39,11 @@ def tenths(value):
     return "—" if value is None else f"{float(value):.1f}"
 
 
+def letter(value):
+    """A bunt or hit-and-run grade, or a dash when the card has none."""
+    return "—" if not value else value
+
+
 def _wrc_label(card):
     """The card's wRC+ as a whole number, or a dash when the card has none."""
     value = getattr(card, "wrc_plus", None) if card is not None else None
@@ -275,6 +280,8 @@ def batter_card(play, box, teams, odds=None):
         "edge": _edge(hitter_edge(card, throws), f"vs {throws}HP" if throws in ("L", "R") else "vs", higher_is_better=True),
         "speed": tenths(getattr(card, "spd", None)),
         "steals": percent(getattr(card, "steal_success", None)),
+        "bunt": letter(card.bunt_grade() if card is not None else None),
+        "hit_and_run": letter(card.hit_and_run_grade() if card is not None else None),
         "pa_left": "unlimited" if left is None else left,
         "due": due,
         "odds": _odds(odds),
@@ -470,7 +477,8 @@ def confirmation(play, user, call):
     The question asked before a strategic call is sent.
 
     None when this manager cannot make that call right now. A steal names the
-    runner the engine would send and the rate he makes it at.
+    runner the engine would send and the rate he makes it at. A bunt or a
+    hit-and-run names the batter's grade, or says the card has none.
     """
     from ulmg import sim_game
 
@@ -500,9 +508,19 @@ def confirmation(play, user, call):
         return None
     if call == "hit_and_run":
         going = play.player(bases["first"])
-        return _confirm(call, f"{batter.name} hits and runs, and {going.name} goes. Send it in?", "Send it in")
+        phrase = _grade_phrase(_play_grade(play, batter, "hit_and_run"), "hit-and-run man")
+        if phrase:
+            text = f"{batter.name} is {phrase}, and {going.name} goes. Send it in?"
+        else:
+            text = f"{batter.name} hits and runs, and {going.name} goes. No hit-and-run grade on the card. Send it in?"
+        return _confirm(call, text, "Send it in")
     if call == "bunt":
-        return _confirm(call, f"{batter.name} bunts. Send it in?", "Send it in")
+        phrase = _grade_phrase(_play_grade(play, batter, "bunt"), "bunter")
+        if phrase:
+            text = f"{batter.name} is {phrase}. Send it in?"
+        else:
+            text = f"{batter.name} bunts. No bunt grade on the card. Send it in?"
+        return _confirm(call, text, "Send it in")
     if call == "intentional_walk":
         return _confirm(call, f"Walk {batter.name} intentionally?", "Walk him")
     return _confirm(call, f"Pitch around {batter.name}?", "Pitch around")
@@ -521,6 +539,23 @@ def _steal_runner(play, bases):
     if bases.get("second") and not bases.get("third"):
         return play.player(bases["second"]), "second", "third"
     return None
+
+
+def _play_grade(play, player, which):
+    card = play.card(player) if player is not None else None
+    if card is None:
+        return None
+    if which == "bunt":
+        return card.bunt_grade()
+    return card.hit_and_run_grade()
+
+
+def _grade_phrase(grade, noun):
+    """'an A bunter', or None when the card has no grade."""
+    if not grade:
+        return None
+    article = "an" if grade == "A" else "a"
+    return f"{article} {grade} {noun}"
 
 
 def _steal_pct(play, player):

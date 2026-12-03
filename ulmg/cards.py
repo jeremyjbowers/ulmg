@@ -1,5 +1,5 @@
 # ABOUTME: Builds engine card numbers (hitter/pitcher rates, platoon splits, running, fatigue, slotted defense) from FanGraphs stats.
-# ABOUTME: Keys match the engine's HitterRates, PitcherRates and FatigueProfile; the engine reads these and computes nothing.
+# ABOUTME: Rate keys match the engine, which computes nothing from them. Bunt and hit-and-run grades are a manager's read.
 from decimal import Decimal, ROUND_HALF_UP
 
 from ulmg import league
@@ -7,6 +7,29 @@ from ulmg import league
 # Steal success is regressed toward a league-average base stealer with this many attempts at this rate.
 STEAL_PRIOR_ATTEMPTS = 10
 STEAL_PRIOR_SUCCESS_RATE = 0.72
+
+# Bunt and hit-and-run letters are a manager's read of who is built for the play.
+# The engine does not use them. Every bunt is the same roll (BUNT_HIT_RATE and
+# BUNT_SAC_RATE in engine/src/sim.rs), and a hit-and-run only keeps half the
+# strikeouts (HIT_AND_RUN_K_KEEP) and gives the rest to balls in play.
+# Contact is one minus the strikeout rate. League contact is one minus the
+# engine's league strikeout rate, PLAY_LEAGUE_K. One step of contact is
+# CONTACT_STEP (ten points of strikeout rate) off that league rate.
+# Speed is the card's 0-to-10 scale. PLAY_SPEED_AVERAGE is zero steps.
+# A bunt leans on speed. A hit-and-run leans on contact, because a miss is
+# the failure the engine names. The blend is steps above average, then a letter.
+# Below the last cut the letter is E.
+PLAY_LEAGUE_K = 0.226
+PLAY_SPEED_AVERAGE = 5.0
+CONTACT_STEP = 0.10
+BUNT_SPEED_WEIGHT = 0.60
+HIT_AND_RUN_SPEED_WEIGHT = 0.25
+PLAY_GRADE_CUTS = (
+    (1.5, "A"),
+    (0.5, "B"),
+    (-0.5, "C"),
+    (-1.5, "D"),
+)
 
 # Statcast sprint speed, feet per second. 27 is an average runner.
 # One foot per second is one point, so 5 matches an average FanGraphs Spd.
@@ -126,6 +149,47 @@ def steal_success(hit_stats):
     sb = _number(hit_stats, "sb")
     cs = _number(hit_stats, "cs")
     return (sb + STEAL_PRIOR_ATTEMPTS * STEAL_PRIOR_SUCCESS_RATE) / (sb + cs + STEAL_PRIOR_ATTEMPTS)
+
+
+def _play_steps(spd, strikeout_rate):
+    """Speed steps and contact steps. None when either input is missing or not a number."""
+    if spd is None or strikeout_rate is None:
+        return None
+    try:
+        speed = float(spd)
+        strikeouts = float(strikeout_rate)
+    except (TypeError, ValueError):
+        return None
+    speed_steps = speed - PLAY_SPEED_AVERAGE
+    contact_steps = (PLAY_LEAGUE_K - strikeouts) / CONTACT_STEP
+    return speed_steps, contact_steps
+
+
+def _play_letter(steps):
+    # A hair under a cut still counts, so an exact cut survives float math.
+    for cut, letter in PLAY_GRADE_CUTS:
+        if steps + 1e-9 >= cut:
+            return letter
+    return "E"
+
+
+def _play_grade(spd, strikeout_rate, speed_weight):
+    parts = _play_steps(spd, strikeout_rate)
+    if parts is None:
+        return None
+    speed_steps, contact_steps = parts
+    score = speed_weight * speed_steps + (1.0 - speed_weight) * contact_steps
+    return _play_letter(score)
+
+
+def bunt_grade(spd, strikeout_rate):
+    """A–E. Speed weighs BUNT_SPEED_WEIGHT and contact the rest. None without both inputs."""
+    return _play_grade(spd, strikeout_rate, BUNT_SPEED_WEIGHT)
+
+
+def hit_and_run_grade(spd, strikeout_rate):
+    """A–E. Contact weighs more than speed. None without both inputs."""
+    return _play_grade(spd, strikeout_rate, HIT_AND_RUN_SPEED_WEIGHT)
 
 
 def steal_attempt_rate(hit_stats):

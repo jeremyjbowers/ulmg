@@ -203,6 +203,56 @@ class RunnerRatingsTestCase(SimpleTestCase):
         self.assertIsNone(cards.speed(None))
 
 
+class PlayGradeTestCase(SimpleTestCase):
+    """Letter grades for a bunt and a hit-and-run, from speed and the strikeout rate."""
+
+    def test_grade_constants_sit_with_the_steal_prior(self):
+        self.assertEqual(cards.PLAY_LEAGUE_K, 0.226)
+        self.assertEqual(cards.PLAY_SPEED_AVERAGE, 5.0)
+        self.assertEqual(cards.CONTACT_STEP, 0.10)
+        self.assertEqual(cards.BUNT_SPEED_WEIGHT, 0.60)
+        self.assertEqual(cards.HIT_AND_RUN_SPEED_WEIGHT, 0.25)
+        self.assertEqual(cards.PLAY_GRADE_CUTS, ((1.5, "A"), (0.5, "B"), (-0.5, "C"), (-1.5, "D")))
+
+    def test_an_average_batter_is_a_c_at_both(self):
+        self.assertEqual(cards.bunt_grade(5, 0.226), "C")
+        self.assertEqual(cards.hit_and_run_grade(5, 0.226), "C")
+
+    def test_bunt_grade_leans_on_speed_and_contact(self):
+        # Speed 8 is 3 steps above 5. A .126 strikeout rate is contact .874, one step above .774.
+        # Bunt: 0.60 * 3 + 0.40 * 1 = 2.2, an A. Hit-and-run: 0.25 * 3 + 0.75 * 1 = 1.5, an A.
+        self.assertEqual(cards.bunt_grade(8, 0.126), "A")
+        self.assertEqual(cards.hit_and_run_grade(8, 0.126), "A")
+
+    def test_hit_and_run_leans_on_contact(self):
+        # Same speed, a whiff. A .326 strikeout rate is contact .674, one step below .774.
+        # Bunt: 0.60 * 3 + 0.40 * -1 = 1.4, a B. Hit-and-run: 0.25 * 3 + 0.75 * -1 = 0, a C.
+        self.assertEqual(cards.bunt_grade(8, 0.326), "B")
+        self.assertEqual(cards.hit_and_run_grade(8, 0.326), "C")
+
+    def test_a_slow_whiffer_is_an_e(self):
+        # Speed 2 is 3 steps below 5. A .426 strikeout rate is contact .574, two steps below .774.
+        # Bunt: 0.60 * -3 + 0.40 * -2 = -2.6. Hit-and-run: 0.25 * -3 + 0.75 * -2 = -2.25.
+        self.assertEqual(cards.bunt_grade(2, 0.426), "E")
+        self.assertEqual(cards.hit_and_run_grade(2, 0.426), "E")
+
+    def test_bunt_letters_follow_the_cuts_when_contact_is_average(self):
+        # Score is 0.60 times the speed steps. The cuts are 1.5, 0.5, -0.5 and -1.5.
+        self.assertEqual(cards.bunt_grade(7.5, 0.226), "A")
+        self.assertEqual(cards.bunt_grade(7.4, 0.226), "B")
+        self.assertEqual(cards.bunt_grade(5 + (0.5 / 0.60), 0.226), "B")
+        self.assertEqual(cards.bunt_grade(5 + (0.4 / 0.60), 0.226), "C")
+        self.assertEqual(cards.bunt_grade(5 - (0.5 / 0.60), 0.226), "C")
+        self.assertEqual(cards.bunt_grade(2.5, 0.226), "D")
+        self.assertEqual(cards.bunt_grade(2.0, 0.226), "E")
+
+    def test_grades_are_none_without_speed_or_a_strikeout_rate(self):
+        self.assertIsNone(cards.bunt_grade(None, 0.2))
+        self.assertIsNone(cards.bunt_grade(5, None))
+        self.assertIsNone(cards.hit_and_run_grade(None, None))
+        self.assertIsNone(cards.hit_and_run_grade(6, None))
+
+
 class PitcherRatesTestCase(SimpleTestCase):
     def setUp(self):
         self.rates = cards.pitcher_rates(processed(FG_PITCHER_ROW))
@@ -1052,6 +1102,12 @@ class CardDisplayTestCase(TestCase):
         self.assertIn("Steal success 77.7%", content)
         self.assertIn("Attempts 16.0% of times on first", content)
         self.assertIn("Spd 6.2", content)
+        # spd 6.2 and a .200 strikeout rate: bunt 0.824 is a B, hit-and-run 0.495 is a C.
+        card = models.Card.objects.get(player=self.hitter)
+        self.assertEqual(card.bunt_grade(), "B")
+        self.assertEqual(card.hit_and_run_grade(), "C")
+        self.assertIn("Bunt grade B", content)
+        self.assertIn("Hit-and-run grade C", content)
 
     def test_player_page_shows_a_card_generated_without_running(self):
         models.Card.objects.filter(player=self.hitter).update(steal_success=None, steal_attempt_rate=None, spd=None)
@@ -1061,6 +1117,8 @@ class CardDisplayTestCase(TestCase):
         self.assertIn("Steal success -", content)
         self.assertIn("Attempts - of times on first", content)
         self.assertIn("Spd -", content)
+        self.assertIn("Bunt grade -", content)
+        self.assertIn("Hit-and-run grade -", content)
 
     def test_player_page_shows_pitcher_card(self):
         response = self.client.get(f"/players/{self.pitcher.id}/")
@@ -1070,6 +1128,8 @@ class CardDisplayTestCase(TestCase):
         self.assertIn(".226", content)
         self.assertIn(".288", content)
         self.assertNotIn("Steal success", content)
+        self.assertNotIn("Bunt grade", content)
+        self.assertNotIn("Hit-and-run grade", content)
 
     def test_player_without_card_shows_no_card(self):
         other = models.Player.objects.create(name="No Card Guy", position="IF")

@@ -1,4 +1,4 @@
-{# ABOUTME: The batter card: slot, hands, today's line, both platoon lines, speed, steals and who follows. #}
+{# ABOUTME: The batter card: slot, hands, today's line, both platoon lines, speed, steals, bunt and hit-and-run grades, and who follows. #}
 {# ABOUTME: Expects `batter` from game_hud.batter_card. Drawn for the man at bat and for the plate appearance being animated. #}
 <p class="hud-eyebrow">At bat · {{ batter.team.abbreviation }} · {{ batter.slot }}</p>
 <p class="hud-who"><a href="/players/{{ batter.player.id }}/">{{ batter.player.name }}</a></p>
@@ -10,7 +10,7 @@
         {% for split in batter.splits %}<tr class="{% if split.hot %}hot{% endif %}"><td>{{ split.label }}</td><td>{{ split.avg }}</td><td>{{ split.obp }}</td><td>{{ split.slg }}</td><td>{{ split.hr }}</td></tr>{% endfor %}
     </tbody>
 </table>
-<p class="hud-note game-usage">Speed <b>{{ batter.speed }}</b> · steals <b>{{ batter.steals }}</b> · PA left: {{ batter.pa_left }}</p>
+<p class="hud-note game-usage">Speed <b>{{ batter.speed }}</b> · steals <b>{{ batter.steals }}</b> · bunt <b>{{ batter.bunt }}</b> · hit-and-run <b>{{ batter.hit_and_run }}</b> · PA left: {{ batter.pa_left }}</p>
 <ul class="hud-due">
     {% for due in batter.due %}<li><span>{{ due.label }}: <b>{{ due.player.name }}</b></span><span class="pos">{{ due.position }} · {{ due.avg }}</span></li>{% endfor %}
 </ul>
