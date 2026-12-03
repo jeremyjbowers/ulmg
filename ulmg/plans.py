@@ -663,11 +663,18 @@ def _player_id_key(key):
     return None
 
 
+def _own_hook(value):
+    """A pitcher's own quick, normal or slow hook. Blank and default are a normal hook, which is not stored."""
+    if value in ("", None, "default"):
+        return None
+    return value
+
+
 def starter_hooks_errors(starter_hooks, rotation_ids):
     """
     Rule errors for individual starter hooks. starter_hooks maps a player id
-    to quick, normal or slow. None keeps the plan's map. A blank value is no
-    hook of his own. Every named pitcher has to be in the rotation.
+    to quick, normal or slow. None keeps the plan's map. A blank value, or
+    default, is a normal hook. Every named pitcher has to be in the rotation.
     """
     if starter_hooks is None:
         return []
@@ -677,7 +684,8 @@ def starter_hooks_errors(starter_hooks, rotation_ids):
     rotation = {str(player_id) for player_id in rotation_ids}
     errors = []
     for key, value in starter_hooks.items():
-        if value in ("", None):
+        value = _own_hook(value)
+        if value is None:
             continue
         player_id = _player_id_key(key)
         if player_id is None or player_id not in rotation:
@@ -690,7 +698,8 @@ def starter_hooks_errors(starter_hooks, rotation_ids):
 def _kept_starter_hooks(plan, rotation_ids, starter_hooks):
     """
     Individual hooks to store. None keeps hooks for pitchers still in the
-    rotation and drops the rest. A map replaces them; a blank value drops his.
+    rotation and drops the rest. A map replaces them. A blank value, or
+    default, is a normal hook and is not stored.
     """
     allowed = {str(player_id) for player_id in rotation_ids}
     if starter_hooks is None:
@@ -698,7 +707,8 @@ def _kept_starter_hooks(plan, rotation_ids, starter_hooks):
         return {str(key): value for key, value in current.items() if str(key) in allowed}
     kept = {}
     for key, value in starter_hooks.items():
-        if value in ("", None):
+        value = _own_hook(value)
+        if value is None:
             continue
         player_id = _player_id_key(key)
         if player_id is not None and player_id in allowed:
@@ -707,14 +717,13 @@ def _kept_starter_hooks(plan, rotation_ids, starter_hooks):
 
 
 def resolved_starter_hook(plan, starter):
-    """The hook for the pitcher who starts. His own hook, or the plan's when he has none."""
-    if plan is None:
-        return models.HalfPlan.NORMAL_HOOK
-    if starter is not None:
+    """The hook for the pitcher who starts. His own hook, or normal when he has none."""
+    if plan is not None and starter is not None:
         choice = (plan.starter_hooks or {}).get(str(starter.id))
-        if choice:
+        allowed = {hook for hook, _ in models.HalfPlan.STARTER_HOOK_CHOICES}
+        if choice in allowed:
             return choice
-    return plan.starter_hook
+    return models.HalfPlan.NORMAL_HOOK
 
 
 def bullpen_logic_errors(bullpen_logic):

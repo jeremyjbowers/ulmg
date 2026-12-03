@@ -184,7 +184,7 @@
         buttons.forEach(function (button) {
             if (button.dataset.hook === wanted) matched = true;
         });
-        if (!matched) wanted = "";
+        if (!matched) wanted = "normal";
         buttons.forEach(function (button) {
             var on = button.dataset.hook === wanted;
             button.classList.toggle("bg-gray-800", on);

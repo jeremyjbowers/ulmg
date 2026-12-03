@@ -2513,10 +2513,11 @@ class HalfPlan(BaseModel):
     left-handed starter. defensive_replacements is who it uses, in order,
     for a defensive replacement. An empty list means the bench order. A
     lineup card is a list of {"player": id, "position": code} in batting
-    order. ulmg.plans validates and saves it. starter_hook is how soon the
-    computer pulls a starter who has no hook of his own. starter_hooks maps
+    order. ulmg.plans validates and saves it. starter_hooks maps
     a rotation pitcher's id, as a string, to that starter's own quick,
-    normal or slow hook. The bullpen is a closer,
+    normal or slow hook. The computer pulls him on that hook, or on a
+    normal hook when he has none. starter_hook defaults to normal.
+    The bullpen is a closer,
     single-inning relief (sirp) and multi-inning relief (mirp), and
     bullpen_logic is which usage the computer follows (ulmg.computer_manager).
     Advanced usage stores its own rules in bullpen_rules: when the closer

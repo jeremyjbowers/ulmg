@@ -350,12 +350,20 @@ def _padded_slots(ids, cards, season, count, kind="p"):
     return [{"player_id": player_id or "", "card": cards.get(player_id)} for player_id in ids]
 
 
+def _shown_hook(value):
+    """The hook button a pitcher shows. A missing hook, or default, is normal."""
+    allowed = {hook for hook, _ in models.HalfPlan.STARTER_HOOK_CHOICES}
+    if value in allowed:
+        return value
+    return models.HalfPlan.NORMAL_HOOK
+
+
 def _rotation_slots(ids, cards, season, hooks=None):
     slots = _padded_slots(list(ids)[:ROTATION_SLOTS], cards, season, ROTATION_SLOTS)
     hooks = hooks or {}
     for slot in slots:
         player_id = slot["player_id"]
-        slot["hook"] = hooks.get(str(player_id), "") if player_id else ""
+        slot["hook"] = _shown_hook(hooks.get(str(player_id))) if player_id else ""
     return slots
 
 
@@ -379,7 +387,7 @@ def _posted_starter_hooks(post):
 
 
 def _own_starter_hooks(plan):
-    """Starters whose own hook is not the plan default, in rotation order."""
+    """Starters whose own hook is not normal, in rotation order."""
     if plan is None:
         return []
     stored = plan.starter_hooks or {}
@@ -387,7 +395,7 @@ def _own_starter_hooks(plan):
     chosen = []
     for player_id in plan.rotation or []:
         choice = stored.get(str(player_id))
-        if choice and choice != plan.starter_hook:
+        if choice in (models.HalfPlan.QUICK_HOOK, models.HalfPlan.SLOW_HOOK):
             chosen.append((player_id, labels.get(choice, choice)))
     if not chosen:
         return []
@@ -587,8 +595,6 @@ def _editor_context(request, team, half, season, state, errors, spot_errors=()):
         {
             "errors": errors,
             "hitter_cards": list(cards.values()),
-            "starter_hook": state.starter_hook or models.HalfPlan.NORMAL_HOOK,
-            "starter_hooks": models.HalfPlan.STARTER_HOOK_CHOICES,
             "lineup_columns": [
                 (prefix, label, _slots(state.lineups[prefix], cards, season, "h"))
                 for prefix, label in LINEUP_COLUMNS
@@ -723,7 +729,14 @@ def team_plan_rotation(request, abbreviation, half, season=None):
             "errors": errors,
             "pitcher_cards": list(cards.values()),
             "rotation_slots": _rotation_slots(ids, cards, season, hooks),
-            "starter_hooks": models.HalfPlan.STARTER_HOOK_CHOICES,
+            "starter_hooks": [
+                {
+                    "value": value,
+                    "label": label,
+                    "note": computer_manager.hook_blurb(value),
+                }
+                for value, label in models.HalfPlan.STARTER_HOOK_CHOICES
+            ],
             "schedule_url": _schedule_url(team, season),
             "playing_time": _playing_time(team, season, "rotation", spot_errors),
         }
