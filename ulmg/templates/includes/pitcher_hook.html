@@ -1,0 +1,25 @@
+{# ABOUTME: Quick, Normal, Slow and the opt-in Advanced hook for one pitcher slot. #}
+{# ABOUTME: The rotation and the bullpen both use it. data-starter-hook is the handle the card script already knows. #}
+<div class="mt-1{% if not slot.player_id %} hidden{% endif %}" data-starter-hook>
+    <div class="flex flex-wrap items-center gap-1">
+        <span class="text-xs text-gray-500">Hook</span>
+        {% for hook in pitcher_hooks %}
+        <button type="button" data-hook="{{ hook.value }}" title="{{ hook.note }}" class="border border-gray-400 px-1 leading-none{% if slot.hook == hook.value %} bg-gray-800 text-white{% endif %}">{{ hook.label }}</button>
+        {% endfor %}
+        <input type="hidden" class="hook-value" name="hook_{{ slot.hook_key }}" value="{{ slot.hook }}">
+    </div>
+    <div data-advanced-hook class="mt-1 flex flex-wrap items-center gap-2{% if slot.hook != 'advanced' %} hidden{% endif %}">
+        <label class="text-xs text-gray-500" title="While the lead or deficit is this many runs or fewer, use the tight hook. Past that, he wears it.">
+            Within
+            <input type="number" min="0" max="9" name="hook_within_{{ slot.hook_key }}" data-hook-setting="within" value="{{ slot.within }}" title="Score within this many runs, either way." class="w-12 border border-gray-400 px-1">
+        </label>
+        <label class="text-xs text-gray-500" title="In a close game, pull when runs allowed reach this. Each man on base counts as half a run.">
+            Runs
+            <input type="number" min="1" max="9" name="hook_runs_{{ slot.hook_key }}" data-hook-setting="runs" value="{{ slot.runs }}" title="Runs allowed in a close game. A man on base counts as half a run." class="w-12 border border-gray-400 px-1">
+        </label>
+        <label class="text-xs text-gray-500" title="In a close game, pull when he has used this percent of his fatigue ceiling.">
+            Fatigue
+            <input type="number" min="1" max="100" name="hook_fatigue_{{ slot.hook_key }}" data-hook-setting="fatigue" value="{{ slot.fatigue }}" title="Percent of his fatigue ceiling in a close game." class="w-12 border border-gray-400 px-1">%
+        </label>
+    </div>
+</div>

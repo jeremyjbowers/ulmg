@@ -664,66 +664,121 @@ def _player_id_key(key):
 
 
 def _own_hook(value):
-    """A pitcher's own quick, normal or slow hook. Blank and default are a normal hook, which is not stored."""
-    if value in ("", None, "default"):
+    """A pitcher's own hook. Blank, default and normal are a normal hook, which is not stored. A dict is advanced."""
+    if isinstance(value, dict):
+        return value
+    if value in ("", None, "default", models.HalfPlan.NORMAL_HOOK):
         return None
     return value
 
 
-def starter_hooks_errors(starter_hooks, rotation_ids):
+def _hook_map_errors(hooks, pitcher_ids, kind):
     """
-    Rule errors for individual starter hooks. starter_hooks maps a player id
-    to quick, normal or slow. None keeps the plan's map. A blank value, or
-    default, is a normal hook. Every named pitcher has to be in the rotation.
+    Rule errors for one pitcher's hook map. None keeps the plan's map.
+    kind is starter or reliever, which only changes the words in an error.
+    A blank value, default, or normal is a normal hook. Every named pitcher
+    has to be in pitcher_ids.
     """
-    if starter_hooks is None:
+    if hooks is None:
         return []
-    if not isinstance(starter_hooks, dict):
-        return ["Starter hooks must name a hook for each starter."]
+    if not isinstance(hooks, dict):
+        return [f"{kind.capitalize()} hooks must name a hook for each {kind}."]
+    place = "rotation" if kind == "starter" else "bullpen"
     allowed = {choice for choice, _ in models.HalfPlan.STARTER_HOOK_CHOICES}
-    rotation = {str(player_id) for player_id in rotation_ids}
+    present = {str(player_id) for player_id in pitcher_ids}
     errors = []
-    for key, value in starter_hooks.items():
+    for key, value in hooks.items():
         value = _own_hook(value)
         if value is None:
             continue
         player_id = _player_id_key(key)
-        if player_id is None or player_id not in rotation:
-            errors.append("A starter hook must name a pitcher in the rotation.")
-        if value not in allowed:
-            errors.append("The starter hook must be quick, normal or slow.")
+        if player_id is None or player_id not in present:
+            errors.append(f"A {kind} hook must name a pitcher in the {place}.")
+        if isinstance(value, dict):
+            if computer_manager.advanced_settings(value) is None:
+                errors.append(computer_manager.ADVANCED_HOOK_ERROR)
+        elif value not in allowed:
+            errors.append(f"The {kind} hook must be quick, normal or slow.")
     return _unique_errors(errors)
 
 
-def _kept_starter_hooks(plan, rotation_ids, starter_hooks):
+def starter_hooks_errors(starter_hooks, rotation_ids):
+    """Rule errors for individual starter hooks. See _hook_map_errors."""
+    return _hook_map_errors(starter_hooks, rotation_ids, "starter")
+
+
+def reliever_hooks_errors(reliever_hooks, bullpen_ids):
+    """Rule errors for individual reliever hooks. See _hook_map_errors."""
+    return _hook_map_errors(reliever_hooks, bullpen_ids, "reliever")
+
+
+def _kept_hook_map(current, pitcher_ids, posted):
     """
-    Individual hooks to store. None keeps hooks for pitchers still in the
-    rotation and drops the rest. A map replaces them. A blank value, or
-    default, is a normal hook and is not stored.
+    Hooks to store for these pitchers. None keeps the current map and drops
+    anyone no longer listed. A map replaces it. Normal is not stored. An
+    advanced hook is stored as its three numbers.
     """
-    allowed = {str(player_id) for player_id in rotation_ids}
-    if starter_hooks is None:
-        current = plan.starter_hooks or {}
-        return {str(key): value for key, value in current.items() if str(key) in allowed}
+    allowed = {str(player_id) for player_id in pitcher_ids}
+    if posted is None:
+        return {str(key): value for key, value in (current or {}).items() if str(key) in allowed}
     kept = {}
-    for key, value in starter_hooks.items():
+    for key, value in posted.items():
         value = _own_hook(value)
         if value is None:
             continue
         player_id = _player_id_key(key)
-        if player_id is not None and player_id in allowed:
-            kept[player_id] = value
+        if player_id is None or player_id not in allowed:
+            continue
+        if isinstance(value, dict):
+            cleaned = computer_manager.advanced_settings(value)
+            if cleaned:
+                kept[player_id] = cleaned
+            continue
+        kept[player_id] = value
+    return kept
+
+
+def _kept_starter_hooks(plan, rotation_ids, starter_hooks):
+    """Individual starter hooks to store. See _kept_hook_map."""
+    return _kept_hook_map(plan.starter_hooks, rotation_ids, starter_hooks)
+
+
+def _kept_reliever_hooks(plan, bullpen_ids, reliever_hooks):
+    """Individual reliever hooks to store. See _kept_hook_map."""
+    return _kept_hook_map(getattr(plan, "reliever_hooks", None), bullpen_ids, reliever_hooks)
+
+
+def _bullpen_hook_ids(closer, sirp, mirp):
+    """Player ids in the bullpen, closer included."""
+    ids = [player.id for player in list(sirp) + list(mirp) if player is not None]
+    if closer is not None:
+        ids.append(closer.id)
+    return ids
+
+
+def reliever_hooks_for(plan, pitcher_ids):
+    """The filed reliever hooks for these pitchers. A pitcher with none uses a normal hook."""
+    if plan is None:
+        return {}
+    allowed = {str(player_id) for player_id in pitcher_ids}
+    choices = {choice for choice, _ in models.HalfPlan.STARTER_HOOK_CHOICES}
+    kept = {}
+    for key, value in (getattr(plan, "reliever_hooks", None) or {}).items():
+        if str(key) not in allowed:
+            continue
+        cleaned = computer_manager.advanced_settings(value)
+        if cleaned:
+            kept[str(key)] = cleaned
+        elif value in choices:
+            kept[str(key)] = value
     return kept
 
 
 def resolved_starter_hook(plan, starter):
-    """The hook for the pitcher who starts. His own hook, or normal when he has none."""
-    if plan is not None and starter is not None:
-        choice = (plan.starter_hooks or {}).get(str(starter.id))
-        allowed = {hook for hook, _ in models.HalfPlan.STARTER_HOOK_CHOICES}
-        if choice in allowed:
-            return choice
-    return models.HalfPlan.NORMAL_HOOK
+    """The hook for the pitcher who starts. His own hook, or normal when he has none. An advanced hook is its three numbers."""
+    if plan is None or starter is None:
+        return models.HalfPlan.NORMAL_HOOK
+    return computer_manager.hook_choice((plan.starter_hooks or {}).get(str(starter.id)))
 
 
 def bullpen_logic_errors(bullpen_logic):
@@ -987,6 +1042,14 @@ def _pull_player(plan, player_id):
     if hooks != (plan.starter_hooks or {}):
         plan.starter_hooks = hooks
         changed = True
+    relief = {
+        key: value
+        for key, value in (plan.reliever_hooks or {}).items()
+        if str(key) != str(player_id)
+    }
+    if relief != (plan.reliever_hooks or {}):
+        plan.reliever_hooks = relief
+        changed = True
     if changed:
         plan.save()
     cleared = _clear_unopened_assignments(plan, {player_id})
@@ -1166,7 +1229,7 @@ def clear_starters(plan):
         return _designate(plan)
 
 
-def save_bullpen(plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=None):
+def save_bullpen(plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=None, reliever_hooks=None):
     """
     Save the closer, single-inning relief, multi-inning relief and the
     bullpen usage. Lineups, the rotation and the schedule's starters stay
@@ -1182,6 +1245,7 @@ def save_bullpen(plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=
     errors = bullpen_errors(plan.team, closer, sirp, mirp, rosters.all)
     errors += bullpen_logic_errors(bullpen_logic)
     errors += bullpen_rules_errors(bullpen_logic, bullpen_rules)
+    errors += reliever_hooks_errors(reliever_hooks, _bullpen_hook_ids(closer, sirp, mirp))
     if errors:
         raise PlanError(_unique_errors(errors))
 
@@ -1200,6 +1264,7 @@ def save_bullpen(plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=
         plan.closer = closer
         plan.sirp = [p.id for p in sirp]
         plan.mirp = [p.id for p in mirp]
+        plan.reliever_hooks = _kept_reliever_hooks(plan, _bullpen_hook_ids(closer, sirp, mirp), reliever_hooks)
         _assign_bullpen_logic(plan, bullpen_logic, bullpen_rules)
         plan.save()
         return _designate(plan, previous)
@@ -1208,7 +1273,7 @@ def save_bullpen(plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=
 def save_plan(
     plan, *, rotation, closer, sirp, mirp, bench, lineup_vs_lhp, lineup_vs_rhp,
     pinch_vs_rhp, pinch_vs_lhp, defensive_replacements,
-    starter_hook=None, bullpen_logic=None, starter_hooks=None, bullpen_rules=None,
+    starter_hook=None, bullpen_logic=None, starter_hooks=None, bullpen_rules=None, reliever_hooks=None,
     pinch_rate=None, defense_rate=None, steal_rate=None, extra_base_rate=None,
 ):
     """
@@ -1241,6 +1306,7 @@ def save_plan(
         plan_errors(plan.team, plan.season, plan.half, **fields)
         + starter_hook_errors(starter_hook)
         + starter_hooks_errors(starter_hooks, [p.id for p in fields["rotation"]])
+        + reliever_hooks_errors(reliever_hooks, _bullpen_hook_ids(fields["closer"], fields["sirp"], fields["mirp"]))
         + bullpen_logic_errors(bullpen_logic)
         + bullpen_rules_errors(bullpen_logic, bullpen_rules)
         + tendency_errors("pinch_rate", pinch_rate)
@@ -1284,6 +1350,9 @@ def save_plan(
         if starter_hook is not None:
             plan.starter_hook = starter_hook
         plan.starter_hooks = _kept_starter_hooks(plan, plan.rotation, starter_hooks)
+        plan.reliever_hooks = _kept_reliever_hooks(
+            plan, _bullpen_hook_ids(fields["closer"], fields["sirp"], fields["mirp"]), reliever_hooks
+        )
         _assign_bullpen_logic(plan, bullpen_logic, bullpen_rules)
         _assign_tendencies(plan, {
             "pinch_rate": pinch_rate,
@@ -1407,6 +1476,7 @@ def fill_plan(
         plan.closer = closer
         plan.sirp = [p.id for p in sirp]
         plan.mirp = [p.id for p in mirp]
+        plan.reliever_hooks = _kept_reliever_hooks(plan, _bullpen_hook_ids(closer, sirp, mirp), None)
         plan.bench = [p.id for p in bench]
         plan.pinch_vs_rhp = [p.id for p in pinch_vs_rhp]
         plan.pinch_vs_lhp = [p.id for p in pinch_vs_lhp]
@@ -1845,6 +1915,15 @@ class PlanBook:
             "sirp": on_roster(self._resolve(plan.sirp)) if plan else [],
             "mirp": on_roster(self._resolve(plan.mirp)) if plan else [],
             "starter_hook": resolved_starter_hook(plan, starter),
+            "reliever_hooks": reliever_hooks_for(plan, [
+                pitcher.id
+                for pitcher in (
+                    ([closer] if closer is not None and closer.id in eligible else [])
+                    + (on_roster(self._resolve(plan.sirp)) if plan else [])
+                    + (on_roster(self._resolve(plan.mirp)) if plan else [])
+                )
+                if pitcher is not None
+            ]),
             "bullpen_logic": plan.bullpen_logic if plan else models.HalfPlan.TRADITIONAL_PEN,
             "bullpen_rules": (plan.bullpen_rules or {}) if plan else {},
             "pinch_rate": plan.pinch_rate if plan else models.HalfPlan.AVERAGE,
@@ -1879,6 +1958,7 @@ class PlanBook:
             "sirp": self._resolve(sirp_ids),
             "mirp": self._resolve(mirp_ids),
             "starter_hook": sheet.get("starter_hook", models.HalfPlan.NORMAL_HOOK),
+            "reliever_hooks": sheet.get("reliever_hooks") or {},
             "bullpen_logic": sheet.get("bullpen_logic", models.HalfPlan.TRADITIONAL_PEN),
             "bullpen_rules": sheet.get("bullpen_rules") or {},
             "pinch_rate": sheet.get("pinch_rate", models.HalfPlan.AVERAGE),
@@ -1926,6 +2006,7 @@ def _frozen_side(side):
         "sirp": [p.id for p in side["sirp"] if p],
         "mirp": [p.id for p in side["mirp"] if p],
         "starter_hook": side["starter_hook"],
+        "reliever_hooks": side.get("reliever_hooks") or {},
         "bullpen_logic": side["bullpen_logic"],
         "bullpen_rules": side.get("bullpen_rules") or {},
         "pinch_rate": side.get("pinch_rate", models.HalfPlan.AVERAGE),

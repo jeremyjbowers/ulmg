@@ -17,6 +17,9 @@
     {% for row in own_starter_hooks %}
     <p class="plan-starter-hook text-sm">{{ row.player.name }}: {{ row.label }} hook</p>
     {% endfor %}
+    {% for row in own_reliever_hooks %}
+    <p class="plan-reliever-hook text-sm">{{ row.player.name }}: {{ row.label }} hook</p>
+    {% endfor %}
     {% if not is_open %}
     <p class="plan-closed text-sm mt-2">{{ closed_message }}</p>
     {% elif can_edit %}

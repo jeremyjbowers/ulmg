@@ -800,7 +800,7 @@ def _register_local_manager_tools(mcp: FastMCP) -> None:
         half: Optional[int] = None,
         starter_hooks: Optional[dict] = None,
     ) -> str:
-        """Club manager tool. Push the rotation onto the schedule. Same as the Game tab Rotation page. rotation is player ids in order. starter_hooks maps a pitcher id to quick, normal, or slow. Needs a read-write key. Only that club's manager or the commissioner can save."""
+        """Club manager tool. Push the rotation onto the schedule. Same as the Game tab Rotation page. rotation is player ids in order. starter_hooks maps a pitcher id to quick, normal, or slow, or to {within, runs, fatigue} to turn on his advanced hook. Needs a read-write key. Only that club's manager or the commissioner can save."""
         if not current_token_allows_write():
             return _dump(_READ_ONLY)
         owner = require_current_owner()
@@ -839,8 +839,9 @@ def _register_local_manager_tools(mcp: FastMCP) -> None:
         closer: Optional[int] = None,
         sirp: Optional[list] = None,
         mirp: Optional[list] = None,
+        reliever_hooks: Optional[dict] = None,
     ) -> str:
-        """Club manager tool. Save the closer, SIRP, and MIRP. Same as the Game tab Bullpen page. Bullpen usage stays on the Computer page. Needs a read-write key. Only that club's manager or the commissioner can save."""
+        """Club manager tool. Save the closer, SIRP, and MIRP. Same as the Game tab Bullpen page. reliever_hooks maps a pitcher id to quick, normal, or slow, or to {within, runs, fatigue} for his advanced hook. Bullpen usage stays on the Computer page. Needs a read-write key. Only that club's manager or the commissioner can save."""
         if not current_token_allows_write():
             return _dump(_READ_ONLY)
         owner = require_current_owner()
@@ -848,7 +849,7 @@ def _register_local_manager_tools(mcp: FastMCP) -> None:
             data = await db_sync(
                 manager_ops.set_bullpen, owner,
                 abbreviation=abbreviation, season=season, half=half,
-                closer=closer, sirp=sirp, mirp=mirp,
+                closer=closer, sirp=sirp, mirp=mirp, reliever_hooks=reliever_hooks,
             )
         except manager_ops.ManagerError as exc:
             return _dump(_manager_error(exc))
@@ -990,6 +991,7 @@ def _register_local_staff_tools(mcp: FastMCP) -> None:
         closer: Optional[int] = None,
         sirp: Optional[list] = None,
         mirp: Optional[list] = None,
+        reliever_hooks: Optional[dict] = None,
     ) -> str:
         """ULMG staff debug tool, not a club-manager tool. Explain why a manager sees this bullpen, including an empty role and why a proposed pen would be refused. Does not change the bullpen. Use only while acting as ULMG staff."""
         owner = require_current_owner()
@@ -997,7 +999,7 @@ def _register_local_staff_tools(mcp: FastMCP) -> None:
             data = await db_sync(
                 staff_ops.explain_bullpen, owner,
                 abbreviation=abbreviation, season=season, half=half,
-                closer=closer, sirp=sirp, mirp=mirp,
+                closer=closer, sirp=sirp, mirp=mirp, reliever_hooks=reliever_hooks,
             )
         except staff_ops.StaffError as exc:
             return _dump(_staff_error(exc))
@@ -1120,7 +1122,7 @@ def _register_remote_manager_tools(mcp: FastMCP) -> None:
         half: Optional[int] = None,
         starter_hooks: Optional[dict] = None,
     ) -> str:
-        """Club manager tool. Push the rotation. Same as the Game tab Rotation page. Needs a read-write key."""
+        """Club manager tool. Push the rotation. Same as the Game tab Rotation page. starter_hooks maps a pitcher id to quick, normal, or slow, or to {within, runs, fatigue} for his advanced hook. Needs a read-write key."""
         body = _manager_body(
             abbreviation=abbreviation, season=season, half=half,
             rotation=rotation, starter_hooks=starter_hooks,
@@ -1146,11 +1148,12 @@ def _register_remote_manager_tools(mcp: FastMCP) -> None:
         closer: Optional[int] = None,
         sirp: Optional[list] = None,
         mirp: Optional[list] = None,
+        reliever_hooks: Optional[dict] = None,
     ) -> str:
-        """Club manager tool. Save the bullpen roles. Same as the Game tab Bullpen page. Needs a read-write key."""
+        """Club manager tool. Save the bullpen roles. Same as the Game tab Bullpen page. reliever_hooks maps a pitcher id to quick, normal, or slow, or to {within, runs, fatigue} for his advanced hook. Needs a read-write key."""
         body = _manager_body(
             abbreviation=abbreviation, season=season, half=half,
-            closer=closer, sirp=sirp, mirp=mirp,
+            closer=closer, sirp=sirp, mirp=mirp, reliever_hooks=reliever_hooks,
         )
         return _dump(_http_json("POST", "/api/mcp/v1/bullpen/", body=body))
 
@@ -1250,11 +1253,12 @@ def _register_remote_staff_tools(mcp: FastMCP) -> None:
         closer: Optional[int] = None,
         sirp: Optional[list] = None,
         mirp: Optional[list] = None,
+        reliever_hooks: Optional[dict] = None,
     ) -> str:
         """ULMG staff debug tool, not a club-manager tool. Explain a bullpen the manager is looking at. Does not change it. Use only while acting as ULMG staff."""
         body = _manager_body(
             abbreviation=abbreviation, season=season, half=half,
-            closer=closer, sirp=sirp, mirp=mirp,
+            closer=closer, sirp=sirp, mirp=mirp, reliever_hooks=reliever_hooks,
         )
         return _dump(_http_json("POST", "/api/mcp/v1/staff/bullpen/", body=body))
 

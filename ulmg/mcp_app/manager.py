@@ -362,18 +362,27 @@ def get_bullpen(owner, abbreviation=None, season=None, half=None):
         "closer": _player(closer),
         "sirp": _listed(plan.sirp if plan is not None else []),
         "mirp": _listed(plan.mirp if plan is not None else []),
+        "reliever_hooks": {
+            str(key): value for key, value in ((plan.reliever_hooks or {}) if plan is not None else {}).items()
+        },
     }
 
 
-def set_bullpen(owner, *, abbreviation=None, season=None, half=None, closer=None, sirp=None, mirp=None):
-    """Save the three bullpen roles. Usage stays on the computer manager, as on the Bullpen page."""
+def set_bullpen(
+    owner, *, abbreviation=None, season=None, half=None, closer=None, sirp=None, mirp=None, reliever_hooks=None,
+):
+    """Save the three bullpen roles and each reliever's hook. Usage stays on the computer manager."""
     team, season, half = _scope(owner, abbreviation, season, half)
     _editor(owner, team, _BULLPEN_DENIED)
     closer_player, sirp_players, mirp_players = _arms(closer, sirp, mirp)
     plan = _plan(team, season, half)
     try:
         warnings = plans.save_bullpen(
-            plan, closer=closer_player, sirp=sirp_players, mirp=mirp_players,
+            plan,
+            closer=closer_player,
+            sirp=sirp_players,
+            mirp=mirp_players,
+            reliever_hooks=reliever_hooks,
         )
     except plans.PlanError as error:
         _raise_plan(error)

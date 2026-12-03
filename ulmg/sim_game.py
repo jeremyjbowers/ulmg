@@ -1030,13 +1030,66 @@ def bring_in_reliever(play, side, role, choice, text, payload):
     bring_in(play, side, choice.player, computer=True)
 
 
+def _mound_hook(play, side, pitcher):
+    """The hook for whoever is on the mound. A reliever with none uses normal."""
+    sheet = play.sheet_side(side)
+    if play.is_starter(side, pitcher):
+        return sheet.get("starter_hook", models.HalfPlan.NORMAL_HOOK)
+    return computer_manager.hook_choice((sheet.get("reliever_hooks") or {}).get(str(pitcher.id)))
+
+
+def _apply_hook(play, side, pitcher, hook, role, groups, problem):
+    """
+    Pull this pitcher for his hook. None when the hook leaves him in.
+    True when a reliever came in. False when the hook wanted him out and nobody was available.
+    """
+    pid = current_pitcher_id(play.state)
+    fatigue = play.state[side].get("fatigue", {}).get(pid, {})
+    batting = batting_side(play.state)
+    lead = play.state["score"][side] - play.state["score"][batting]
+    runners = sum(1 for base in ("first", "second", "third") if play.state["bases"].get(base))
+    reason = computer_manager.hook_reason(hook, fatigue, lead=lead, runners=runners)
+    if reason is None:
+        return None
+    name = computer_manager.hook_name(hook)
+    payload = {
+        "need": "hook",
+        "hook": name,
+        "pitcher": pitcher.id,
+        "fatigue": dict(fatigue),
+        "lead": lead,
+        "runners": runners,
+    }
+    if name == computer_manager.ADVANCED_HOOK:
+        payload["advanced"] = computer_manager.advanced_settings(hook)
+    text = f"Its {name} hook pulls {pitcher.name}: {reason}"
+    choice = planned_reliever(play, side, computer_manager.reliever, role, groups, problem)
+    if choice.player is None:
+        stayed = any(
+            e.kind == Event.DECISION and e.payload.get("need") == "hook" and e.payload.get("pitcher") == pitcher.id
+            for e in play.events
+        )
+        if not stayed:
+            decision(
+                play,
+                side,
+                f"{side_label(play.game, side)} computer: {text} No reliever is available, so {pitcher.name} "
+                f"stays in. {skipped_text(choice.skipped)}",
+                dict(payload, role=role, chose=None, skipped=[[p.id, r] for p, r in choice.skipped]),
+            )
+        return False
+    bring_in_reliever(play, side, role, choice, text, payload)
+    return True
+
+
 def computer_pitching_change(play):
     """
-    A change the computer makes when nothing forces one: its starter's hook,
-    or a reliever giving way. At the start of a half inning, a reliever whose
+    A change the computer makes when nothing forces one: the pitcher's hook,
+    or a reliever giving way. Starters and relievers use the same hooks.
+    At the start of a half inning, a reliever whose
     role no longer applies gives way to an available arm of the role that
     does. A multi-inning reliever finishes his own outing instead, until the
-    closer is called.     A single-inning reliever also comes out when his outing
+    closer is called. A single-inning reliever also comes out when his outing
     is over: 1.2 innings, including the start of the next half inning, and
     not two. Returns whether it made one.
     """
@@ -1051,31 +1104,11 @@ def computer_pitching_change(play):
     def problem(p):
         return play.pitcher_problem(side, p)
 
+    changed = _apply_hook(play, side, pitcher, _mound_hook(play, side, pitcher), role, groups, problem)
+    if changed is not None:
+        return changed
     if play.is_starter(side, pitcher):
-        hook = play.sheet_side(side).get("starter_hook", models.HalfPlan.NORMAL_HOOK)
-        fatigue = play.state[side].get("fatigue", {}).get(pid, {})
-        reason = computer_manager.hook_reason(hook, fatigue)
-        if reason is None:
-            return False
-        payload = {"need": "hook", "hook": hook, "pitcher": pitcher.id, "fatigue": dict(fatigue)}
-        text = f"Its {hook} hook pulls {pitcher.name}: {reason}"
-        choice = planned_reliever(play, side, computer_manager.reliever, role, groups, problem)
-        if choice.player is None:
-            stayed = any(
-                e.kind == Event.DECISION and e.payload.get("need") == "hook" and e.payload.get("pitcher") == pitcher.id
-                for e in play.events
-            )
-            if not stayed:
-                decision(
-                    play,
-                    side,
-                    f"{side_label(play.game, side)} computer: {text} No reliever is available, so {pitcher.name} "
-                    f"stays in. {skipped_text(choice.skipped)}",
-                    dict(payload, role=role, chose=None, skipped=[[p.id, r] for p, r in choice.skipped]),
-                )
-            return False
-        bring_in_reliever(play, side, role, choice, text, payload)
-        return True
+        return False
 
     current = play.group_of(side, pitcher)
     inning_unfinished = not play.at_half_inning_start()

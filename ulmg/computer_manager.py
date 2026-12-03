@@ -221,12 +221,32 @@ HOOK_CEILING_SHARE = {"quick": 0.85, "normal": 0.95, "slow": 1.00}
 HOOK_RUNS = {"quick": 4, "normal": 5, "slow": 6}
 DEFAULT_HOOK = "normal"
 
+# Opt-in, per pitcher. Quick, normal and slow ignore the score.
+# While the lead or deficit is within `within` runs, pull at `runs` (a man on
+# base counts as half a run) or at `fatigue` percent of his fatigue ceiling.
+# Outside that window he wears it. The engine's fatigue line and his per-game
+# limit still take him out.
+ADVANCED_HOOK = "advanced"
+ADVANCED_WITHIN = (0, 9)
+ADVANCED_RUNS = (1, 9)
+ADVANCED_FATIGUE = (1, 100)
+ADVANCED_HOOK_DEFAULTS = {"within": 1, "runs": 3, "fatigue": 80}
+ADVANCED_HOOK_ERROR = (
+    "An advanced hook needs a score within 0 to 9 runs, "
+    "runs allowed from 1 to 9, and a fatigue percent from 1 to 100."
+)
+ADVANCED_HOOK_NOTE = (
+    "On only for this pitcher. While the score is close, pull at the runs number "
+    "or the fatigue percent. A bigger lead or deficit leaves him in until the "
+    "engine's fatigue line or his per-game limit."
+)
+
 
 def hook_blurb(hook):
-    """What a manager sees on the rotation button: when this hook pulls the starter."""
+    """What a manager sees on the hook button: when this hook pulls the pitcher."""
     share = HOOK_CEILING_SHARE[hook]
     runs = HOOK_RUNS[hook]
-    return f"Pulls the starter at {share:.0%} of his fatigue ceiling or {runs} runs allowed."
+    return f"Pulls the pitcher at {share:.0%} of his fatigue ceiling or {runs} runs allowed."
 
 
 @dataclass
@@ -728,24 +748,130 @@ def reliever_stays(group, role, game_outs_left):
     return group == MIRP and role != CLOSER and game_outs_left > 0
 
 
-def hook_reason(hook, fatigue):
+def _whole_number(value):
+    """An int, or the int in a numeric string. Anything else, including a bool, is None."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().lstrip("-").isdigit():
+        return int(value.strip())
+    return None
+
+
+def advanced_settings(hook):
+    """The advanced hook's within, runs and fatigue, or None when hook is not a valid one."""
+    if not isinstance(hook, dict):
+        return None
+    within = _whole_number(hook.get("within"))
+    runs = _whole_number(hook.get("runs"))
+    fatigue = _whole_number(hook.get("fatigue"))
+    if within is None or runs is None or fatigue is None:
+        return None
+    low_within, high_within = ADVANCED_WITHIN
+    low_runs, high_runs = ADVANCED_RUNS
+    low_fatigue, high_fatigue = ADVANCED_FATIGUE
+    if not (
+        low_within <= within <= high_within
+        and low_runs <= runs <= high_runs
+        and low_fatigue <= fatigue <= high_fatigue
+    ):
+        return None
+    return {"within": within, "runs": runs, "fatigue": fatigue}
+
+
+def _score_window(within):
+    if within == 0:
+        return "the score is tied"
+    if within == 1:
+        return "the score is within 1 run"
+    return f"the score is within {within} runs"
+
+
+def _men_on_base(runners):
+    try:
+        men = int(runners or 0)
+    except (TypeError, ValueError):
+        return 0
+    return men if men > 0 else 0
+
+
+def _game_is_close(within, lead):
+    """True while the lead or deficit is within the window. No score yet counts as close."""
+    if lead is None:
+        return True
+    try:
+        margin = abs(int(lead))
+    except (TypeError, ValueError):
+        return True
+    return margin <= within
+
+
+def _advanced_reason(settings, fatigue, lead, runners):
+    if not _game_is_close(settings["within"], lead):
+        return None
+    runs = fatigue.get("runs_allowed", 0) or 0
+    men = _men_on_base(runners)
+    if runs + 0.5 * men >= settings["runs"]:
+        traffic = ""
+        if men:
+            noun = "man" if men == 1 else "men"
+            traffic = f", with {men} {noun} on base counting as half a run each"
+        return (
+            f"{_score_window(settings['within'])}, he has allowed {runs} runs{traffic}, "
+            f"and this hook pulls at {settings['runs']}."
+        )
+    share = settings["fatigue"] / 100
+    ceiling = fatigue.get("ceiling") or 0
+    effort = fatigue.get("effort", 0)
+    if ceiling > 0 and effort >= share * ceiling:
+        return (
+            f"{_score_window(settings['within'])}, he has spent {effort / ceiling:.0%} of his fatigue ceiling, "
+            f"and this hook pulls at {settings['fatigue']}%."
+        )
+    return None
+
+
+def hook_name(hook):
+    """quick, normal, slow, or advanced. An unknown hook reads as normal."""
+    if advanced_settings(hook) is not None:
+        return ADVANCED_HOOK
+    return hook if isinstance(hook, str) and hook in HOOK_RUNS else DEFAULT_HOOK
+
+
+def hook_choice(choice):
+    """The hook a pitcher uses. An advanced dict stays its three numbers. Anything else unusable is normal."""
+    settings = advanced_settings(choice)
+    if settings is not None:
+        return settings
+    if isinstance(choice, str) and choice in HOOK_RUNS:
+        return choice
+    return DEFAULT_HOOK
+
+
+def hook_reason(hook, fatigue, lead=None, runners=0):
     """
-    Why the starter's hook pulls him now, or None. fatigue is the engine's
+    Why this pitcher's hook pulls him now, or None. fatigue is the engine's
     state for him: effort against his drawn ceiling, and the runs scored
-    while he pitched. The engine's own fatigue line and his per-game limit
-    take him out without asking this.
+    while he pitched. lead is his team's run margin, positive when they lead.
+    runners is how many men are on base. An advanced hook uses both, and only
+    while the game is close. Quick, normal and slow ignore them. The engine's
+    own fatigue line and his per-game limit take him out without asking this.
     """
-    hook = hook if hook in HOOK_RUNS else DEFAULT_HOOK
+    settings = advanced_settings(hook)
+    if settings is not None:
+        return _advanced_reason(settings, fatigue, lead, runners)
+    hook = hook if isinstance(hook, str) and hook in HOOK_RUNS else DEFAULT_HOOK
     runs = fatigue.get("runs_allowed", 0)
     if runs >= HOOK_RUNS[hook]:
-        return f"he has allowed {runs} runs, and a {hook} hook pulls a starter at {HOOK_RUNS[hook]}."
+        return f"he has allowed {runs} runs, and a {hook} hook pulls him at {HOOK_RUNS[hook]}."
     share = HOOK_CEILING_SHARE[hook]
     ceiling = fatigue.get("ceiling") or 0
     effort = fatigue.get("effort", 0)
     if ceiling > 0 and effort >= share * ceiling:
         return (
             f"he has spent {effort / ceiling:.0%} of his fatigue ceiling, "
-            f"and a {hook} hook pulls a starter at {share:.0%}."
+            f"and a {hook} hook pulls him at {share:.0%}."
         )
     return None
 

@@ -151,13 +151,15 @@ def explain_rotation(
     return payload
 
 
-def explain_bullpen(owner, *, abbreviation=None, season=None, half=None, closer=None, sirp=None, mirp=None):
+def explain_bullpen(
+    owner, *, abbreviation=None, season=None, half=None, closer=None, sirp=None, mirp=None, reliever_hooks=None,
+):
     """Why the Bullpen page shows these roles, and why a proposed pen would be refused."""
     team, season, half, payload = _base(owner, abbreviation, season, half, "bullpen")
     payload["bullpen"] = manager_ops.get_bullpen(
         owner, abbreviation=team.abbreviation, season=season, half=half,
     )
-    if closer is None and sirp is None and mirp is None:
+    if closer is None and sirp is None and mirp is None and reliever_hooks is None:
         return payload
     try:
         closer_player, sirp_players, mirp_players = manager_ops._arms(closer, sirp, mirp)
@@ -167,7 +169,11 @@ def explain_bullpen(owner, *, abbreviation=None, season=None, half=None, closer=
     plan = plans.find_plan(team, season, half) or models.HalfPlan(team=team, season=season, half=half)
     payload["proposal_problems"] = _dry_plan(
         lambda: plans.save_bullpen(
-            plan, closer=closer_player, sirp=sirp_players, mirp=mirp_players,
+            plan,
+            closer=closer_player,
+            sirp=sirp_players,
+            mirp=mirp_players,
+            reliever_hooks=reliever_hooks,
         )
     )
     return payload
