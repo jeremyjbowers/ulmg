@@ -1,4 +1,4 @@
-# ABOUTME: Tests the computer manager in real sim games: bullpen roles, the starter hook, and steal calls, home and away.
+# ABOUTME: Tests the computer manager in real sim games: bullpen roles, starter and reliever hooks, and steal calls, home and away.
 # ABOUTME: Plays against the real engine with hitters who can only strike out, homer or single, so each situation is certain.
 
 import random
@@ -481,12 +481,104 @@ class StarterHookTestCase(ComputerGameTestCase):
         self.assertFalse(changes(log, HOME))
         self.assertFalse(gf.events(log, Event.DECISION))
 
+    def test_an_advanced_hook_pulls_at_its_runs_while_the_game_is_close(self):
+        self.file_hook({"within": 5, "runs": 2, "fatigue": 100})
+        self.tireless(self.home.starters[0])
+        gf.set_rates(self.road.hitters, gf.STRIKEOUT_RATES)
+        gf.set_rates(self.road.hitters[:3], gf.HOME_RUN_RATES)
+        log = self.open()
+        change = self.until_changes(log, HOME, 1)[0]
+        self.assertEqual(self.play(log).state["score"]["away"], 2)
+        decision = decision_before(log, change)
+        self.assertEqual(decision.payload["need"], "hook")
+        self.assertEqual(decision.payload["hook"], "advanced")
+        self.assertEqual(decision.payload["pitcher"], self.home.starters[0].id)
+        self.assertIn("within 5", decision.text)
+
+    def test_an_advanced_hook_wears_runs_once_the_game_is_no_longer_tied(self):
+        self.file_hook({"within": 0, "runs": 1, "fatigue": 100})
+        self.tireless(self.home.starters[0])
+        gf.set_rates(self.road.hitters[:4], gf.HOME_RUN_RATES)
+        log = self.open()
+        self.step_until(log, lambda play: play.state["score"]["away"] >= 4)
+        self.assertEqual(self.play(log).state[HOME]["pitcher_slot"], str(self.home.starters[0].id))
+        self.assertFalse([event for event in gf.events(log, Event.DECISION) if event.payload.get("need") == "hook"])
+
+    def test_an_advanced_hook_pulls_at_its_fatigue_percent_in_a_close_game(self):
+        self.file_hook({"within": 1, "runs": 9, "fatigue": 80})
+        starter = str(self.home.starters[0].id)
+        log = self.open()
+        play = self.step_until(
+            log, lambda p: any(e.kind == Event.PITCHING_CHANGE and e.side == HOME for e in p.events)
+        )
+        fatigue = play.state[HOME]["fatigue"][starter]
+        self.assertGreaterEqual(fatigue["effort"] / fatigue["ceiling"], 0.80)
+        self.assertLess(fatigue["effort"], fatigue["ceiling"])
+        decision = decision_before(log, changes(log, HOME)[0])
+        self.assertEqual(decision.payload["hook"], "advanced")
+        self.assertIn("fatigue ceiling", decision.text)
+
+    def test_an_advanced_hook_wears_fatigue_in_a_blowout_until_the_engine_line(self):
+        self.file_hook({"within": 0, "runs": 1, "fatigue": 50})
+        # A short ceiling, so the engine's line arrives during the game even when a blowout makes each pitch cheaper.
+        short = dict(gf.STARTER_FATIGUE, season_pitches_per_appearance=30.0, career_pitches_per_appearance=30.0)
+        models.Card.objects.filter(player=self.home.starters[0]).update(fatigue=short)
+        gf.set_rates([self.road.hitters[0]], gf.HOME_RUN_RATES)
+        log = self.open()
+        change = self.until_changes(log, HOME, 1)[0]
+        fatigue = self.play(log).state[HOME]["fatigue"][str(self.home.starters[0].id)]
+        self.assertGreaterEqual(fatigue["effort"], fatigue["ceiling"])
+        decision = decision_before(log, change)
+        self.assertEqual(decision.payload["need"], sim_game.PITCHER_NEED)
+        self.assertIn("mound is empty", decision.text)
+
     def reset_game(self):
         models.GameLog.objects.all().delete()
         models.UsageAppearance.objects.all().delete()
         models.UsageCounter.objects.all().delete()
         models.ScheduleGame.objects.filter(pk=self.game.pk).update(opened_at=None, opening_sheet=None)
         self.next_seed = gf.seeds()
+
+
+class RelieverHookTestCase(ComputerGameTestCase):
+    def file_pen(self, hook):
+        swingman = self.home.swingman
+        self.home.file(half=1, reliever_hooks={str(swingman.id): hook})
+        gf.counter(self.home.starters[0], start_limit_outs=3)
+        gf.counter(swingman, relief_limit_outs=NO_LIMIT_OUTS)
+        self.tireless(self.home.starters[0], swingman, *self.home.relievers)
+        gf.set_rates(self.road.hitters[:3], gf.STRIKEOUT_RATES)
+        gf.set_rates(self.road.hitters[3:], gf.HOME_RUN_RATES)
+
+    def test_a_quick_hook_pulls_a_reliever_at_four_runs(self):
+        self.file_pen("quick")
+        log = self.open()
+        first, second = self.until_changes(log, HOME, 2)
+        self.assertIn("limit", decision_before(log, first).text)
+        decision = decision_before(log, second)
+        self.assertEqual(decision.payload["need"], "hook")
+        self.assertEqual(decision.payload["hook"], "quick")
+        self.assertEqual(decision.payload["pitcher"], self.home.swingman.id)
+        self.assertEqual(self.play(log).state["score"]["away"], 4)
+
+    def test_an_advanced_hook_wears_a_lopsided_game(self):
+        self.file_pen({"within": 0, "runs": 1, "fatigue": 100})
+        log = self.open()
+        self.until_changes(log, HOME, 1)
+        self.step_until(log, lambda play: play.state["score"]["away"] >= 4)
+        self.assertEqual(self.play(log).state[HOME]["pitcher_slot"], str(self.home.swingman.id))
+        self.assertFalse([event for event in gf.events(log, Event.DECISION) if event.payload.get("need") == "hook"])
+
+    def test_an_advanced_hook_pulls_a_reliever_sooner_in_a_close_game(self):
+        self.file_pen({"within": 5, "runs": 2, "fatigue": 100})
+        log = self.open()
+        _first, second = self.until_changes(log, HOME, 2)
+        decision = decision_before(log, second)
+        self.assertEqual(decision.payload["need"], "hook")
+        self.assertEqual(decision.payload["hook"], "advanced")
+        self.assertEqual(decision.payload["pitcher"], self.home.swingman.id)
+        self.assertEqual(self.play(log).state["score"]["away"], 2)
+        self.assertEqual(decision.payload["advanced"], {"within": 5, "runs": 2, "fatigue": 100})
 
 
 class StealTestCase(ComputerGameTestCase):

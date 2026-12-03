@@ -95,9 +95,9 @@ def order_group(body, name):
 HOOK_ON = "bg-gray-800 text-white"
 HOOK_BUTTON = "border border-gray-400 px-1 leading-none"
 HOOK_NOTES = {
-    "quick": "Pulls the starter at 85% of his fatigue ceiling or 4 runs allowed.",
-    "normal": "Pulls the starter at 95% of his fatigue ceiling or 5 runs allowed.",
-    "slow": "Pulls the starter at 100% of his fatigue ceiling or 6 runs allowed.",
+    "quick": "Pulls the pitcher at 85% of his fatigue ceiling or 4 runs allowed.",
+    "normal": "Pulls the pitcher at 95% of his fatigue ceiling or 5 runs allowed.",
+    "slow": "Pulls the pitcher at 100% of his fatigue ceiling or 6 runs allowed.",
 }
 
 
@@ -710,15 +710,15 @@ class EditPlanTestCase(PlanViewsTestCase):
         self.assertIn('name="hook_2" value="normal"', stored_default)
         self.assertIn(hook_button("normal", "Normal", True), stored_default)
         self.assertIn(
-            'title="Pulls the starter at 85% of his fatigue ceiling or 4 runs allowed."',
+            'title="Pulls the pitcher at 85% of his fatigue ceiling or 4 runs allowed."',
             page,
         )
         self.assertIn(
-            'title="Pulls the starter at 95% of his fatigue ceiling or 5 runs allowed."',
+            'title="Pulls the pitcher at 95% of his fatigue ceiling or 5 runs allowed."',
             page,
         )
         self.assertIn(
-            'title="Pulls the starter at 100% of his fatigue ceiling or 6 runs allowed."',
+            'title="Pulls the pitcher at 100% of his fatigue ceiling or 6 runs allowed."',
             page,
         )
         response = client.post(
@@ -798,6 +798,107 @@ class EditPlanTestCase(PlanViewsTestCase):
         self.assertIn("Starter hook: Normal", body)
         self.assertIn(f"{first.name}: Quick hook", body)
         self.assertNotIn(f"{second.name}:", body)
+
+    def test_the_owner_sets_an_advanced_hook_on_one_starter(self):
+        self.roster.file()
+        first = self.roster.starters[0]
+        client = self.as_user(self.owner)
+        page = client.get(ROTATION_URL).content.decode()
+        chosen = slot_html(page, 1)
+        self.assertIn(">Advanced<", chosen)
+        self.assertIn("Score within this many runs, either way.", chosen)
+        self.assertIn('name="hook_within_1"', chosen)
+        response = client.post(
+            ROTATION_URL,
+            {
+                "rotation": [p.id for p in self.roster.starters],
+                "hook_1": "advanced",
+                "hook_within_1": "1",
+                "hook_runs_1": "3",
+                "hook_fatigue_1": "80",
+            },
+            follow=True,
+        )
+        self.assertRedirects(response, SCHEDULE_URL)
+        plan = self.saved_plan()
+        self.assertEqual(plan.starter_hooks[str(first.id)], {"within": 1, "runs": 3, "fatigue": 80})
+        saved = slot_html(client.get(ROTATION_URL).content.decode(), 1)
+        self.assertIn('name="hook_1" value="advanced"', saved)
+        self.assertIn('name="hook_within_1"', saved)
+        self.assertIn('value="1"', saved)
+        self.assertIn('value="3"', saved)
+        self.assertIn('value="80"', saved)
+        summary = client.get(PLAN_URL).content.decode()
+        self.assertIn(f"{first.name}: Advanced (within 1, 3 runs, 80% fatigue) hook", summary)
+        refused = client.post(
+            ROTATION_URL,
+            {
+                "rotation": [p.id for p in self.roster.starters],
+                "hook_1": "advanced",
+                "hook_within_1": "nope",
+                "hook_runs_1": "3",
+                "hook_fatigue_1": "80",
+            },
+        )
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn(computer_manager.ADVANCED_HOOK_ERROR, refused.content.decode())
+        self.assertEqual(self.saved_plan().starter_hooks[str(first.id)], {"within": 1, "runs": 3, "fatigue": 80})
+
+    def test_the_owner_sets_an_advanced_hook_on_a_reliever(self):
+        self.roster.file()
+        pen = self.roster.relievers[1]
+        closer = self.roster.relievers[0]
+        client = self.as_user(self.owner)
+        page = client.get(BULLPEN_URL).content.decode()
+        self.assertIn(">Advanced<", page)
+        self.assertIn("Each reliever starts on a normal hook.", page)
+        self.assertIn("Score within this many runs, either way.", page)
+        self.assertIn('name="hook_sirp_1" value="normal"', page)
+        response = client.post(
+            BULLPEN_URL,
+            {
+                "closer": closer.id,
+                "sirp": [pen.id],
+                "mirp": [self.roster.swingman.id],
+                "hook_closer_1": "quick",
+                "hook_sirp_1": "advanced",
+                "hook_within_sirp_1": "1",
+                "hook_runs_sirp_1": "2",
+                "hook_fatigue_sirp_1": "70",
+                "hook_mirp_1": "normal",
+            },
+            follow=True,
+        )
+        self.assertRedirects(response, BULLPEN_URL)
+        plan = self.saved_plan()
+        self.assertEqual(plan.reliever_hooks[str(pen.id)], {"within": 1, "runs": 2, "fatigue": 70})
+        self.assertEqual(plan.reliever_hooks[str(closer.id)], models.HalfPlan.QUICK_HOOK)
+        self.assertNotIn(str(self.roster.swingman.id), plan.reliever_hooks)
+        saved = client.get(BULLPEN_URL).content.decode()
+        self.assertIn('name="hook_sirp_1" value="advanced"', saved)
+        self.assertIn('name="hook_within_sirp_1"', saved)
+        self.assertIn('value="70"', saved)
+        summary = client.get(PLAN_URL).content.decode()
+        self.assertIn(f"{pen.name}: Advanced (within 1, 2 runs, 70% fatigue) hook", summary)
+        self.assertIn(f"{closer.name}: Quick hook", summary)
+        self.assertNotIn(f"{self.roster.swingman.name}:", summary)
+        refused = client.post(
+            BULLPEN_URL,
+            {
+                "closer": closer.id,
+                "sirp": [pen.id],
+                "mirp": [self.roster.swingman.id],
+                "hook_sirp_1": "advanced",
+                "hook_within_sirp_1": "nope",
+                "hook_runs_sirp_1": "2",
+                "hook_fatigue_sirp_1": "70",
+            },
+        )
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn(computer_manager.ADVANCED_HOOK_ERROR, refused.content.decode())
+        self.assertIn('value="nope"', refused.content.decode())
+        plan.refresh_from_db()
+        self.assertEqual(plan.reliever_hooks[str(pen.id)], {"within": 1, "runs": 2, "fatigue": 70})
 
     def test_an_unknown_hook_for_one_starter_is_refused(self):
         first = self.roster.starters[0]

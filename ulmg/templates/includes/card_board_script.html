@@ -175,6 +175,56 @@
         return input ? input.value : "";
     }
 
+    function advancedDefaults() {
+        return { within: "1", runs: "3", fatigue: "80" };
+    }
+
+    function readAdvanced(slot) {
+        var box = hookBox(slot);
+        var values = {};
+        if (!box) return values;
+        box.querySelectorAll("[data-hook-setting]").forEach(function (input) {
+            values[input.dataset.hookSetting] = input.value;
+        });
+        return values;
+    }
+
+    function writeAdvanced(slot, values) {
+        var box = hookBox(slot);
+        if (!box) return;
+        var defaults = advancedDefaults();
+        box.querySelectorAll("[data-hook-setting]").forEach(function (input) {
+            var key = input.dataset.hookSetting;
+            var next = values && values[key];
+            input.value = next || defaults[key] || "";
+        });
+    }
+
+    function showPitcherHook(slot) {
+        var box = hookBox(slot);
+        if (!box) return;
+        var row = box.querySelector("[data-advanced-hook]");
+        if (!row) return;
+        row.classList.toggle("hidden", hookValue(slot) !== "advanced");
+    }
+
+    function carriedHook(slot) {
+        var carried = { hook: hookValue(slot) };
+        if (carried.hook === "advanced") {
+            var numbers = readAdvanced(slot);
+            carried.within = numbers.within;
+            carried.runs = numbers.runs;
+            carried.fatigue = numbers.fatigue;
+        }
+        return carried;
+    }
+
+    function applyCarriedHook(slot, carried) {
+        if (carried && carried.hook === "advanced") writeAdvanced(slot, carried);
+        else writeAdvanced(slot, null);
+        setHook(slot, carried ? carried.hook : "");
+    }
+
     function setHook(slot, value) {
         var box = hookBox(slot);
         if (!box) return;
@@ -192,6 +242,7 @@
         });
         var input = box.querySelector(".hook-value");
         if (input) input.value = wanted;
+        showPitcherHook(slot);
     }
 
     function addOrderSlot(button) {
@@ -226,6 +277,7 @@
         if (input) input.value = "";
         var box = slot.querySelector("[data-position-buttons]");
         if (box && box.dataset.all) renderPositions(slot, box.dataset.all.split(","));
+        writeAdvanced(slot, null);
         setHook(slot, "");
         showHook(slot);
     }
@@ -291,12 +343,12 @@
         }
         var carried = null;
         var here = slot.querySelector(".player-id");
-        if (here && here.value === card.dataset.player) carried = hookValue(slot);
+        if (here && here.value === card.dataset.player) carried = carriedHook(slot);
         if (board && (board.hasAttribute("data-lineup") || board.hasAttribute("data-rotation") || board.hasAttribute("data-bullpen"))) {
             board.querySelectorAll(".lineup-slot, .rotation-slot").forEach(function (other) {
                 var input = other.querySelector(".player-id");
                 if (other !== slot && input && input.value === card.dataset.player) {
-                    if (carried === null) carried = hookValue(other);
+                    if (carried === null) carried = carriedHook(other);
                     clearSlot(other);
                 }
             });
@@ -309,7 +361,7 @@
         if (input) input.value = card.dataset.player;
         var codes = positionCodes(card);
         if (codes) renderPositions(slot, codes, emergencyCodes(card));
-        if (hookBox(slot)) setHook(slot, carried || "");
+        if (hookBox(slot)) applyCarriedHook(slot, carried);
         showHook(slot);
         refreshStartCards();
         markDayLineup(slot);

@@ -351,20 +351,59 @@ def _padded_slots(ids, cards, season, count, kind="p"):
 
 
 def _shown_hook(value):
-    """The hook button a pitcher shows. A missing hook, or default, is normal."""
+    """The hook button a pitcher shows. A missing hook, or default, is normal. A settings dict is advanced."""
+    if isinstance(value, dict):
+        return computer_manager.ADVANCED_HOOK
     allowed = {hook for hook, _ in models.HalfPlan.STARTER_HOOK_CHOICES}
     if value in allowed:
         return value
     return models.HalfPlan.NORMAL_HOOK
 
 
+def _hook_numbers(value):
+    """The three advanced numbers to show. A simple hook shows the defaults, unused until he turns it on."""
+    defaults = computer_manager.ADVANCED_HOOK_DEFAULTS
+    if isinstance(value, dict):
+        return {
+            "within": value.get("within", defaults["within"]),
+            "runs": value.get("runs", defaults["runs"]),
+            "fatigue": value.get("fatigue", defaults["fatigue"]),
+        }
+    return dict(defaults)
+
+
+def _annotate_hooks(slots, hooks, key_for):
+    """Put each slot's hook, its three advanced numbers, and the posted field key on the slot."""
+    hooks = hooks or {}
+    for index, slot in enumerate(slots, start=1):
+        player_id = slot["player_id"]
+        raw = hooks.get(str(player_id)) if player_id else None
+        slot["hook"] = _shown_hook(raw) if player_id else ""
+        slot.update(_hook_numbers(raw))
+        slot["hook_key"] = key_for(index)
+    return slots
+
+
 def _rotation_slots(ids, cards, season, hooks=None):
     slots = _padded_slots(list(ids)[:ROTATION_SLOTS], cards, season, ROTATION_SLOTS)
-    hooks = hooks or {}
-    for slot in slots:
-        player_id = slot["player_id"]
-        slot["hook"] = _shown_hook(hooks.get(str(player_id))) if player_id else ""
-    return slots
+    return _annotate_hooks(slots, hooks, lambda index: index)
+
+
+def _pitcher_hook_choices():
+    return [
+        {
+            "value": value,
+            "label": label,
+            "note": computer_manager.hook_blurb(value),
+        }
+        for value, label in models.HalfPlan.STARTER_HOOK_CHOICES
+    ] + [
+        {
+            "value": computer_manager.ADVANCED_HOOK,
+            "label": "Advanced",
+            "note": computer_manager.ADVANCED_HOOK_NOTE,
+        }
+    ]
 
 
 def _posted_starter_hooks(post):
@@ -381,22 +420,39 @@ def _posted_starter_hooks(post):
         if player_id is None:
             continue
         choice = post.get(f"hook_{index}") or ""
-        if choice:
+        if choice == computer_manager.ADVANCED_HOOK:
+            hooks[str(player_id)] = {
+                "within": post.get(f"hook_within_{index}", ""),
+                "runs": post.get(f"hook_runs_{index}", ""),
+                "fatigue": post.get(f"hook_fatigue_{index}", ""),
+            }
+        elif choice:
             hooks[str(player_id)] = choice
     return hooks
 
 
-def _own_starter_hooks(plan):
-    """Starters whose own hook is not normal, in rotation order."""
+def _hook_summary(choice):
+    """The words after a pitcher's name when his hook is not normal."""
+    cleaned = computer_manager.advanced_settings(choice)
+    if cleaned:
+        return (
+            f"Advanced (within {cleaned['within']}, "
+            f"{cleaned['runs']} runs, {cleaned['fatigue']}% fatigue)"
+        )
+    if choice in (models.HalfPlan.QUICK_HOOK, models.HalfPlan.SLOW_HOOK):
+        return dict(models.HalfPlan.STARTER_HOOK_CHOICES).get(choice, choice)
+    return None
+
+
+def _named_hooks(plan, player_ids, stored):
+    """Pitchers in this order whose hook is not normal."""
     if plan is None:
         return []
-    stored = plan.starter_hooks or {}
-    labels = dict(models.HalfPlan.STARTER_HOOK_CHOICES)
     chosen = []
-    for player_id in plan.rotation or []:
-        choice = stored.get(str(player_id))
-        if choice in (models.HalfPlan.QUICK_HOOK, models.HalfPlan.SLOW_HOOK):
-            chosen.append((player_id, labels.get(choice, choice)))
+    for player_id in player_ids:
+        label = _hook_summary((stored or {}).get(str(player_id)))
+        if label:
+            chosen.append((player_id, label))
     if not chosen:
         return []
     players = models.Player.objects.in_bulk([player_id for player_id, _ in chosen])
@@ -405,6 +461,47 @@ def _own_starter_hooks(plan):
         for player_id, label in chosen
         if player_id in players
     ]
+
+
+def _own_starter_hooks(plan):
+    """Starters whose own hook is not normal, in rotation order."""
+    if plan is None:
+        return []
+    return _named_hooks(plan, plan.rotation or [], plan.starter_hooks)
+
+
+def _own_reliever_hooks(plan):
+    """Relievers whose own hook is not normal: closer, then single-inning, then multi-inning."""
+    if plan is None:
+        return []
+    ids = ([plan.closer_id] if plan.closer_id else []) + list(plan.sirp or []) + list(plan.mirp or [])
+    return _named_hooks(plan, ids, plan.reliever_hooks)
+
+
+def _posted_reliever_hooks(post):
+    """
+    Reliever hooks posted with the bullpen, or None when that form has no
+    hook fields. The field key is the role and the slot, such as sirp_1.
+    """
+    if not any(key.startswith("hook_") for key in post):
+        return None
+    hooks = {}
+    for name, _, _, _ in BULLPEN_GROUPS:
+        for index, value in enumerate(post.getlist(name), start=1):
+            player_id = _int_or_none(value)
+            if player_id is None:
+                continue
+            key = f"{name}_{index}"
+            choice = post.get(f"hook_{key}") or ""
+            if choice == computer_manager.ADVANCED_HOOK:
+                hooks[str(player_id)] = {
+                    "within": post.get(f"hook_within_{key}", ""),
+                    "runs": post.get(f"hook_runs_{key}", ""),
+                    "fatigue": post.get(f"hook_fatigue_{key}", ""),
+                }
+            elif choice:
+                hooks[str(player_id)] = choice
+    return hooks
 
 
 def _posted_ids(post, name):
@@ -561,6 +658,7 @@ def team_plan(request, abbreviation, half, season=None):
     plan = plans.find_plan(team, season, half)
     context["plan"] = plan
     context["own_starter_hooks"] = _own_starter_hooks(plan)
+    context["own_reliever_hooks"] = _own_reliever_hooks(plan)
     if plan is not None:
         hitters = {
             player_id
@@ -729,14 +827,7 @@ def team_plan_rotation(request, abbreviation, half, season=None):
             "errors": errors,
             "pitcher_cards": list(cards.values()),
             "rotation_slots": _rotation_slots(ids, cards, season, hooks),
-            "starter_hooks": [
-                {
-                    "value": value,
-                    "label": label,
-                    "note": computer_manager.hook_blurb(value),
-                }
-                for value, label in models.HalfPlan.STARTER_HOOK_CHOICES
-            ],
+            "starter_hooks": _pitcher_hook_choices(),
             "schedule_url": _schedule_url(team, season),
             "playing_time": _playing_time(team, season, "rotation", spot_errors),
         }
@@ -754,7 +845,7 @@ def _bullpen_players(state, errors):
     return {name: [players[player_id] for player_id in state[name]] for name, _, _, _ in BULLPEN_GROUPS}
 
 
-def _bullpen_context(request, team, half, season, state, errors, rotation_ids=(), spot_errors=()):
+def _bullpen_context(request, team, half, season, state, errors, rotation_ids=(), spot_errors=(), hooks=None):
     context = _common(request, team, half, season)
     context["playing_time"] = _playing_time(team, season, "bullpen", spot_errors)
     roster = _roster(team, season, half)
@@ -779,7 +870,11 @@ def _bullpen_context(request, team, half, season, state, errors, rotation_ids=()
                     "name": name,
                     "label": label,
                     "note": note,
-                    "slots": _padded_slots(state[name], cards, season, count),
+                    "slots": _annotate_hooks(
+                        _padded_slots(state[name], cards, season, count),
+                        hooks,
+                        lambda index, group=name: f"{group}_{index}",
+                    ),
                 }
                 for name, label, count, note in BULLPEN_GROUPS
             ],
@@ -797,6 +892,7 @@ def _bullpen_context(request, team, half, season, state, errors, rotation_ids=()
                 for value, label in models.HalfPlan.BULLPEN_LOGIC_CHOICES
             ],
             "adv_fields": computer_manager.adv_fields(adv_values),
+            "pitcher_hooks": _pitcher_hook_choices(),
         }
     )
     return context
@@ -847,6 +943,7 @@ def team_plan_bullpen(request, abbreviation, half, season=None):
                     mirp=found["mirp"],
                     bullpen_logic=state["bullpen_logic"],
                     bullpen_rules=state.get("bullpen_rules"),
+                    reliever_hooks=_posted_reliever_hooks(request.POST),
                 )
             except plans.PlanError as error:
                 errors = error.errors
@@ -856,7 +953,13 @@ def team_plan_bullpen(request, abbreviation, half, season=None):
                 messages.success(request, "Saved the bullpen.")
                 return redirect(_bullpen_url(team, half, season))
 
-    context = _bullpen_context(request, team, half, season, state, errors, rotation_ids, spot_errors)
+    if request.method == "POST" and not depth_views.is_spot_post(request):
+        shown_hooks = _posted_reliever_hooks(request.POST) or {}
+    else:
+        shown_hooks = (plan.reliever_hooks or {}) if plan.pk else {}
+    context = _bullpen_context(
+        request, team, half, season, state, errors, rotation_ids, spot_errors, shown_hooks
+    )
     return render(request, "team_bullpen.html", context, status=400 if errors or spot_errors else 200)
 
 

@@ -42,10 +42,12 @@ function rotationSlot(index, playerId, hook) {
     ? `<article class="decision-card" data-player="${playerId}" data-kind="p">Pitcher ${playerId}</article>`
     : '';
   const hidden = playerId ? '' : ' hidden';
+  const advanced = hook === 'advanced' ? '' : ' hidden';
   const buttons = [
     hookButton('quick', 'Quick', hook === 'quick'),
     hookButton('normal', 'Normal', hook === 'normal'),
     hookButton('slow', 'Slow', hook === 'slow'),
+    hookButton('advanced', 'Advanced', hook === 'advanced'),
   ].join('');
   return `<div class="rotation-slot lineup-slot" data-index="${index}">
     <div class="slot-body slot-well">${card}</div>
@@ -53,6 +55,11 @@ function rotationSlot(index, playerId, hook) {
     <div class="mt-1${hidden}" data-starter-hook>
       ${buttons}
       <input type="hidden" class="hook-value" name="hook_${index}" value="${hook}">
+      <div data-advanced-hook class="mt-1${advanced}">
+        <input type="number" data-hook-setting="within" value="1">
+        <input type="number" data-hook-setting="runs" value="3">
+        <input type="number" data-hook-setting="fatigue" value="80">
+      </div>
     </div>
   </div>`;
 }
@@ -159,6 +166,21 @@ function check(failures, ok, message) {
   check(failures, (await first.locator('.player-id').inputValue()) === '', 'the old slot is empty');
   check(failures, (await first.locator('.hook-value').inputValue()) === 'normal', 'the old slot returns to Normal');
   check(failures, await first.locator('[data-starter-hook]').evaluate((el) => el.classList.contains('hidden')), 'an empty slot hides its hook row');
+
+  await second.locator('button[data-hook="advanced"]').click();
+  await second.locator('[data-hook-setting="within"]').fill('4');
+  await second.locator('[data-hook-setting="runs"]').fill('2');
+  await second.locator('[data-hook-setting="fatigue"]').fill('70');
+  check(failures, (await second.locator('.hook-value').inputValue()) === 'advanced', 'Advanced writes the hook field');
+  check(failures, await second.locator('[data-advanced-hook]').evaluate((el) => !el.classList.contains('hidden')), 'Advanced shows its three numbers');
+  await page.locator('[data-stack] [data-player="7"]').click();
+  await first.locator('.slot-body').click();
+  check(failures, (await first.locator('.hook-value').inputValue()) === 'advanced', 'an advanced hook moves with the pitcher');
+  check(failures, (await first.locator('[data-hook-setting="within"]').inputValue()) === '4', 'the score window moves with him');
+  check(failures, (await first.locator('[data-hook-setting="runs"]').inputValue()) === '2', 'the runs number moves with him');
+  check(failures, (await first.locator('[data-hook-setting="fatigue"]').inputValue()) === '70', 'the fatigue percent moves with him');
+  check(failures, (await second.locator('.hook-value').inputValue()) === 'normal', 'the slot he left returns to Normal');
+  check(failures, (await second.locator('[data-hook-setting="within"]').inputValue()) === '1', 'the slot he left returns to the default score window');
   check(failures, await page.locator('.tap-note').count() === 0, 'a mouse keeps the drag cards and no tap note');
   check(failures, await page.locator('[data-stack] [data-player="11"]').evaluate((el) => el.draggable), 'a mouse card stays draggable');
 

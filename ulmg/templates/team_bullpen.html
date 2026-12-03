@@ -25,7 +25,11 @@
         </div>
         <form method="post" class="order-1 lg:order-none lg:col-span-8 space-y-4 text-sm" data-bullpen>
             {% csrf_token %}
+            {% if can_edit %}
+            <p class="text-xs text-gray-600">Each reliever starts on a normal hook. Advanced is off until you turn it on for him. The computer also pulls him at the engine's fatigue line or his per-game limit. A single-inning reliever still leaves after 1.2. Bullpen usage is on the Computer page.</p>
+            {% else %}
             <p class="text-sm">Bullpen usage is on the Computer page.</p>
+            {% endif %}
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {% for group in bullpen_groups %}
                 <div data-bullpen-group="{{ group.name }}">
@@ -42,6 +46,7 @@
                                 {% if slot.card %}{% include "includes/decision_card.html" with card=slot.card %}{% endif %}
                             </div>
                             {% if can_edit %}<input type="hidden" class="player-id" name="{{ group.name }}" value="{{ slot.player_id }}">{% endif %}
+                            {% if can_edit %}{% include "includes/pitcher_hook.html" with pitcher_hooks=pitcher_hooks %}{% endif %}
                         </div>
                         {% endfor %}
                     </div>

@@ -2528,8 +2528,10 @@ class HalfPlan(BaseModel):
     lineup card is a list of {"player": id, "position": code} in batting
     order. ulmg.plans validates and saves it. starter_hooks maps
     a rotation pitcher's id, as a string, to that starter's own quick,
-    normal or slow hook. The computer pulls him on that hook, or on a
-    normal hook when he has none. starter_hook defaults to normal.
+    normal or slow hook, or to an advanced hook: within, runs and fatigue.
+    Advanced is off until a pitcher has one. reliever_hooks is the same map
+    for the bullpen. A pitcher with no hook of his own uses a normal hook.
+    starter_hook defaults to normal.
     The bullpen is a closer,
     single-inning relief (sirp) and multi-inning relief (mirp), and
     bullpen_logic is which usage the computer follows (ulmg.computer_manager).
@@ -2602,6 +2604,7 @@ class HalfPlan(BaseModel):
     lineup_vs_rhp = models.JSONField(default=list, blank=True)
     starter_hook = models.CharField(max_length=6, choices=STARTER_HOOK_CHOICES, default=NORMAL_HOOK)
     starter_hooks = models.JSONField(default=dict, blank=True)
+    reliever_hooks = models.JSONField(default=dict, blank=True)
     bullpen_logic = models.CharField(
         max_length=12, choices=BULLPEN_LOGIC_CHOICES, default=TRADITIONAL_PEN
     )

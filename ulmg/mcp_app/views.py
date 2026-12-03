@@ -433,6 +433,7 @@ def bullpen(request):
             closer=body.get("closer"),
             sirp=body.get("sirp"),
             mirp=body.get("mirp"),
+            reliever_hooks=body.get("reliever_hooks"),
         )
 
     return _read_or_write(request, read, write)
@@ -525,7 +526,7 @@ def staff_rotation(request):
 @require_POST
 @require_owner_api_token
 def staff_bullpen(request):
-    return _staff_post(staff_ops.explain_bullpen, request, "closer", "sirp", "mirp")
+    return _staff_post(staff_ops.explain_bullpen, request, "closer", "sirp", "mirp", "reliever_hooks")
 
 
 @csrf_exempt

@@ -659,6 +659,41 @@ class StarterHookTestCase(PlanTestCase):
         self.assertEqual(plan.starter_hooks[str(second.id)], models.HalfPlan.QUICK_HOOK)
         self.assertEqual(plan.rotation, [p.id for p in rotation])
 
+    def test_a_reliever_files_the_same_hooks_and_an_opened_game_keeps_them(self):
+        pen = self.roster.relievers[1]
+        advanced = {"within": 1, "runs": 2, "fatigue": 70}
+        plan = self.roster.file(reliever_hooks={str(pen.id): advanced})
+        plan.refresh_from_db()
+        self.assertEqual(plan.reliever_hooks, {str(pen.id): advanced})
+        game = game_on(self.atl, 1)
+        self.assertEqual(side(game, self.atl)["reliever_hooks"][str(pen.id)], advanced)
+        opened = plans.open_game(game)
+        key = "home" if game.series.home_team_id == self.atl.id else "road"
+        self.assertEqual(opened[key]["reliever_hooks"][str(pen.id)], advanced)
+        self.roster.file(reliever_hooks={str(pen.id): models.HalfPlan.QUICK_HOOK})
+        game.refresh_from_db()
+        self.assertEqual(side(game, self.atl)["reliever_hooks"][str(pen.id)], advanced)
+        self.assertEqual(
+            side(game_on(self.atl, 6), self.atl)["reliever_hooks"][str(pen.id)],
+            models.HalfPlan.QUICK_HOOK,
+        )
+
+    def test_a_reliever_on_normal_stores_nothing_and_a_bad_hook_is_refused(self):
+        pen = self.roster.relievers[1]
+        plan = self.roster.file(reliever_hooks={str(pen.id): models.HalfPlan.NORMAL_HOOK})
+        plan.refresh_from_db()
+        self.assertEqual(plan.reliever_hooks, {})
+        with self.assertRaises(plans.PlanError) as raised:
+            self.roster.file(reliever_hooks={str(pen.id): "lazy"})
+        self.assertIn("The reliever hook must be quick, normal or slow.", raised.exception.errors)
+        with self.assertRaises(plans.PlanError) as raised:
+            self.roster.file(reliever_hooks={str(self.roster.starters[0].id): models.HalfPlan.QUICK_HOOK})
+        self.assertIn("A reliever hook must name a pitcher in the bullpen.", raised.exception.errors)
+        plan = self.roster.file(reliever_hooks={str(pen.id): models.HalfPlan.SLOW_HOOK})
+        plan = self.roster.file(sirp=[])
+        plan.refresh_from_db()
+        self.assertNotIn(str(pen.id), plan.reliever_hooks)
+
 
 class DesignationListTestCase(PlanTestCase):
     def test_pinch_hitters_and_defensive_replacements_save_in_order(self):

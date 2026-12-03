@@ -333,6 +333,30 @@ class StarterHookTestCase(TestCase):
         self.assertIsNone(computer_manager.hook_reason(None, self.fatigue(effort=94)))
         self.assertIsNotNone(computer_manager.hook_reason(None, self.fatigue(effort=95)))
 
+    def test_an_advanced_hook_pulls_only_while_the_score_is_close(self):
+        # Opt-in. Quick, normal and slow ignore the score, including a blowout.
+        reason = computer_manager.hook_reason
+        self.assertIsNotNone(reason("quick", self.fatigue(runs=4), lead=8))
+        self.assertIsNotNone(reason("slow", self.fatigue(runs=6), lead=-8))
+        hook = {"within": 1, "runs": 3, "fatigue": 80}
+        self.assertIsNone(reason(hook, self.fatigue(runs=2), lead=0, runners=1), "2 runs and 1 on is 2.5")
+        close = reason(hook, self.fatigue(runs=2), lead=-1, runners=2)
+        self.assertIn("on base", close)
+        self.assertIn("3", close)
+        self.assertIsNotNone(reason(hook, self.fatigue(runs=3), lead=1, runners=0))
+        self.assertIsNone(reason(hook, self.fatigue(runs=9), lead=2, runners=3), "up 2, he wears it")
+        self.assertIsNone(reason(hook, self.fatigue(runs=9), lead=-2, runners=3), "down 2, he wears it")
+        self.assertIsNone(reason(hook, self.fatigue(effort=79), lead=0))
+        self.assertIn("fatigue ceiling", reason(hook, self.fatigue(effort=80), lead=1))
+        self.assertIsNone(
+            reason(hook, self.fatigue(effort=100, ceiling=100), lead=6),
+            "a blowout does not pull at his fatigue percent, or at the engine line",
+        )
+        self.assertIsNotNone(reason(hook, self.fatigue(effort=80)), "no score yet is a close game")
+        broken = {"within": "nope", "runs": 3, "fatigue": 80}
+        self.assertIsNotNone(reason(broken, self.fatigue(runs=5)), "a broken advanced hook reads as normal")
+        self.assertIsNone(reason(broken, self.fatigue(runs=4)))
+
 
 class StealTestCase(TestCase):
     def test_a_steal_situation_is_a_runner_on_first_second_open_and_fewer_than_two_outs(self):
