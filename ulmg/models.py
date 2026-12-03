@@ -1418,6 +1418,7 @@ class Card(BaseModel):
     counts beside them are the split's own PA or BF (0 when the split is the overall card).
     Running (hitters only): regressed steal success, steal attempts per time on first, and speed.
     Speed is Statcast sprint speed on a 0-to-10 scale, nudged by FanGraphs BsR. FanGraphs Spd fills in when sprint speed is missing.
+    Bunt and hit-and-run grades are letters computed from speed and the strikeout rate. They are not stored.
     """
     player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="cards")
     season = models.IntegerField()
@@ -1487,6 +1488,18 @@ class Card(BaseModel):
     def runner_rating(self, runner_id):
         """The engine's RunnerRating for this card, under the id the engine knows him by."""
         return {"id": runner_id, "steal_success": self.steal_success, "spd": self.spd}
+
+    def _strikeout_rate(self):
+        rates = self.hitter_rates or {}
+        return rates.get("k")
+
+    def bunt_grade(self):
+        """A–E bunt read from speed and the strikeout rate. None when either is missing."""
+        return cards.bunt_grade(self.spd, self._strikeout_rate())
+
+    def hit_and_run_grade(self):
+        """A–E hit-and-run read from speed and the strikeout rate. None when either is missing."""
+        return cards.hit_and_run_grade(self.spd, self._strikeout_rate())
 
     def defense_display(self):
         primary, throws = self._defense_view()

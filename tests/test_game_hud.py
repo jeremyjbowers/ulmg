@@ -122,7 +122,7 @@ class CardTest(GameHudTestCase):
         self.assertIn("C · bats right · first time up today", card)
         self.assertIn('<tr class="hot"><td>vs RHP</td><td>.241</td><td>.309</td><td>.398</td><td>3.0</td></tr>', card)
         self.assertIn('<tr class=""><td>vs LHP</td><td>.351</td>', card, "the split he does not face today, not highlighted")
-        self.assertIn("Speed <b>6.1</b> · steals <b>78%</b> · PA left: unlimited", card)
+        self.assertIn("Speed <b>6.1</b> · steals <b>78%</b> · bunt <b>B</b> · hit-and-run <b>C</b> · PA left: unlimited", card)
         self.assertIn(f"On deck: <b>{self.road.hitters[1].name}</b>", card)
         self.assertIn(f"In the hole: <b>{self.road.hitters[2].name}</b>", card)
 
@@ -372,6 +372,32 @@ class ControlsTest(GameHudTestCase):
         self.post("step", expected=self.expected())
         html = self.client.get(self.url + "?confirm=steal").content.decode()
         self.assertIn(f"{leadoff.name}, on first, steals second 75% of the time.", self.section(html, 'class="hud-confirm"', "</form>"))
+
+    def test_bunt_and_hit_and_run_confirms_name_the_grade(self):
+        leadoff = self.road.hitters[0]
+        on_deck = self.road.hitters[1]
+        contact = dict(gf.HITTER_RATES)
+        contact["bip_out"] = contact["bip_out"] + contact["k"] - 0.126
+        contact["k"] = 0.126
+        models.Card.objects.filter(player__in=[leadoff, on_deck]).update(spd=8.0, hitter_rates=contact)
+        self.post("open", seats="away,home")
+        bunt = self.section(self.client.get(self.url + "?confirm=bunt").content.decode(), 'class="hud-confirm"', "</form>")
+        self.assertIn(f"{leadoff.name} is an A bunter. Send it in?", bunt)
+        card = self.section(self.page(), 'class="hud-card hud-batter"', "</ul>")
+        self.assertIn("bunt <b>A</b> · hit-and-run <b>A</b>", card)
+        gf.set_rates([leadoff], SINGLE)
+        self.post("step", expected=self.expected())
+        hit_and_run = self.section(self.client.get(self.url + "?confirm=hit_and_run").content.decode(), 'class="hud-confirm"', "</form>")
+        self.assertIn(f"{on_deck.name} is an A hit-and-run man, and {leadoff.name} goes. Send it in?", hit_and_run)
+
+    def test_a_bunt_with_no_grade_says_so(self):
+        leadoff = self.road.hitters[0]
+        self.assertIsNone(models.Card.objects.get(player=leadoff).spd)
+        self.post("open", seats="away,home")
+        dialog = self.section(self.client.get(self.url + "?confirm=bunt").content.decode(), 'class="hud-confirm"', "</form>")
+        self.assertIn(f"{leadoff.name} bunts. No bunt grade on the card. Send it in?", dialog)
+        card = self.section(self.page(), 'class="hud-card hud-batter"', "</ul>")
+        self.assertIn("bunt <b>—</b> · hit-and-run <b>—</b>", card)
 
 
 class GamePageChromeTest(GameHudTestCase):

@@ -160,6 +160,8 @@
         Steal success {% if card.steal_success is not None %}{{ card.steal_success|percents_to_hundreds|floatformat:"1" }}%{% else %}-{% endif %}
         &middot; Attempts {% if card.steal_attempt_rate is not None %}{{ card.steal_attempt_rate|percents_to_hundreds|floatformat:"1" }}%{% else %}-{% endif %} of times on first
         &middot; Spd {{ card.spd|floatformat:"1"|default:"-" }}
+        &middot; Bunt grade {{ card.bunt_grade|default:"-" }}
+        &middot; Hit-and-run grade {{ card.hit_and_run_grade|default:"-" }}
     </p>
     {% endif %}
     {% if card.pitcher_rates %}
