@@ -94,11 +94,18 @@ def order_group(body, name):
 
 HOOK_ON = "bg-gray-800 text-white"
 HOOK_BUTTON = "border border-gray-400 px-1 leading-none"
+HOOK_NOTES = {
+    "quick": "Pulls the starter at 85% of his fatigue ceiling or 4 runs allowed.",
+    "normal": "Pulls the starter at 95% of his fatigue ceiling or 5 runs allowed.",
+    "slow": "Pulls the starter at 100% of his fatigue ceiling or 6 runs allowed.",
+}
 
 
 def hook_button(value, label, selected):
     classes = HOOK_BUTTON + (f" {HOOK_ON}" if selected else "")
-    return f'data-hook="{value}" class="{classes}">{label}'
+    note = HOOK_NOTES.get(value)
+    title = f' title="{note}"' if note else ""
+    return f'data-hook="{value}"{title} class="{classes}">{label}'
 
 
 @override_settings(CURRENT_SEASON=SEASON, CURRENT_SEASON_TYPE="midseason", TEAM_SEASON_HALF="1h")
@@ -402,18 +409,15 @@ class EditPlanTestCase(PlanViewsTestCase):
         second = self.as_user(self.owner).get(EDIT_URL.replace("/plan/1/", "/plan/2/")).content.decode()
         self.assertIn(">Set second half lineups<", second)
 
-    def test_owner_sets_the_starter_hook(self):
+    def test_the_lineup_editor_does_not_offer_a_starter_hook(self):
         client = self.as_user(self.owner)
         page = client.get(EDIT_URL).content.decode()
-        self.assertIn('value="normal" checked', page)
-        self.assertIn(">Default starter hook<", page)
-        self.assertIn("no hook of his own", page)
-        response = client.post(EDIT_URL, dict(form_data(self.roster), starter_hook="quick"), follow=True)
+        self.assertNotIn(">Default starter hook<", page)
+        self.assertNotIn("no hook of his own", page)
+        self.assertNotIn('name="starter_hook"', page)
+        response = client.post(EDIT_URL, form_data(self.roster), follow=True)
         self.assertRedirects(response, PLAN_URL)
-        self.assertEqual(self.saved_plan().starter_hook, models.HalfPlan.QUICK_HOOK)
-        self.assertIn("Starter hook: Quick", response.content.decode())
-        page = client.get(EDIT_URL).content.decode()
-        self.assertIn('value="quick" checked', page)
+        self.assertIn("Starter hook: Normal", response.content.decode())
 
     def test_the_bullpen_page_offers_each_role_and_refuses_a_pitcher_in_two_of_them(self):
         client = self.as_user(self.owner)
@@ -685,19 +689,73 @@ class EditPlanTestCase(PlanViewsTestCase):
         self.assertIn("The starter hook must be quick, normal or slow.", response.content.decode())
         self.assertEqual(self.saved_plan().starter_hook, models.HalfPlan.NORMAL_HOOK)
 
-    def test_the_owner_sets_a_hook_for_one_starter_and_leaves_another_on_the_default(self):
+    def test_the_rotation_drops_default_and_an_unset_pitcher_is_normal(self):
+        self.roster.file(starter_hook=models.HalfPlan.SLOW_HOOK)
+        first, second = self.roster.starters[0], self.roster.starters[1]
+        plan = self.saved_plan()
+        plan.starter_hooks = {str(second.id): "default"}
+        plan.save(update_fields=["starter_hooks"])
+        client = self.as_user(self.owner)
+        page = client.get(ROTATION_URL).content.decode()
+        form = page.split('data-rotation', 1)[1].split("</form>", 1)[0]
+        self.assertNotIn(">Default<", form)
+        self.assertNotIn('data-hook=""', form)
+        self.assertNotIn("Default uses the starter hook", form)
+        unset = slot_html(page, 1)
+        stored_default = slot_html(page, 2)
+        self.assertIn('name="hook_1" value="normal"', unset)
+        self.assertIn(hook_button("normal", "Normal", True), unset)
+        self.assertIn(hook_button("quick", "Quick", False), unset)
+        self.assertIn(hook_button("slow", "Slow", False), unset)
+        self.assertIn('name="hook_2" value="normal"', stored_default)
+        self.assertIn(hook_button("normal", "Normal", True), stored_default)
+        self.assertIn(
+            'title="Pulls the starter at 85% of his fatigue ceiling or 4 runs allowed."',
+            page,
+        )
+        self.assertIn(
+            'title="Pulls the starter at 95% of his fatigue ceiling or 5 runs allowed."',
+            page,
+        )
+        self.assertIn(
+            'title="Pulls the starter at 100% of his fatigue ceiling or 6 runs allowed."',
+            page,
+        )
+        response = client.post(
+            ROTATION_URL,
+            {
+                "rotation": [p.id for p in self.roster.starters],
+                "hook_1": "quick",
+                "hook_2": "default",
+            },
+            follow=True,
+        )
+        self.assertRedirects(response, SCHEDULE_URL)
+        saved = self.saved_plan()
+        self.assertEqual(saved.starter_hooks[str(first.id)], models.HalfPlan.QUICK_HOOK)
+        self.assertNotEqual(saved.starter_hooks.get(str(second.id)), "default")
+        self.assertIn(
+            saved.starter_hooks.get(str(second.id), models.HalfPlan.NORMAL_HOOK),
+            ("", None, models.HalfPlan.NORMAL_HOOK),
+        )
+        again = client.get(ROTATION_URL).content.decode()
+        saved_form = again.split('data-rotation', 1)[1].split("</form>", 1)[0]
+        self.assertIn(hook_button("normal", "Normal", True), slot_html(again, 2))
+        self.assertNotIn(">Default<", saved_form)
+
+    def test_the_owner_sets_a_hook_for_one_starter_and_leaves_another_on_normal(self):
         self.roster.file(starter_hook=models.HalfPlan.SLOW_HOOK)
         client = self.as_user(self.owner)
         first, second = self.roster.starters[0], self.roster.starters[1]
         page = client.get(ROTATION_URL).content.decode()
-        self.assertIn("Default uses the starter hook", page)
+        form = page.split("data-rotation", 1)[1].split("</form>", 1)[0]
+        self.assertNotIn("Default uses the starter hook", form)
         self.assertNotIn('type="radio"', page)
         opened = slot_html(page, 1)
         self.assertIn('class="mt-1" data-starter-hook', opened)
-        self.assertIn('name="hook_1" value=""', opened)
-        self.assertIn(hook_button("", "Default", True), opened)
+        self.assertIn('name="hook_1" value="normal"', opened)
+        self.assertIn(hook_button("normal", "Normal", True), opened)
         self.assertIn(hook_button("quick", "Quick", False), opened)
-        self.assertIn(hook_button("normal", "Normal", False), opened)
         self.assertIn(hook_button("slow", "Slow", False), opened)
         self.assertIn('class="mt-1 hidden" data-starter-hook', slot_html(page, 6))
         response = client.post(
@@ -718,12 +776,12 @@ class EditPlanTestCase(PlanViewsTestCase):
         other = slot_html(saved, 2)
         self.assertIn('name="hook_1" value="quick"', chosen)
         self.assertIn(hook_button("quick", "Quick", True), chosen)
-        self.assertIn(hook_button("", "Default", False), chosen)
-        self.assertIn('name="hook_2" value=""', other)
-        self.assertIn(hook_button("", "Default", True), other)
+        self.assertIn(hook_button("normal", "Normal", False), chosen)
+        self.assertIn('name="hook_2" value="normal"', other)
+        self.assertIn(hook_button("normal", "Normal", True), other)
         self.assertIn(hook_button("quick", "Quick", False), other)
         summary = client.get(PLAN_URL).content.decode()
-        self.assertIn("Starter hook: Slow", summary)
+        self.assertIn("Starter hook: Normal", summary)
         self.assertIn(f"{first.name}: Quick hook", summary)
         self.assertNotIn(f"{second.name}:", summary)
 

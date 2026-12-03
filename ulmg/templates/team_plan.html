@@ -13,7 +13,7 @@
     <h2 class="text-lg font-bold mb-1">{{ plan_season }} lineups</h2>
     <p class="text-sm text-gray-600">{{ half_note }}</p>
     <p class="text-sm text-gray-600 card-season">These lineups use the {{ plan_season|add:"-1" }} MLB cards.</p>
-    {% if plan %}<p class="plan-starter-hook text-sm">Starter hook: {{ plan.get_starter_hook_display }}</p>{% endif %}
+    {% if plan %}<p class="plan-starter-hook text-sm">Starter hook: Normal</p>{% endif %}
     {% for row in own_starter_hooks %}
     <p class="plan-starter-hook text-sm">{{ row.player.name }}: {{ row.label }} hook</p>
     {% endfor %}

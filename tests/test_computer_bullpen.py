@@ -389,8 +389,9 @@ class StarterHookTestCase(ComputerGameTestCase):
         self.tireless(*self.home.relievers, self.home.swingman)
 
     def file_hook(self, hook):
-        self.home.file(half=1, starter_hook=hook)
-        gf.counter(self.home.starters[0], start_limit_outs=NO_LIMIT_OUTS)
+        starter = self.home.starters[0]
+        self.home.file(half=1, starter_hooks={str(starter.id): hook})
+        gf.counter(starter, start_limit_outs=NO_LIMIT_OUTS)
 
     def test_each_hook_pulls_the_starter_at_its_runs_allowed(self):
         for hook, runs in computer_manager.HOOK_RUNS.items():

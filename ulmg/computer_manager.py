@@ -222,6 +222,13 @@ HOOK_RUNS = {"quick": 4, "normal": 5, "slow": 6}
 DEFAULT_HOOK = "normal"
 
 
+def hook_blurb(hook):
+    """What a manager sees on the rotation button: when this hook pulls the starter."""
+    share = HOOK_CEILING_SHARE[hook]
+    runs = HOOK_RUNS[hook]
+    return f"Pulls the starter at {share:.0%} of his fatigue ceiling or {runs} runs allowed."
+
+
 @dataclass
 class Choice:
     """

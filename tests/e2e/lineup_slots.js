@@ -43,7 +43,6 @@ function rotationSlot(index, playerId, hook) {
     : '';
   const hidden = playerId ? '' : ' hidden';
   const buttons = [
-    hookButton('', 'Default', hook === ''),
     hookButton('quick', 'Quick', hook === 'quick'),
     hookButton('normal', 'Normal', hook === 'normal'),
     hookButton('slow', 'Slow', hook === 'slow'),
@@ -146,9 +145,9 @@ function check(failures, ok, message) {
   check(failures, await first.locator('button[data-hook="slow"]').evaluate((el) => el.classList.contains('bg-gray-800') && el.classList.contains('text-white')), 'Slow is the selected button');
   check(failures, await first.locator('button[data-hook="quick"]').evaluate((el) => !el.classList.contains('bg-gray-800')), 'Quick is no longer selected');
 
-  await first.locator('button[data-hook=""]').click();
-  check(failures, (await first.locator('.hook-value').inputValue()) === '', 'Default clears the hook field');
-  check(failures, await first.locator('button[data-hook=""]').evaluate((el) => el.classList.contains('bg-gray-800')), 'Default is the selected button');
+  await first.locator('button[data-hook="normal"]').click();
+  check(failures, (await first.locator('.hook-value').inputValue()) === 'normal', 'Normal writes the hook field');
+  check(failures, await first.locator('button[data-hook="normal"]').evaluate((el) => el.classList.contains('bg-gray-800')), 'Normal is the selected button');
 
   await first.locator('button[data-hook="slow"]').click();
   await page.locator('[data-stack] [data-player="7"]').click();
@@ -158,7 +157,7 @@ function check(failures, ok, message) {
   check(failures, await second.locator('button[data-hook="slow"]').evaluate((el) => el.classList.contains('bg-gray-800')), 'the new slot shows Slow');
   check(failures, await second.locator('[data-starter-hook]').evaluate((el) => !el.classList.contains('hidden')), 'the hook row shows once a pitcher is there');
   check(failures, (await first.locator('.player-id').inputValue()) === '', 'the old slot is empty');
-  check(failures, (await first.locator('.hook-value').inputValue()) === '', 'the old slot returns to Default');
+  check(failures, (await first.locator('.hook-value').inputValue()) === 'normal', 'the old slot returns to Normal');
   check(failures, await first.locator('[data-starter-hook]').evaluate((el) => el.classList.contains('hidden')), 'an empty slot hides its hook row');
   check(failures, await page.locator('.tap-note').count() === 0, 'a mouse keeps the drag cards and no tap note');
   check(failures, await page.locator('[data-stack] [data-player="11"]').evaluate((el) => el.draggable), 'a mouse card stays draggable');

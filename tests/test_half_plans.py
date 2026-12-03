@@ -534,23 +534,33 @@ class StarterHookTestCase(PlanTestCase):
         plan.refresh_from_db()
         self.assertEqual(plan.starter_hook, models.HalfPlan.SLOW_HOOK)
 
-    def test_the_opened_sheet_carries_the_starter_hook_and_later_edits_do_not_change_it(self):
+    def test_the_opened_sheet_carries_a_normal_hook_when_the_pitcher_has_none(self):
         self.roster.file(starter_hook=models.HalfPlan.SLOW_HOOK)
         game = game_on(self.atl, 1)
-        self.assertEqual(side(game, self.atl)["starter_hook"], models.HalfPlan.SLOW_HOOK)
+        self.assertEqual(side(game, self.atl)["starter_hook"], models.HalfPlan.NORMAL_HOOK)
         opened = plans.open_game(game)
         key = "home" if game.series.home_team_id == self.atl.id else "road"
-        self.assertEqual(opened[key]["starter_hook"], models.HalfPlan.SLOW_HOOK)
+        self.assertEqual(opened[key]["starter_hook"], models.HalfPlan.NORMAL_HOOK)
         self.roster.file(starter_hook=models.HalfPlan.QUICK_HOOK)
         game.refresh_from_db()
-        self.assertEqual(side(game, self.atl)["starter_hook"], models.HalfPlan.SLOW_HOOK)
+        self.assertEqual(side(game, self.atl)["starter_hook"], models.HalfPlan.NORMAL_HOOK)
 
     def test_a_team_without_a_plan_has_a_normal_hook(self):
         game = game_on(self.atl, 1)
         other = opponent_on(self.atl, 1)
         self.assertEqual(side(game, other)["starter_hook"], models.HalfPlan.NORMAL_HOOK)
 
-    def test_a_starter_files_his_own_hook_and_the_others_keep_the_plan_default(self):
+    def test_a_pitcher_with_no_hook_or_a_stored_default_is_normal(self):
+        first, second = self.roster.starters[0], self.roster.starters[1]
+        plan = self.roster.file(starter_hook=models.HalfPlan.SLOW_HOOK)
+        plan.starter_hooks = {str(second.id): "default"}
+        plan.save(update_fields=["starter_hooks"])
+        self.assertEqual(plans.resolved_starter_hook(plan, first), models.HalfPlan.NORMAL_HOOK)
+        self.assertEqual(plans.resolved_starter_hook(plan, second), models.HalfPlan.NORMAL_HOOK)
+        self.assertEqual(side(game_on(self.atl, 1), self.atl)["starter_hook"], models.HalfPlan.NORMAL_HOOK)
+        self.assertEqual(side(game_on(self.atl, 2), self.atl)["starter_hook"], models.HalfPlan.NORMAL_HOOK)
+
+    def test_a_starter_files_his_own_hook_and_the_others_are_normal(self):
         first, second = self.roster.starters[0], self.roster.starters[1]
         plan = self.roster.file(
             starter_hook=models.HalfPlan.SLOW_HOOK,
@@ -562,7 +572,7 @@ class StarterHookTestCase(PlanTestCase):
         self.assertEqual(plans.starters(plan)[1], first)
         self.assertEqual(plans.starters(plan)[2], second)
         self.assertEqual(side(game_on(self.atl, 1), self.atl)["starter_hook"], models.HalfPlan.QUICK_HOOK)
-        self.assertEqual(side(game_on(self.atl, 2), self.atl)["starter_hook"], models.HalfPlan.SLOW_HOOK)
+        self.assertEqual(side(game_on(self.atl, 2), self.atl)["starter_hook"], models.HalfPlan.NORMAL_HOOK)
 
     def test_two_starters_in_one_rotation_keep_different_hooks(self):
         first, second = self.roster.starters[0], self.roster.starters[1]
@@ -589,7 +599,7 @@ class StarterHookTestCase(PlanTestCase):
         self.assertEqual(side(game, self.atl)["starter_hook"], models.HalfPlan.SLOW_HOOK)
         self.assertEqual(side(game_on(self.atl, 6), self.atl)["starter_hook"], models.HalfPlan.QUICK_HOOK)
 
-    def test_a_spot_starter_uses_his_own_hook_or_the_plan_default(self):
+    def test_a_spot_starter_is_normal_unless_he_has_his_own_hook(self):
         own = self.roster.starters[0]
         plan = self.roster.file(
             starter_hook=models.HalfPlan.SLOW_HOOK,
@@ -598,7 +608,7 @@ class StarterHookTestCase(PlanTestCase):
         spot = create_pitcher(self.atl, "ATL Spot Starter")
         plans.save_day(plan, 20, starter=spot)
         self.assertEqual(plans.starters(plan)[20], spot)
-        self.assertEqual(side(game_on(self.atl, 20), self.atl)["starter_hook"], models.HalfPlan.SLOW_HOOK)
+        self.assertEqual(side(game_on(self.atl, 20), self.atl)["starter_hook"], models.HalfPlan.NORMAL_HOOK)
 
         day = self.day_outside_his_series(plan, own)
         plans.save_day(plan, day, starter=own)
