@@ -13,7 +13,7 @@ dj-database-url==3.0.1
 django==5.2.7
 django-prettyjson==0.4.1
 django-storages==1.14.6
-filelock==3.20.0
+filelock==4.3.0
 fuzzywuzzy==0.18.0
 google-api-core==2.28.1
 google-api-python-client==2.185.0
