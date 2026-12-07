@@ -2,8 +2,10 @@
 # ABOUTME: Ensures roster fetch and all_mlb_rosters.json output work correctly.
 import json
 import tempfile
+from io import StringIO
 from unittest.mock import patch, MagicMock
 
+import requests
 from django.test import TestCase, override_settings
 
 from ulmg.management.commands.load_mlb_rosters import Command
@@ -106,3 +108,88 @@ class LoadMlbRostersTestCase(TestCase):
         self.assertIn(67890, by_id)
         self.assertEqual(by_id[67890]["mlb_org"], "MIL")
         self.assertEqual(by_id[67890]["roster_status"], "MINORS")
+
+    @patch("ulmg.management.commands.load_mlb_rosters.requests.get")
+    def test_roster_406_does_not_abort_and_still_writes_other_teams(self, mock_get):
+        teams_url = "https://statsapi.mlb.com/api/v1/teams/"
+        rejected_url = "https://statsapi.mlb.com/api/v1/teams/4124/roster/40Man?season=2027"
+        kept_url = "https://statsapi.mlb.com/api/v1/teams/137/roster/40Man?season=2027"
+        mock_get.side_effect = [
+            _http_response(
+                200,
+                teams_url,
+                payload={
+                    "teams": [
+                        {
+                            "id": 4124,
+                            "name": "Pensacola Blue Wahoos",
+                            "sport": {"id": 12},
+                            "abbreviation": "PNS",
+                            "parentOrgId": 146,
+                        },
+                        {
+                            "id": 137,
+                            "name": "San Francisco Giants",
+                            "sport": {"id": 1},
+                            "abbreviation": "SF",
+                            "parentOrgId": None,
+                        },
+                    ]
+                },
+            ),
+            _http_response(406, rejected_url, text=b"Not Acceptable"),
+            _http_response(
+                200,
+                kept_url,
+                payload={
+                    "roster": [
+                        {
+                            "person": {"id": 12345, "fullName": "Test MLB Player"},
+                            "position": {"abbreviation": "SS"},
+                            "status": {"description": "Active"},
+                        }
+                    ]
+                },
+            ),
+        ]
+        err = StringIO()
+        cmd = Command(stdout=StringIO(), stderr=err)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with override_settings(CURRENT_SEASON=2027):
+                with patch(
+                    "ulmg.management.commands.load_mlb_rosters.os.path.dirname",
+                    return_value=f"{tmpdir}/rosters",
+                ):
+                    with patch(
+                        "ulmg.management.commands.load_mlb_rosters.open",
+                        create=True,
+                    ) as mock_open:
+                        mock_file = MagicMock()
+                        mock_open.return_value.__enter__.return_value = mock_file
+                        with patch(
+                            "ulmg.management.commands.load_mlb_rosters.os.makedirs"
+                        ):
+                            cmd.handle()
+
+        roster_calls = [
+            call for call in mock_get.call_args_list if "roster/40Man" in call.args[0]
+        ]
+        self.assertEqual(len(roster_calls), 2)
+        self.assertIn("4124", roster_calls[0].args[0])
+        self.assertEqual(roster_calls[0].kwargs["params"], {"season": 2027})
+        self.assertIn("406", err.getvalue())
+        written = mock_file.write.call_args[0][0]
+        players = json.loads(written)
+        self.assertEqual([p["mlbam_id"] for p in players], [12345])
+        self.assertEqual(players[0]["mlb_org"], "SF")
+        self.assertEqual(players[0]["roster_status"], "MLB")
+
+
+def _http_response(status, url, payload=None, text=b""):
+    response = requests.Response()
+    response.status_code = status
+    response.reason = "Not Acceptable" if status == 406 else "OK"
+    response.url = url
+    response._content = json.dumps(payload).encode() if payload is not None else text
+    return response

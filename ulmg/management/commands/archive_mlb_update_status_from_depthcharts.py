@@ -1,5 +1,5 @@
 # ABOUTME: ARCHIVED - Original live_update_status_from_mlb_depthcharts. See documents/MLB_DATA_PIPELINE_RECOMMENDATION.md
-# ABOUTME: Reads all_mlb_rosters.json (never created by any command) to update roster status.
+# ABOUTME: Reads data/rosters/all_mlb_rosters.json. A missing or empty file leaves roster status as it is.
 from django.core.management.base import BaseCommand, CommandError
 from django.conf import settings
 from django.db import transaction
@@ -55,35 +55,47 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         current_season = self._get_current_season()
+        roster_path = 'data/rosters/all_mlb_rosters.json'
+        try:
+            with open(roster_path, 'r') as readfile:
+                players = json.loads(readfile.read())
+        except FileNotFoundError:
+            self.stderr.write(
+                f'No MLB roster file at {roster_path}. Skipping roster status update.'
+            )
+            return
+        if not players:
+            self.stderr.write(
+                f'{roster_path} has no players. Skipping roster status update.'
+            )
+            return
         players_created = 0
         models.PlayerStatSeason.objects.filter(
             season=current_season
         ).update(roster_status=None, mlb_org=None)
-        with open('data/rosters/all_mlb_rosters.json', 'r') as readfile:
-            players = json.loads(readfile.read())
-            for p in players:
-                mlbam_id = str(p.get('mlbam_id') or p.get('mlbamid') or '').strip()
-                if not mlbam_id:
+        for p in players:
+            mlbam_id = str(p.get('mlbam_id') or p.get('mlbamid') or '').strip()
+            if not mlbam_id:
+                continue
+            try:
+                obj = models.Player.objects.get(mlbam_id=mlbam_id)
+            except models.Player.DoesNotExist:
+                obj = self.create_player_from_mlb_depthcharts(p)
+                if obj:
+                    players_created += 1
+                    print(f"Created player: {obj.name} (MLB: {mlbam_id})")
+                else:
                     continue
-                try:
-                    obj = models.Player.objects.get(mlbam_id=mlbam_id)
-                except models.Player.DoesNotExist:
-                    obj = self.create_player_from_mlb_depthcharts(p)
-                    if obj:
-                        players_created += 1
-                        print(f"Created player: {obj.name} (MLB: {mlbam_id})")
-                    else:
-                        continue
-                if not obj.birthdate and p.get('birthdate'):
-                    obj.birthdate = p['birthdate']
-                    obj.save()
-                roster_updates = {}
-                if p.get('roster_status'):
-                    roster_updates['roster_status'] = p['roster_status']
-                if p.get('mlb_org'):
-                    roster_updates['mlb_org'] = p['mlb_org']
-                if roster_updates:
-                    self._update_player_stat_season(obj, current_season, **roster_updates)
-                print(f"Updated roster status for {obj}")
+            if not obj.birthdate and p.get('birthdate'):
+                obj.birthdate = p['birthdate']
+                obj.save()
+            roster_updates = {}
+            if p.get('roster_status'):
+                roster_updates['roster_status'] = p['roster_status']
+            if p.get('mlb_org'):
+                roster_updates['mlb_org'] = p['mlb_org']
+            if roster_updates:
+                self._update_player_stat_season(obj, current_season, **roster_updates)
+            print(f"Updated roster status for {obj}")
         if players_created:
             print(f"\nCreated {players_created} new player(s) from MLB depth charts.")
