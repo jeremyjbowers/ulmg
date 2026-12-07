@@ -23,7 +23,8 @@
     {% if card.kind == "h" %}
     <div class="flex gap-2">
         <div class="min-w-0 flex-1 truncate"{% if stats_view != "normal" and card.shade_vs_l %} style="background-color: {{ card.shade_vs_l }}"{% endif %}>vsL {{ card.slash_vs_l }}</div>
-        <div class="min-w-0 flex-1 truncate text-right"{% if stats_view != "normal" and card.shade_vs_r %} style="background-color: {{ card.shade_vs_r }}"{% endif %}>vsR {{ card.slash_vs_r }}</div>
+        {# Right-aligned, and not clipped. Edge on Windows drops text that is both text-align:right and overflow:hidden. #}
+        <div class="min-w-0 flex-1 text-right"{% if stats_view != "normal" and card.shade_vs_r %} style="background-color: {{ card.shade_vs_r }}"{% endif %}>vsR {{ card.slash_vs_r }}</div>
     </div>
     <div>{% for row in card.defense_rows %}<span{% if row.emergency %} class="text-gray-400" title="Emergency only"{% endif %}>{{ row.text }}</span>{% if not forloop.last %}, {% endif %}{% empty %}-{% endfor %}</div>
     {% else %}

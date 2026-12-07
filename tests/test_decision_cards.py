@@ -1,6 +1,8 @@
 # ABOUTME: Tests the cards a manager reads while setting lineups and starters.
 # ABOUTME: Plate appearances, the reliever innings table, speed, and the pale good-to-bad wash.
 
+import re
+
 from django.template.loader import render_to_string
 from django.test import TestCase
 
@@ -10,6 +12,61 @@ from ulmg import decision_cards, models, usage
 def _greenness(color):
     red, green, _blue = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
     return green - red
+
+
+# Classes and declarations that take the vsR slash off the card. `truncate` is
+# overflow:hidden, text-overflow:ellipsis, and white-space:nowrap. Edge on
+# Windows drops the glyphs when that meets text-align:right, and leaves the wash.
+_CLIPPED_CLASSES = frozenset({
+    "truncate",
+    "overflow-hidden",
+    "overflow-x-hidden",
+    "overflow-y-hidden",
+    "hidden",
+    "invisible",
+    "sr-only",
+    "w-0",
+    "max-w-0",
+    "h-0",
+    "opacity-0",
+})
+_CLIPPED_STYLE = (
+    r"display\s*:\s*none|visibility\s*:\s*hidden|overflow\s*:\s*hidden|"
+    r"width\s*:\s*0|height\s*:\s*0|text-indent\s*:\s*-|left\s*:\s*-|clip\s*:"
+)
+
+
+def platoon_line(html, label):
+    """The tag that directly holds one platoon label, and the slash after it."""
+    match = re.search(
+        rf"<(\w+)\b([^>]*)>\s*{label}\s+([^<]*)</\1>",
+        html,
+    )
+    if match is None:
+        return None
+    attrs = match.group(2)
+    class_match = re.search(r'class="([^"]*)"', attrs)
+    style_match = re.search(r'style="([^"]*)"', attrs)
+    return {
+        "tag": match.group(1),
+        "classes": set(class_match.group(1).split()) if class_match else set(),
+        "style": style_match.group(1) if style_match else "",
+        "slash": match.group(3).strip(),
+    }
+
+
+def assert_vs_r_is_on_the_card(test, html, slash):
+    """vsR is in the lineup markup, right-aligned, and not clipped or parked off the card."""
+    line = platoon_line(html, "vsR")
+    test.assertIsNotNone(line, html)
+    test.assertEqual(line["slash"], slash)
+    test.assertIn("text-right", line["classes"])
+    test.assertFalse(line["classes"] & _CLIPPED_CLASSES, line["classes"])
+    test.assertNotRegex(line["style"], _CLIPPED_STYLE)
+    left = platoon_line(html, "vsL")
+    test.assertIsNotNone(left)
+    test.assertNotIn("text-right", left["classes"])
+    test.assertLess(html.index(">vsL "), html.index(">vsR "))
 
 
 class DecisionCardTestCase(TestCase):
@@ -214,6 +271,48 @@ class DecisionCardTestCase(TestCase):
         self.assertEqual(shown["slash_vs_l"], ".111/.200/.111")
         self.assertEqual(shown["slash_vs_r"], ".300/.300/.600")
         self.assertNotEqual(shown["shade_vs_l"], shown["shade_vs_r"])
+
+    def test_a_lineup_column_prints_vs_r_and_does_not_clip_it(self):
+        # Edge on Windows hides a right-aligned line that also has overflow
+        # hidden. The slash has to stay in the markup, on the right, unclipped.
+        player = self.player("Cody Bellinger")
+        card = models.Card.objects.create(
+            player=player,
+            season=2026,
+            primary_position="LF",
+            defense={"LF": 6.5, "CF": 2.1, "RF": 5.3, "1B": 7.3},
+            hitter_rates_vs_rhp={"k": 0, "bb": 0, "hbp": 0, "single": 0.2, "double": 0, "triple": 0, "hr": 0.1},
+            hitter_rates_vs_lhp={"k": 0, "bb": 0.1, "hbp": 0, "single": 0.1, "double": 0, "triple": 0, "hr": 0},
+        )
+        shown = decision_cards.hitter_card(player, {"pa": 600, "war": 3.5}, card)
+        html = render_to_string(
+            "includes/lineup_column.html",
+            {
+                "prefix": "vs_lhp",
+                "label": "vs Lefty",
+                "editable": False,
+                "slots": [{
+                    "order": 1,
+                    "player_id": player.id,
+                    "position": "LF",
+                    "card": shown,
+                    "choices": shown["positions"],
+                    "emergency": shown["emergency_positions"],
+                }],
+            },
+        )
+        assert_vs_r_is_on_the_card(self, html, shown["slash_vs_r"])
+        self.assertIn("LF +6.5", html)
+        # The column stylesheet sizes the well and hides the remove button on an
+        # empty slot. It does not clip the card, and it does not restyle vsR.
+        style = re.search(r"<style>(.*?)</style>", html, re.S).group(1)
+        self.assertNotIn("text-right", style)
+        self.assertNotIn("truncate", style)
+        card_rule = re.search(
+            r"\.slot-well \.decision-card\s*\{([^}]*)\}",
+            style,
+        ).group(1)
+        self.assertNotRegex(card_rule, _CLIPPED_STYLE)
 
     def test_the_card_wash_is_the_war_rate_and_each_split_keeps_its_own(self):
         # 4.4 WAR per 600 is a full green. A .311 OPS vs LHP is pink, and it
