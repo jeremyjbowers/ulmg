@@ -35,6 +35,15 @@ def _parse_uv_lock_versions(path):
     return versions
 
 
+def _cargo_package_versions(path, package_name):
+    data = tomllib.loads(path.read_text())
+    return [
+        package["version"]
+        for package in data.get("package", [])
+        if package.get("name") == package_name
+    ]
+
+
 class DependencyPinUnitTestCase(TestCase):
     def test_requirements_txt_is_absent(self):
         self.assertFalse(
@@ -45,6 +54,13 @@ class DependencyPinUnitTestCase(TestCase):
     def test_pyproject_dependencies_are_pinned(self):
         pins = _parse_pyproject_pins(ROOT / "pyproject.toml")
         self.assertGreater(len(pins), 0)
+
+    def test_serde_json_lock_is_patched(self):
+        # RUSTSEC-2026-0649 and RUSTSEC-2026-0650 are fixed in 1.0.157.
+        versions = _cargo_package_versions(ROOT / "engine" / "Cargo.lock", "serde_json")
+        self.assertEqual(len(versions), 1)
+        parsed = tuple(int(part) for part in versions[0].split("."))
+        self.assertGreaterEqual(parsed, (1, 0, 157))
 
 
 class DependencyPinIntegrationTestCase(TestCase):
