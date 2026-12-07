@@ -160,6 +160,49 @@ def player(request, playerid):
     return render(request, "player_detail.html", context)
 
 
+# Labels for the roster stat-level filter, matching the team page form.
+ROSTER_CLASSIFICATION_LABELS = {
+    "1-mlb": "Majors",
+    "2-milb": "Minors",
+    "3-npb": "NPB",
+    "4-kbo": "KBO",
+    "5-college": "College",
+}
+
+
+def _roster_stat_queryset(stat_season, classification):
+    # The roster shows real stats. Sim lines and projections are shown on their own.
+    stat_season_queryset = models.PlayerStatSeason.objects.filter(
+        season=stat_season,
+        is_career=False,
+    ).exclude(classification__in=models.PlayerStatSeason.NOT_REAL)
+    if classification:
+        stat_season_queryset = stat_season_queryset.filter(classification=classification)
+    return stat_season_queryset.order_by("classification")
+
+
+def _roster_players(team, stat_season_queryset):
+    """Hitters and pitchers on a team, with that season's stat rows prefetched."""
+    team_players = models.Player.objects.filter(team=team).select_related("team").prefetch_related(
+        Prefetch(
+            "playerstatseason_set",
+            queryset=stat_season_queryset,
+            to_attr="current_season_stats",
+        )
+    )
+    hitters = list(
+        team_players.exclude(position="P").order_by(
+            "position", "-level_order", "last_name", "first_name"
+        )
+    )
+    pitchers = list(
+        team_players.filter(position__icontains="P").order_by(
+            "-level_order", "last_name", "first_name"
+        )
+    )
+    return team_players, hitters, pitchers
+
+
 @never_cache
 def team_detail(request, abbreviation):
     context = utils.build_context(request)
@@ -173,14 +216,7 @@ def team_detail(request, abbreviation):
         context["own_team"] = True
 
     stat_season, classification = utils.parse_team_roster_stat_filters(request)
-    # The roster shows real stats. Sim lines and projections are shown on their own.
-    stat_season_queryset = models.PlayerStatSeason.objects.filter(
-        season=stat_season,
-        is_career=False,
-    ).exclude(classification__in=models.PlayerStatSeason.NOT_REAL)
-    if classification:
-        stat_season_queryset = stat_season_queryset.filter(classification=classification)
-    stat_season_queryset = stat_season_queryset.order_by("classification")
+    stat_season_queryset = _roster_stat_queryset(stat_season, classification)
 
     context["team_stat_season"] = stat_season
     context["current_stat_season"] = utils.get_current_season()
@@ -191,13 +227,7 @@ def team_detail(request, abbreviation):
     team_abbr = team.abbreviation.upper()
 
     def _get_team_roster_data():
-        team_players = models.Player.objects.filter(team=team).select_related('team').prefetch_related(
-            Prefetch(
-                'playerstatseason_set',
-                queryset=stat_season_queryset,
-                to_attr='current_season_stats'
-            )
-        )
+        team_players, hitters, pitchers = _roster_players(team, stat_season_queryset)
         roster_35 = models.Player.objects.filter(team=team, is_ulmg_35man_roster=True).count()
         mlb_count = models.Player.objects.filter(
             team=team,
@@ -207,8 +237,6 @@ def team_detail(request, abbreviation):
         ).count()
         team_has_asr = models.Player.objects.filter(team=team, is_ulmg_reserve=True).exists()
         level_dist = list(team_players.values("level_order").annotate(Count("level_order")).order_by("level_order"))
-        hitters = list(team_players.exclude(position="P").order_by("position", "-level_order", "last_name", "first_name"))
-        pitchers = list(team_players.filter(position__icontains="P").order_by("-level_order", "last_name", "first_name"))
         return {
             "35_roster_count": roster_35,
             "mlb_roster_count": mlb_count,
@@ -242,6 +270,24 @@ def team_detail(request, abbreviation):
         request.user, move_season, move_half
     )
     return render(request, "team.html", context)
+
+
+@never_cache
+def team_roster_print(request, abbreviation):
+    """A roster laid out for paper, using the same players and stat filters as the team page."""
+    team = get_object_or_404(models.Team, abbreviation__icontains=abbreviation)
+    stat_season, classification = utils.parse_team_roster_stat_filters(request)
+    _, hitters, pitchers = _roster_players(
+        team, _roster_stat_queryset(stat_season, classification)
+    )
+    context = {
+        "team": team,
+        "hitters": hitters,
+        "pitchers": pitchers,
+        "team_stat_season": stat_season,
+        "classification_label": ROSTER_CLASSIFICATION_LABELS.get(classification, ""),
+    }
+    return render(request, "team_roster_print.html", context)
 
 
 @never_cache
