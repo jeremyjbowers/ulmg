@@ -279,6 +279,43 @@ def pitcher_rates(pitch_stats):
     }
 
 
+def home_half(factor):
+    """A park factor over a season: half the games at home in that park, half on the road at an average park."""
+    return (factor + 1) / 2
+
+
+def park_neutral_hit_stats(hit_stats, factors):
+    """
+    The hitter's counts as if his home park were average, for the true-talent blend to read.
+    Singles, doubles, triples and home runs each divide by the home_half of their park factor
+    (factors from park.neutral_factors), and hits are their sum. Everything else stays actual.
+    No factors, or no stats, returns the stats as they are.
+    """
+    if not hit_stats or not factors:
+        return hit_stats
+    neutral = dict(hit_stats)
+    for key, event in (("1b", "single"), ("2b", "double"), ("3b", "triple"), ("hr", "hr")):
+        neutral[key] = _number(hit_stats, key) / home_half(factors[event])
+    neutral["h"] = neutral["1b"] + neutral["2b"] + neutral["3b"] + neutral["hr"]
+    return neutral
+
+
+def park_neutral_pitch_stats(pitch_stats, factors):
+    """
+    The pitcher's counts as if his home park were average, for the true-talent blend to read.
+    Home runs divide by the home_half of the home-run factor and the other hits by the
+    home_half of the hit factor; hits are their sum. Everything else stays actual.
+    No factors, or no stats, returns the stats as they are.
+    """
+    if not pitch_stats or not factors:
+        return pitch_stats
+    neutral = dict(pitch_stats)
+    hr = _number(pitch_stats, "hr")
+    neutral["hr"] = hr / home_half(factors["hr"])
+    neutral["h"] = (_number(pitch_stats, "h") - hr) / home_half(factors["hit"]) + neutral["hr"]
+    return neutral
+
+
 def true_talent_hitter_rates(hit_stats):
     """
     The hitter card pulled toward his Statcast expected stats.

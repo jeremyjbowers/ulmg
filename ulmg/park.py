@@ -12,6 +12,10 @@ The sim reads singles (pf_1b), doubles (pf_2b), triples (pf_3b) and home runs
 Those event scores are how a game at Coors Field scores more runs than a game
 at Tropicana Field. The runs index is not applied on top of the event scores.
 
+Cards come out the other way. generate_cards divides each player's counts by the
+half-weighted factors of his real MLB home park (neutral_factors, through
+mlb_org_venues), so the sim applies the ULMG home park to a park-neutral card.
+
 `rules` is what the game page draws the park from. Missing keys are filled
 from DEFAULT_RULES, the generic park. load_park_dimensions writes them from
 data/parks/dimensions.json, keyed by MLB venue id.
@@ -88,6 +92,54 @@ _EVENT_FACTORS = (
     ("triple_factor", "pf_3b"),
     ("hr_factor", "pf_hr"),
 )
+
+
+# FanGraphs club abbreviations where they differ from the club in the dimension file.
+FANGRAPHS_CLUBS = {
+    "CHW": "CWS",
+    "KCR": "KC",
+    "OAK": "ATH",
+    "SDP": "SD",
+    "SFG": "SF",
+    "TBR": "TB",
+    "WAS": "WSH",
+    "WSN": "WSH",
+}
+
+
+def mlb_org_venues(path=None):
+    """Venue rows by MLB club abbreviation, matched through the club and MLB venue id in the dimension file."""
+    clubs = {str(venue_id): entry.get("club") for venue_id, entry in dimension_file(path).items() if entry.get("club")}
+    venues = models.Venue.objects.filter(mlb_venue_id__in=list(clubs)).order_by("pk")
+    found = {}
+    for venue in venues:
+        found.setdefault(clubs[str(venue.mlb_venue_id)], venue)
+    return found
+
+
+def venue_for_mlb_org(mlb_org, venues):
+    """The real MLB park for a FanGraphs club abbreviation. A player on two clubs ("- - -") has none."""
+    club = (mlb_org or "").strip().upper()
+    return venues.get(FANGRAPHS_CLUBS.get(club, club))
+
+
+def neutral_factors(venue):
+    """
+    The park factors a card is neutralized by, 1.0 meaning average: single, double, triple
+    and hr as the sim reads them, and hit (all hits) for pitchers. An event with no index
+    uses park_factor, then pf_runs, as engine_park does. None when the park has no scores.
+    """
+    if venue is None:
+        return None
+    fallback = _index(getattr(venue, "park_factor", None))
+    if fallback is None:
+        fallback = _index(getattr(venue, "pf_runs", None))
+    factors = {}
+    for key, attr in (("single", "pf_1b"), ("double", "pf_2b"), ("triple", "pf_3b"), ("hr", "pf_hr"), ("hit", "pf_h")):
+        factors[key] = _index(getattr(venue, attr, None))
+    if fallback is None and all(value is None for value in factors.values()):
+        return None
+    return {key: value if value is not None else (fallback if fallback is not None else 1.0) for key, value in factors.items()}
 
 
 def home_venue(team):
