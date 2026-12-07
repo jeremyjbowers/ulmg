@@ -9,14 +9,20 @@ from ulmg import cards, models, usage
 # a 27 ft/s sprint, or a FanGraphs Spd of 5 when the line has no sprint speed.
 SPD_AVERAGE = 5
 
-# A hitter's wash is his bat alone: wRC+, which is park-adjusted and leaves out
-# the glove, since the defense line shows each position he can play.
-# 100 is average and 30 points either side is the full wash.
+# A hitter's wash is what his engine card produces against a league-average
+# pitcher in a neutral park: the card's wOBA over the league line's, with his
+# vsL and vsR lines mixed by how often the league's hitters from his side saw
+# each hand. The card is already park-neutral and blended, and the glove is
+# left out, since the defense line shows each position he can play.
+# Forty points of wOBA either side is the full wash, about 30 points of wRC+.
 # The summary line still shows FanGraphs WAR per 600 plate appearances.
 # An xFIP of 4.10 is an average arm, and 0.80 of xFIP reaches the full wash.
-WRC_AVERAGE = 100
-WRC_SPAN = 30
+WOBA_SPAN = 0.040
 PA_PER_RATE = 600
+
+# wOBA linear weights per plate appearance (FanGraphs Guts, 2024, rounded). The wash
+# compares two lines with the same weights, so a season's drift barely moves it.
+WOBA_WEIGHTS = {"bb": 0.69, "hbp": 0.72, "single": 0.88, "double": 1.25, "triple": 1.59, "hr": 2.05}
 PITCHER_AVERAGE = 4.10
 PITCHER_SPAN = 0.80
 
@@ -47,11 +53,14 @@ def load(players, season):
         )
     }
     cards.load_played_positions(players, season - 1)
+    line = models.LeaguePlatoonLine.objects.filter(season=season - 1).first()
+    for card in stored.values():
+        card._league_cells = line.cells if line else {}
     return stats, stored
 
 
 def hitter_card(player, hit, card):
-    """Name, hand, the slash, homers and steals, plus PA, speed and WAR. The card wash is wRC+; each platoon line has its own OPS wash."""
+    """Name, hand, the slash, homers and steals, plus PA, speed and WAR. The card wash is the card against the league; each platoon line has its own OPS wash."""
     hit = hit or {}
     versus_left = _platoon_side(card, card.hitter_rates_vs_lhp if card is not None else None)
     versus_right = _platoon_side(card, card.hitter_rates_vs_rhp if card is not None else None)
@@ -76,7 +85,7 @@ def hitter_card(player, hit, card):
         "speed_label": speed_label(card.spd if card is not None else None),
         "positions": _lineup_positions(card, player, played),
         "emergency_positions": [row["position"] for row in rows if row["emergency"]],
-        "shade": hitter_shade(_wrc_value(hit, card)),
+        "shade": hitter_shade(neutral_woba_above_average(card, player.bats)),
     }
 
 
@@ -146,12 +155,67 @@ def war_per_600(hit):
     return war * PA_PER_RATE / pa
 
 
-def hitter_shade(wrc_plus):
-    """Pale green above a 100 wRC+, light pink below. None at average or with no wRC+."""
-    value = _stat_number(wrc_plus)
+def woba(rates):
+    """wOBA per plate appearance for a line in the engine's hitter keys."""
+    return sum(weight * (rates.get(key) or 0) for key, weight in WOBA_WEIGHTS.items())
+
+
+def _league_cells(card):
+    """The card season's league platoon cells, remembered on the card. load() reads them once for every card."""
+    cells = getattr(card, "_league_cells", None)
+    if cells is None:
+        line = models.LeaguePlatoonLine.objects.filter(season=card.season).first()
+        cells = line.cells if line else {}
+        card._league_cells = cells
+    return cells
+
+
+def _share_versus_left(cells, bats):
+    """How often the league's hitters from his side faced a left-hander. A switch hitter or an unknown side uses every hitter."""
+    if bats in ("L", "R"):
+        sides = (bats,)
+    else:
+        sides = ("L", "R")
+    left = sum((cells.get(f"{side}vL") or {}).get("pa", 0) for side in sides)
+    right = sum((cells.get(f"{side}vR") or {}).get("pa", 0) for side in sides)
+    if left + right <= 0:
+        return None
+    return left / (left + right)
+
+
+def neutral_woba_above_average(card, bats):
+    """
+    The card's wOBA against a league-average pitcher in a neutral park, less the league's.
+    With both platoon lines, they mix by the league's share of PA against left-handers
+    for his side; otherwise the overall card stands in. None without a card, a line,
+    or the card season's league platoon line.
+    """
+    if card is None:
+        return None
+    cells = _league_cells(card)
+    total = sum((cells[cell] or {}).get("pa", 0) for cell in cells)
+    if total <= 0:
+        return None
+    league = sum(cells[cell].get("pa", 0) * woba(cells[cell]) for cell in cells) / total
+
+    versus_left = card.hitter_rates_vs_lhp
+    versus_right = card.hitter_rates_vs_rhp
+    share = _share_versus_left(cells, bats)
+    if versus_left and versus_right and share is not None:
+        value = share * woba(versus_left) + (1 - share) * woba(versus_right)
+    elif card.hitter_rates:
+        value = woba(card.hitter_rates)
+    else:
+        return None
+    return value - league
+
+
+def hitter_shade(woba_above_average):
+    """Pale green above a league-average card, light pink below. None at average or with no line."""
+    value = _stat_number(woba_above_average)
     if value is None:
         return None
-    return shade_color((value - WRC_AVERAGE) / WRC_SPAN)
+    return shade_color(value / WOBA_SPAN)
 
 
 def pitcher_shade(xfip):

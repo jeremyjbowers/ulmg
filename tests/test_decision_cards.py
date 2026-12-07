@@ -14,6 +14,13 @@ def _greenness(color):
     return green - red
 
 
+# A league-average hitter line in the engine's keys.
+LEAGUE_RATES = {
+    "k": 0.22, "bb": 0.08, "hbp": 0.01, "single": 0.14,
+    "double": 0.045, "triple": 0.004, "hr": 0.03, "bip_out": 0.471,
+}
+
+
 # Classes and declarations that take the vsR slash off the card. `truncate` is
 # overflow:hidden, text-overflow:ellipsis, and white-space:nowrap. Edge on
 # Windows drops the glyphs when that meets text-align:right, and leaves the wash.
@@ -92,7 +99,8 @@ class DecisionCardTestCase(TestCase):
         self.assertEqual(shown["war_label"], "4.2")
         self.assertEqual(shown["rate_label"], "4.2")
         self.assertEqual(shown["wrc_label"], "140")
-        self.assertEqual(shown["shade"], decision_cards.hitter_shade(140))
+        # No league line for the card season, so the card has nothing to wash against.
+        self.assertIsNone(shown["shade"])
         self.assertIn("/", shown["slash"])
         self.assertIn("CF +3.5", shown["defense_label"])
         self.assertIn("LF -1.2", shown["defense_label"])
@@ -225,36 +233,79 @@ class DecisionCardTestCase(TestCase):
         self.assertEqual(shown["wrc_label"], "80")
         self.assertEqual(shown["rate_label"], "3.6")
 
-    def test_the_hitter_wash_tracks_the_bat_not_the_glove(self):
-        # A 105 wRC+ bat with a -10 glove at short and 1.5 WAR per 600 washes green, not pink.
-        player = self.player("Bat first")
-        shown = decision_cards.hitter_card(player, {"pa": 489, "war": 1.2, "wrc_plus": 105}, None)
-        self.assertEqual(shown["rate_label"], "1.5")
-        self.assertEqual(shown["shade"], decision_cards.hitter_shade(105))
-        red, green_channel, _ = [int(shown["shade"][i:i + 2], 16) for i in (1, 3, 5)]
-        self.assertGreater(green_channel, red)
+    def league_line(self, season=2026):
+        # Every cell hits like the league; left-handed batters see a left-hander in 25 of 100 PA.
+        cells = {}
+        for cell, pa in (("LvL", 2500), ("LvR", 7500), ("RvL", 3000), ("RvR", 7000)):
+            cells[cell] = dict(LEAGUE_RATES, pa=pa)
+        return models.LeaguePlatoonLine.objects.create(season=season, cells=cells)
 
-    def test_the_card_wrc_plus_wins_over_the_stat_line(self):
-        player = self.player("Carded")
-        card = models.Card.objects.create(player=player, season=2026, plate_appearances=500, wrc_plus=70)
-        shown = decision_cards.hitter_card(player, {"pa": 500, "war": 4, "wrc_plus": 130}, card)
-        self.assertEqual(shown["shade"], decision_cards.hitter_shade(70))
+    def test_the_hitter_wash_is_the_card_against_the_league_in_a_neutral_park(self):
+        self.league_line()
+        player = self.player("Neutral")
+        better = dict(LEAGUE_RATES, single=LEAGUE_RATES["single"] + 0.03, bip_out=LEAGUE_RATES["bip_out"] - 0.03)
+        card = models.Card.objects.create(
+            player=player, season=2026, hitter_rates=better,
+            hitter_rates_vs_lhp=dict(LEAGUE_RATES), hitter_rates_vs_rhp=better,
+        )
+        shown = decision_cards.hitter_card(player, {"pa": 489, "war": 1.2, "wrc_plus": 60}, card)
+        # A lefty sees right-handers in 75 of 100 PA, so three quarters of the single edge counts.
+        above = 0.75 * 0.03 * decision_cards.WOBA_WEIGHTS["single"]
+        self.assertAlmostEqual(decision_cards.neutral_woba_above_average(card, "L"), above)
+        self.assertEqual(shown["shade"], decision_cards.hitter_shade(above))
+        self.assertGreater(_greenness(shown["shade"]), 0)
 
-    def test_the_hitter_wash_is_centered_on_a_100_wrc_plus(self):
-        self.assertEqual(decision_cards.WRC_AVERAGE, 100)
-        self.assertEqual(decision_cards.WRC_SPAN, 30)
-        self.assertIsNone(decision_cards.hitter_shade(100))
-        self.assertEqual(decision_cards.hitter_shade(130), decision_cards.shade_color(1))
-        self.assertEqual(decision_cards.hitter_shade(70), decision_cards.shade_color(-1))
-        self.assertEqual(decision_cards.hitter_shade(115), decision_cards.shade_color(0.5))
+    def test_a_right_handed_batter_uses_the_right_handed_mix(self):
+        self.league_line()
+        player = models.Player.objects.create(name="Righty", position="OF", level="V", bats="R", throws="R")
+        better = dict(LEAGUE_RATES, hr=LEAGUE_RATES["hr"] + 0.01, bip_out=LEAGUE_RATES["bip_out"] - 0.01)
+        card = models.Card.objects.create(
+            player=player, season=2026, hitter_rates=better,
+            hitter_rates_vs_lhp=better, hitter_rates_vs_rhp=dict(LEAGUE_RATES),
+        )
+        self.assertAlmostEqual(
+            decision_cards.neutral_woba_above_average(card, "R"), 0.3 * 0.01 * decision_cards.WOBA_WEIGHTS["hr"]
+        )
+
+    def test_a_card_without_splits_uses_its_overall_line(self):
+        self.league_line()
+        player = self.player("No splits")
+        card = models.Card.objects.create(player=player, season=2026, hitter_rates=dict(LEAGUE_RATES))
+        self.assertAlmostEqual(decision_cards.neutral_woba_above_average(card, "L"), 0.0)
+        self.assertIsNone(decision_cards.hitter_card(player, {"pa": 600, "wrc_plus": 140}, card)["shade"])
+
+    def test_no_card_or_no_league_line_is_no_wash(self):
+        player = self.player("Unlined")
+        card = models.Card.objects.create(player=player, season=2026, hitter_rates=dict(LEAGUE_RATES))
+        self.assertIsNone(decision_cards.neutral_woba_above_average(card, "L"))
+        self.assertIsNone(decision_cards.hitter_card(player, {"pa": 600, "wrc_plus": 140}, card)["shade"])
+        self.assertIsNone(decision_cards.hitter_card(player, {"pa": 600, "wrc_plus": 140}, None)["shade"])
+
+    def test_load_reads_the_league_line_once_for_every_card(self):
+        self.league_line(2025)
+        first = self.player("First")
+        second = self.player("Second")
+        for player in (first, second):
+            models.Card.objects.create(player=player, season=2025, hitter_rates=dict(LEAGUE_RATES))
+        _stats, stored = decision_cards.load([first, second], 2026)
+        with self.assertNumQueries(0):
+            for player in (first, second):
+                decision_cards.neutral_woba_above_average(stored[player.id], "L")
+
+    def test_the_hitter_wash_is_centered_on_a_league_average_card(self):
+        self.assertEqual(decision_cards.WOBA_SPAN, 0.040)
+        self.assertIsNone(decision_cards.hitter_shade(0))
+        self.assertEqual(decision_cards.hitter_shade(0.040), decision_cards.shade_color(1))
+        self.assertEqual(decision_cards.hitter_shade(-0.040), decision_cards.shade_color(-1))
+        self.assertEqual(decision_cards.hitter_shade(0.020), decision_cards.shade_color(0.5))
 
     def test_the_wash_runs_from_a_pale_green_to_a_light_pink(self):
-        self.assertIsNone(decision_cards.hitter_shade(100))
+        self.assertIsNone(decision_cards.hitter_shade(0))
         self.assertIsNone(decision_cards.pitcher_shade(4.10))
         self.assertIsNone(decision_cards.hitter_shade(None))
         self.assertIsNone(decision_cards.pitcher_shade(""))
-        green = decision_cards.hitter_shade(130)
-        pink = decision_cards.hitter_shade(70)
+        green = decision_cards.hitter_shade(0.040)
+        pink = decision_cards.hitter_shade(-0.040)
         self.assertEqual(green, decision_cards.shade_color(1))
         self.assertEqual(pink, decision_cards.shade_color(-1))
         self.assertEqual(decision_cards.pitcher_shade(2.5), green)
@@ -262,7 +313,7 @@ class DecisionCardTestCase(TestCase):
         for color in (green, pink):
             channels = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
             self.assertTrue(all(channel >= 190 for channel in channels), color)
-        modest = decision_cards.hitter_shade(112)
+        modest = decision_cards.hitter_shade(0.016)
         red, green_channel, _ = [int(modest[i:i + 2], 16) for i in (1, 3, 5)]
         self.assertIsNotNone(modest)
         self.assertNotEqual(modest, green)
@@ -337,8 +388,9 @@ class DecisionCardTestCase(TestCase):
         self.assertNotRegex(card_rule, _CLIPPED_STYLE)
 
     def test_the_card_wash_is_the_bat_and_each_split_keeps_its_own(self):
-        # A 140 wRC+ is a full green. A .311 OPS vs LHP is pink, and it
+        # Mixed 25/75 by hand, this card is over the league, so green. A .311 OPS vs LHP is pink, and it
         # belongs on that line: the name and the WAR stay on the player wash.
+        self.league_line()
         player = self.player("Glove first")
         card = models.Card.objects.create(
             player=player,
@@ -347,7 +399,8 @@ class DecisionCardTestCase(TestCase):
             hitter_rates_vs_rhp={"k": 0, "bb": 0, "hbp": 0, "single": 0.2, "double": 0, "triple": 0, "hr": 0.1},
         )
         shown = decision_cards.hitter_card(player, {"pa": 600, "war": 4.4, "wrc_plus": 140}, card)
-        self.assertEqual(shown["shade"], decision_cards.shade_color(1))
+        self.assertEqual(shown["shade"], decision_cards.hitter_shade(decision_cards.neutral_woba_above_average(card, "L")))
+        self.assertGreater(_greenness(shown["shade"]), 0)
         self.assertNotEqual(shown["shade_vs_l"], shown["shade"])
         html = render_to_string("includes/decision_card.html", {"card": shown})
         open_tag = html.split(">", 1)[0]
@@ -364,14 +417,15 @@ class DecisionCardTestCase(TestCase):
         self.assertIsNone(decision_cards.ops_shade(0.348 + 0.370))
         self.assertIsNotNone(decision_cards.ops_shade(0.329 + 0.356))
         self.assertIsNotNone(decision_cards.ops_shade(0.311 + 0.440))
-        # A 140 and a 125 wRC+ are both above a 100 average, 140 at the full green.
+        # Forty and twenty points of wOBA over the league are both green, forty at the full green.
         self.assertGreaterEqual(
-            _greenness(decision_cards.hitter_shade(140)),
-            _greenness(decision_cards.hitter_shade(125)),
+            _greenness(decision_cards.hitter_shade(0.040)),
+            _greenness(decision_cards.hitter_shade(0.020)),
         )
-        self.assertGreater(_greenness(decision_cards.hitter_shade(125)), 0)
+        self.assertGreater(_greenness(decision_cards.hitter_shade(0.020)), 0)
 
     def test_an_ordinary_line_against_righties_does_not_paint_over_the_card_wash(self):
+        self.league_line()
         player = self.player("Ordinary vs righties")
         card = models.Card.objects.create(
             player=player,
@@ -416,6 +470,7 @@ class DecisionCardTestCase(TestCase):
         self.assertNotIn("DH", shown["emergency_positions"])
 
     def test_normal_shows_the_baseball_card_line_and_leaves_the_wash_off(self):
+        self.league_line()
         player = self.player("Slugger")
         card = models.Card.objects.create(
             player=player,
