@@ -9,10 +9,10 @@ from ulmg import cards, models, usage
 # a 27 ft/s sprint, or a FanGraphs Spd of 5 when the line has no sprint speed.
 SPD_AVERAGE = 5
 
-# A hitter's wash is what his engine card produces against a league-average
-# pitcher in a neutral park: the card's wOBA over the league line's, with his
-# vsL and vsR lines mixed by how often the league's hitters from his side saw
-# each hand. The card is already park-neutral and blended, and the glove is
+# A hitter's card splits down the middle. The left half is washed by what his vsL
+# line produces against a league-average left-hander in a neutral park, and the
+# right half by his vsR line against a right-hander: each line's wOBA over the
+# league line's. The card is already park-neutral and blended, and the glove is
 # left out, since the defense line shows each position he can play.
 # Forty points of wOBA either side is the full wash, about 30 points of wRC+.
 # The summary line still shows FanGraphs WAR per 600 plate appearances.
@@ -30,11 +30,9 @@ PITCHER_SPAN = 0.80
 PALE_GREEN = (198, 228, 208)
 LIGHT_PINK = (250, 214, 220)
 
-# League-average OPS the platoon wash is centered on. Two tenths of OPS is the full wash.
-# Fewer than six points off that average is not a wash: it would read as a white patch on the card.
-OPS_AVERAGE = 0.720
-OPS_SPAN = 0.200
-OPS_QUIET = 0.006
+# An average half stays white. The divider between the halves is the card border's gray.
+WHITE = "#ffffff"
+DIVIDER = "#d1d5db"
 
 # A shown defensive rating of this or worse, in runs, is not a normal button.
 # -10 itself is emergency. The button stays available under Emergency only.
@@ -60,10 +58,13 @@ def load(players, season):
 
 
 def hitter_card(player, hit, card):
-    """Name, hand, the slash, homers and steals, plus PA, speed and WAR. The card wash is the card against the league; each platoon line has its own OPS wash."""
+    """Name, hand, the slash, homers and steals, plus PA, speed and WAR. The card is washed in halves: vsL left, vsR right."""
     hit = hit or {}
     versus_left = _platoon_side(card, card.hitter_rates_vs_lhp if card is not None else None)
     versus_right = _platoon_side(card, card.hitter_rates_vs_rhp if card is not None else None)
+    left_above, right_above = split_woba_above_average(card)
+    shade_vs_l = hitter_shade(left_above)
+    shade_vs_r = hitter_shade(right_above)
     played = cards.played_positions(player, card.season) if card is not None else None
     rows = _defense_rows(card, player, played)
     return {
@@ -78,14 +79,15 @@ def hitter_card(player, hit, card):
         "sb_label": _count_label(hit, "sb"),
         "slash_vs_l": versus_left["slash"],
         "slash_vs_r": versus_right["slash"],
-        "shade_vs_l": versus_left["shade"],
-        "shade_vs_r": versus_right["shade"],
+        "shade_vs_l": shade_vs_l,
+        "shade_vs_r": shade_vs_r,
+        "halves": card_halves(shade_vs_l, shade_vs_r),
         "defense_label": _defense(card, player, played),
         "defense_rows": rows,
         "speed_label": speed_label(card.spd if card is not None else None),
         "positions": _lineup_positions(card, player, played),
         "emergency_positions": [row["position"] for row in rows if row["emergency"]],
-        "shade": hitter_shade(neutral_woba_above_average(card, player.bats)),
+        "shade": None,
     }
 
 
@@ -170,44 +172,36 @@ def _league_cells(card):
     return cells
 
 
-def _share_versus_left(cells, bats):
-    """How often the league's hitters from his side faced a left-hander. A switch hitter or an unknown side uses every hitter."""
-    if bats in ("L", "R"):
-        sides = (bats,)
-    else:
-        sides = ("L", "R")
-    left = sum((cells.get(f"{side}vL") or {}).get("pa", 0) for side in sides)
-    right = sum((cells.get(f"{side}vR") or {}).get("pa", 0) for side in sides)
-    if left + right <= 0:
-        return None
-    return left / (left + right)
-
-
-def neutral_woba_above_average(card, bats):
+def split_woba_above_average(card):
     """
-    The card's wOBA against a league-average pitcher in a neutral park, less the league's.
-    With both platoon lines, they mix by the league's share of PA against left-handers
-    for his side; otherwise the overall card stands in. None without a card, a line,
-    or the card season's league platoon line.
+    (vsL, vsR): each platoon line's wOBA against a league-average pitcher of that hand
+    in a neutral park, less the league line's. A missing split uses the overall card.
+    (None, None) without a card, a line, or the card season's league platoon line.
     """
     if card is None:
-        return None
+        return (None, None)
     cells = _league_cells(card)
     total = sum((cells[cell] or {}).get("pa", 0) for cell in cells)
     if total <= 0:
-        return None
+        return (None, None)
     league = sum(cells[cell].get("pa", 0) * woba(cells[cell]) for cell in cells) / total
+    values = []
+    for rates in (card.hitter_rates_vs_lhp, card.hitter_rates_vs_rhp):
+        line = rates or card.hitter_rates
+        values.append(woba(line) - league if line else None)
+    return tuple(values)
 
-    versus_left = card.hitter_rates_vs_lhp
-    versus_right = card.hitter_rates_vs_rhp
-    share = _share_versus_left(cells, bats)
-    if versus_left and versus_right and share is not None:
-        value = share * woba(versus_left) + (1 - share) * woba(versus_right)
-    elif card.hitter_rates:
-        value = woba(card.hitter_rates)
-    else:
+
+def card_halves(left, right):
+    """The card background: the vsL color on the left half, vsR on the right, a one-pixel divider between. None when neither side is washed."""
+    if left is None and right is None:
         return None
-    return value - league
+    left = left or WHITE
+    right = right or WHITE
+    return (
+        f"linear-gradient(to right, {left} 0 calc(50% - 0.5px), "
+        f"{DIVIDER} calc(50% - 0.5px) calc(50% + 0.5px), {right} calc(50% + 0.5px) 100%)"
+    )
 
 
 def hitter_shade(woba_above_average):
@@ -224,14 +218,6 @@ def pitcher_shade(xfip):
     if value is None:
         return None
     return shade_color((PITCHER_AVERAGE - value) / PITCHER_SPAN)
-
-
-def ops_shade(ops):
-    """Pale green above a .720 OPS, light pink below. None within six points of average, or with no OPS."""
-    value = _stat_number(ops)
-    if value is None or abs(value - OPS_AVERAGE) < OPS_QUIET:
-        return None
-    return shade_color((value - OPS_AVERAGE) / OPS_SPAN)
 
 
 def speed_label(spd):
@@ -313,18 +299,12 @@ def _format_slash(line):
     return f"{fmt(line['avg'])}/{fmt(line['obp'])}/{fmt(line['slg'])}"
 
 
-def _line_ops(line):
-    if not line or line["obp"] is None or line["slg"] is None:
-        return None
-    return line["obp"] + line["slg"]
-
-
 def _platoon_side(card, rates):
-    """The slash and wash for one side. Missing split rates fall back to the overall card."""
+    """The slash for one side. Missing split rates fall back to the overall card."""
     line = models.Card._hitter_line_from(rates) if rates else None
     if line is None and card is not None:
         line = card.hitter_line()
-    return {"slash": _format_slash(line), "shade": ops_shade(_line_ops(line))}
+    return {"slash": _format_slash(line)}
 
 
 def _slash(card):
