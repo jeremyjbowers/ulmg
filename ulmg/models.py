@@ -762,6 +762,22 @@ class Player(BaseModel):
             )
         return None
 
+    def roster_defense_display(self):
+        """
+        Carded defense for the roster Def column.
+        Each position he qualifies at, with its runs, in the column's display order.
+        None when this card season has no carded glove.
+        """
+        if hasattr(self, "roster_cards"):
+            card = self.roster_cards[0] if self.roster_cards else None
+        elif self.pk:
+            card = self.cards.filter(season=cards.card_season()).first()
+        else:
+            card = None
+        if card is None:
+            return None
+        return cards.format_defense_display(card.defense_display())
+
     @property
     def age(self):
         if self.birthdate:

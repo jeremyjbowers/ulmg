@@ -2,7 +2,7 @@
 {# ABOUTME: Expects stats (PlayerStatSeason or None) and fallback_position. #}
 {% load ulmg_tags %}
 
-<td class="cell-max-75">{% if stats and stats.position_display %}{{ stats.position_display }}{% else %}{{ fallback_position|default_if_none:"—" }}{% endif %}</td>
+<td class="cell-max-75">{% if roster_defense and p.roster_defense_display %}{{ p.roster_defense_display }}{% elif stats and stats.position_display %}{{ stats.position_display }}{% else %}{{ fallback_position|default_if_none:"—" }}{% endif %}</td>
 
 <td data-value="{% if stats %}{{ stats.season }}{% else %}-1{% endif %}">
     {% if stats %}{{ stats.season }}{% else %}-{% endif %}

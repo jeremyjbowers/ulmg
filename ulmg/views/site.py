@@ -182,13 +182,19 @@ def _roster_stat_queryset(stat_season, classification):
 
 
 def _roster_players(team, stat_season_queryset):
-    """Hitters and pitchers on a team, with that season's stat rows prefetched."""
+    """Hitters and pitchers on a team, with the displayed stat rows and card-season glove prefetched."""
+    card_year = cards.card_season()
     team_players = models.Player.objects.filter(team=team).select_related("team").prefetch_related(
         Prefetch(
             "playerstatseason_set",
             queryset=stat_season_queryset,
             to_attr="current_season_stats",
-        )
+        ),
+        Prefetch(
+            "cards",
+            queryset=models.Card.objects.filter(season=card_year),
+            to_attr="roster_cards",
+        ),
     )
     hitters = list(
         team_players.exclude(position="P").order_by(
@@ -200,6 +206,7 @@ def _roster_players(team, stat_season_queryset):
             "-level_order", "last_name", "first_name"
         )
     )
+    cards.load_played_positions(hitters, card_year)
     return team_players, hitters, pitchers
 
 

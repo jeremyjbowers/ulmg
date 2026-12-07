@@ -106,7 +106,7 @@
                 <td>{% if p.bats_throws_display %}{{ p.bats_throws_display }}{% else %}—{% endif %}</td>
                 <td>{% if p.level %}{{ p.level }}{% else %}—{% endif %}</td>
                 <td class="club">{% if p.is_ulmg_reserve %}RES{% elif p.is_ulmg_mlb_roster and not p.is_ulmg_aaa_roster %}MLB{% elif p.is_ulmg_aaa_roster %}AAA{% else %}—{% endif %}</td>
-                <td class="def">{% if stats and stats.position_display %}{{ stats.position_display }}{% else %}—{% endif %}</td>
+                <td class="def">{% if p.roster_defense_display %}{{ p.roster_defense_display }}{% elif stats and stats.position_display %}{{ stats.position_display }}{% else %}—{% endif %}</td>
                 <td>{% if stats and stats.hit_stats.pa > 0 %}{{ stats.hit_stats.pa }}{% else %}—{% endif %}</td>
                 <td>{% if stats and stats.hit_stats.pa > 0 and stats.hit_stats.avg %}{{ stats.hit_stats.avg|floatformat:3|kill_leading_zero }}{% else %}—{% endif %}</td>
                 <td>{% if stats and stats.hit_stats.pa > 0 and stats.hit_stats.obp %}{{ stats.hit_stats.obp|floatformat:3|kill_leading_zero }}{% else %}—{% endif %}</td>
