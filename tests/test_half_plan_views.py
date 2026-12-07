@@ -10,7 +10,7 @@ from django.test import Client, TestCase, override_settings
 from ulmg import computer_manager, decision_cards, models, plans, schedule, usage, utils
 from ulmg.views.plan import by_last_name
 from tests.plan_fixtures import HITTER_RATES, SEASON, Roster, create_hitter, create_pitcher, create_season
-from tests.test_decision_cards import assert_vs_r_is_on_the_card
+from tests.test_decision_cards import _greenness, assert_vs_r_is_on_the_card
 
 
 def form_data(roster, rotation=None, vs_lhp=None, vs_rhp=None):
@@ -202,15 +202,20 @@ class PublicPlanTestCase(PlanViewsTestCase):
         quiet = articles(public, catcher.id)[0]
         self.assertLess(quiet.index("vsL .111/.200/.111"), quiet.index("vsR .300/.300/.600"))
         self.assertNotIn("background-color", quiet)
+        league = {"k": 0.22, "bb": 0.08, "hbp": 0.01, "single": 0.14, "double": 0.045, "triple": 0.004, "hr": 0.03}
+        models.LeaguePlatoonLine.objects.create(
+            season=card.season, cells={cell: dict(league, pa=1000) for cell in ("LvL", "LvR", "RvL", "RvR")}
+        )
         self.as_user(self.owner).post("/my/stats-view/", {"stats_view": "advanced", "next": PLAN_URL})
         body = self.client.get(PLAN_URL).content.decode()
         shown = articles(body, catcher.id)[0]
         built = decision_cards.hitter_card(catcher, {"pa": 600}, card)
         self.assertLess(shown.index("vsL .111/.200/.111"), shown.index("vsR .300/.300/.600"))
-        self.assertNotIn("linear-gradient", shown)
-        self.assertLess(shown.index(f"background-color: {built['shade_vs_l']}"), shown.index("vsL"))
-        self.assertLess(shown.index("vsL"), shown.index(f"background-color: {built['shade_vs_r']}"))
-        self.assertLess(shown.index(f"background-color: {built['shade_vs_r']}"), shown.index("vsR"))
+        # The card splits down the middle: vsL's color on the left half, vsR's on the right.
+        self.assertIn(f"background: {built['halves']}", shown.split(">", 1)[0])
+        self.assertLess(_greenness(built["shade_vs_l"]), 0)
+        self.assertGreater(_greenness(built["shade_vs_r"]), 0)
+        self.assertNotIn("background-color", shown)
         assert_vs_r_is_on_the_card(self, quiet, ".300/.300/.600")
         assert_vs_r_is_on_the_card(self, shown, ".300/.300/.600")
 
