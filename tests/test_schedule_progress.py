@@ -1,5 +1,5 @@
 # ABOUTME: Tests home and away progress, and the in-season bar that offers the next road game.
-# ABOUTME: Percents come from the scheduled games. A finished away schedule leaves the button. Staff get the club on the schedule.
+# ABOUTME: Percents come from the scheduled games. A finished away schedule leaves the button. A signed-in viewer gets the club on the schedule.
 
 import re
 from unittest.mock import patch
@@ -106,7 +106,7 @@ class PlayBarTest(TestCase):
         self.assertTrue(bar["away_complete"])
         self.assertIsNone(bar["game"])
         self.assertEqual(bar["away"]["percent"], 100)
-        self.assertIsNone(bar["staff"])
+        self.assertIsNone(bar["club"])
 
     def test_staff_on_a_schedule_get_that_clubs_next_road_game(self):
         foe = models.Team.objects.create(abbreviation="BOS", city="Boston", nickname="Pilgrims", division="Rickey")
@@ -116,29 +116,30 @@ class PlayBarTest(TestCase):
         bar = play_bar_for(staff, None, self.home, schedule_team=self.home)
         self.assertIsNone(bar["team"])
         self.assertIsNone(bar["home"])
-        self.assertEqual(bar["staff"]["team"], self.home)
-        self.assertEqual(bar["staff"]["game"].id, visiting[0].id)
-        self.assertFalse(bar["staff"]["done"])
+        self.assertEqual(bar["club"]["team"], self.home)
+        self.assertEqual(bar["club"]["game"].id, visiting[0].id)
+        self.assertFalse(bar["club"]["done"])
 
         self.owner.is_staff = True
         self.owner.save()
         own = play_bar_for(self.owner, self.road, self.road, schedule_team=self.road)
-        self.assertIsNone(own["staff"])
+        self.assertIsNone(own["club"])
         self.assertEqual(own["game"].id, self.games[1].id)
         other = play_bar_for(self.owner, self.road, self.home, schedule_team=self.home)
         self.assertEqual(other["game"].id, self.games[1].id)
-        self.assertEqual(other["staff"]["game"].id, visiting[0].id)
+        self.assertEqual(other["club"]["game"].id, visiting[0].id)
         plain = play_bar_for(User.objects.create_user("plain"), None, self.home, schedule_team=self.home)
-        self.assertIsNone(plain)
+        self.assertEqual(plain["club"]["team"], self.home)
+        self.assertEqual(plain["club"]["game"].id, visiting[0].id)
 
         for game in visiting:
             game.home_score = 1
             game.road_score = 0
             game.save()
         finished = play_bar_for(staff, None, self.home, schedule_team=self.home)
-        self.assertTrue(finished["staff"]["done"])
-        self.assertIsNone(finished["staff"]["game"])
-        self.assertEqual(finished["staff"]["team"], self.home)
+        self.assertTrue(finished["club"]["done"])
+        self.assertIsNone(finished["club"]["game"])
+        self.assertEqual(finished["club"]["team"], self.home)
 
     def test_staff_may_open_only_that_clubs_next_road_game(self):
         staff = User.objects.create_user("commish", is_staff=True)
@@ -148,7 +149,21 @@ class PlayBarTest(TestCase):
         self.assertTrue(sim_game.can_play(staff, self.games[1]))
         self.assertFalse(sim_game.can_play(staff, self.games[2]))
         stranger = User.objects.create_user("stranger-2")
-        self.assertEqual(sim_game.open_seat_choices(stranger, self.games[1]), [])
+        self.assertFalse(stranger.is_staff)
+        self.assertEqual(sim_game.open_seat_choices(stranger, self.games[1]), [(sim_game.AWAY,)])
+        self.assertEqual(sim_game.open_seat_choices(stranger, self.games[2]), [])
+
+    def test_a_signed_in_manager_who_is_not_staff_can_open_the_next_road_game(self):
+        manager = User.objects.create_user("other-manager")
+        self.assertFalse(manager.is_staff)
+        owner = models.Owner.objects.create(user=manager, name="Other")
+        foe = models.Team.objects.create(abbreviation="BOS", city="Boston", nickname="Pilgrims", division="Rickey")
+        foe.owner_obj = owner
+        foe.save()
+        self.assertEqual(sim_game.open_seat_choices(manager, self.games[1]), [(sim_game.AWAY,)])
+        self.assertEqual(sim_game.open_seat_choices(manager, self.games[2]), [])
+        self.assertTrue(sim_game.can_play(manager, self.games[1]))
+        self.assertFalse(sim_game.can_play(manager, self.games[0]))
 
 
 def _bar(html):
@@ -220,8 +235,9 @@ class PlayBarPageTest(TestCase):
         plain = _bar(
             self.client.get(f"/teams/{self.home.abbreviation.lower()}/schedule/{ULMG_SEASON}/").content.decode()
         )
-        self.assertNotIn(f"Play next {self.home.abbreviation} game", plain)
-        self.assertEqual(plain.count("play-next"), 1)
+        self.assertIn(f'href="/games/{self.visiting[0].id}/" class="play-next', plain)
+        self.assertIn(f">Play next {self.home.abbreviation} game</a>", plain)
+        self.assertEqual(plain.count("play-next"), 2)
 
     def test_the_staff_button_is_dead_when_that_clubs_away_schedule_is_complete(self):
         self.owner.is_staff = True
@@ -256,3 +272,26 @@ class PlayBarPageTest(TestCase):
         later = self.client.get(f"/games/{self.games[2].id}/")
         self.assertContains(later, "You can't open this game")
         self.assertNotContains(later, "Proceed with this lineup")
+
+    def test_a_manager_who_is_not_staff_can_open_and_watch_that_clubs_next_road_game(self):
+        manager = User.objects.create_user("bos-manager")
+        self.assertFalse(manager.is_staff)
+        owner = models.Owner.objects.create(user=manager, name="Boston")
+        foe = models.Team.objects.get(abbreviation="BOS")
+        foe.owner_obj = owner
+        foe.save()
+        self.client.force_login(manager)
+        page = self.client.get(f"/teams/{self.road.abbreviation.lower()}/schedule/{ULMG_SEASON}/")
+        bar = _bar(page.content.decode())
+        self.assertIn(f'href="/games/{self.games[1].id}/" class="play-next', bar)
+        self.assertIn(f">Play next {self.road.abbreviation} game</a>", bar)
+        self.assertNotIn("Utilities", page.content.decode())
+        opened = self.client.get(f"/games/{self.games[1].id}/")
+        self.assertEqual(opened.status_code, 200)
+        self.assertContains(opened, "Proceed with this lineup")
+        self.assertContains(opened, f'action="/games/{self.games[1].id}/open/"')
+        later = self.client.get(f"/games/{self.games[2].id}/")
+        self.assertContains(later, "You can't open this game")
+        self.assertNotContains(later, "Proceed with this lineup")
+        utilities = self.client.get("/special/players/")
+        self.assertNotEqual(utilities.status_code, 200)

@@ -972,11 +972,12 @@ class SeatsTestCase(SimGameTestCase):
             sim_game.take_seat(log, self.manager, HOME, self.play(log).sequence, seeds=self.next_seed)
         self.assertIn("visiting side", str(refused.exception))
 
-    def test_a_manager_is_refused_another_teams_game(self):
-        with self.assertRaises(sim_game.GameRefused) as refused:
-            self.open(self.other_manager, seats=(AWAY,))
-        self.assertIn(f"Only {self.road.team.abbreviation}'s manager", str(refused.exception))
-        self.assertEqual(sim_game.open_seat_choices(self.other_manager, self.game), [])
+    def test_a_manager_who_is_not_staff_opens_another_teams_next_road_game(self):
+        self.assertFalse(self.other_manager.is_staff)
+        self.assertEqual(sim_game.open_seat_choices(self.other_manager, self.game), [(AWAY,)])
+        log = self.open(self.other_manager, seats=(AWAY,))
+        self.assertEqual(self.play(log).fold.seats[AWAY], self.other_manager.id)
+        self.assertIsNone(self.play(log).fold.seats[HOME])
 
     def test_a_manager_opens_only_his_next_unplayed_road_game(self):
         later = (

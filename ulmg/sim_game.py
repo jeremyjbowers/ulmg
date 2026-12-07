@@ -95,16 +95,15 @@ def is_owner_of(user, team):
 
 
 def plays_road_game(user, team):
-    """The club's manager, or staff playing that club's road game from the visiting seat."""
-    return is_owner_of(user, team) or getattr(user, "is_staff", False)
+    """Any signed-in manager can play a club's road game from the visiting seat."""
+    return bool(getattr(user, "is_authenticated", False)) and team is not None
 
 
 def open_seat_choices(user, game):
     """
     The seat choices a user may open a game with: a sim tester any unplayed
-    game as away, home or both; a manager his team's next unplayed road
-    game, from the visiting seat only; staff any team's next unplayed road
-    game, from the visiting seat only. Empty when he can't open it.
+    game as away, home or both; a signed-in manager the club's next unplayed
+    road game, from the visiting seat only. Empty when he can't open it.
     """
     if not user.is_authenticated or game.is_played or has_log(game):
         return []

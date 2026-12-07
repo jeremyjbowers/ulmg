@@ -209,9 +209,12 @@ class GamePageTestCase(gf.EngineMixin, TestCase):
         response = self.post("open", seats="home")
         self.assertContains(response, "visiting side")
         self.assertFalse(models.GameLog.objects.exists())
+
+    def test_a_manager_who_is_not_staff_can_open_the_visiting_seat(self):
+        self.assertFalse(self.other_manager.is_staff)
         response = self.post("open", user=self.other_manager, seats="away")
-        self.assertContains(response, "manager can play this game")
-        self.assertFalse(models.GameLog.objects.exists())
+        self.assertContains(response, 'id="hud"')
+        self.assertEqual(self.log().events.filter(kind=Event.SEAT, side=AWAY).get().user, self.other_manager)
 
     def test_a_tester_opens_both_seats_and_the_page_offers_both_sides_calls(self):
         self.client.force_login(self.tester)
@@ -272,7 +275,8 @@ class GamePageTestCase(gf.EngineMixin, TestCase):
         self.assertContains(home_schedule, f'href="/games/{self.game.id}/" class="play-next', count=1)
         self.client.force_login(self.other_manager)
         page = self.client.get(f"/teams/{self.road.team.abbreviation.lower()}/schedule/{gf.SEASON}/")
-        self.assertNotContains(page, f'href="/games/{self.game.id}/" class="play-next')
+        self.assertContains(page, f'href="/games/{self.game.id}/" class="play-next')
+        self.assertContains(page, f">Play next {self.road.team.abbreviation} game</a>")
         own = schedule.next_unplayed_road_game(self.home.team, gf.SEASON)
         self.assertContains(page, f'href="/games/{own.id}/" class="play-next', count=1)
         self.assertContains(page, f"Play next: Game {own.day} at {own.series.home_team.abbreviation}")

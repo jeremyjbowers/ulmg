@@ -165,13 +165,15 @@ class ScheduleViewsTestCase(TestCase):
             self.assertIn('data-day="81"', team)
             self.assertEqual(team.count('class="schedule-game"'), 81)
 
-    def test_navigation_leaves_schedule_and_standings_off_the_menu(self):
+    def test_navigation_links_schedule_standings_and_leaders(self):
         self.client.force_login(User.objects.create_user(username="reader"))
         body = self.client.get("/trades/").content.decode()
-        self.assertNotIn(">Schedule</a>", body)
-        self.assertNotIn(">Standings</a>", body)
+        self.assertIn('href="/schedule/" class="underline hidden sm:inline">Schedule</a>', body)
+        self.assertIn('href="/standings/" class="underline hidden sm:inline">Standings</a>', body)
+        self.assertIn('href="/leaders/" class="underline hidden sm:inline">Leaders</a>', body)
         self.assertEqual(self.client.get("/schedule/2027/").status_code, 200)
         self.assertEqual(self.client.get("/standings/2027/").status_code, 200)
+        self.assertEqual(self.client.get("/leaders/2027/").status_code, 200)
 
     def test_the_rest_of_the_site_still_requires_login(self):
         response = self.client.get("/teams/atl/")
