@@ -85,6 +85,9 @@ CATCHER = "C"
 FIRST_BASE = "1B"
 INFIELD_POSITIONS = ("1B", "2B", "3B", "SS")
 OUTFIELD_POSITIONS = ("LF", "CF", "RF")
+# A player qualified at CF can play either corner. The rating stored for that
+# corner is what he is offered. Qualifying at a corner does not grant the other.
+CORNER_OUTFIELD = ("LF", "RF")
 
 # An outfielder is listed at 2B, 3B, or SS when his rating there is better than this.
 # First base stays listed either way. A rating of -1.0 is not better than -1.
@@ -107,6 +110,8 @@ INF_TO_OF_PENALTY = 5
 
 # Qualification looks at this many MLB seasons, ending at the card season.
 # A position counts when those seasons record innings there. Zero innings does not.
+# Innings at CF in that window also qualify LF and RF. Every other position,
+# including CF itself, still needs its own innings there.
 # When none of the seasons have a fielding row, there is nothing to judge, and the
 # rating list is left as it is.
 QUALIFYING_YEARS = 3
@@ -869,7 +874,9 @@ def eligible_positions(primary, defense, throws=None, played=None):
     and catching do not qualify him elsewhere. A left-handed thrower is never listed at
     2B, 3B, SS, or C.
     When played is given, only those positions remain. It is the positions with innings
-    in the last QUALIFYING_YEARS. None leaves this list unchanged.
+    in the last QUALIFYING_YEARS. A player in that set at CF may also play LF and RF.
+    The corner keeps the rating already stored for it, and the move adds no penalty.
+    None leaves this list unchanged.
     """
     defense = defense or {}
     if primary in (CATCHER, FIRST_BASE):
@@ -897,7 +904,10 @@ def eligible_positions(primary, defense, throws=None, played=None):
     if throws == "L":
         listed = [position for position in listed if position not in LEFTY_BLOCKED_POSITIONS]
     if played is not None:
-        listed = [position for position in listed if position in played]
+        allowed = set(played)
+        if "CF" in allowed:
+            allowed.update(CORNER_OUTFIELD)
+        listed = [position for position in listed if position in allowed]
     return listed
 
 
@@ -905,7 +915,8 @@ def cannot_play(player, position, defense, primary, season):
     """
     Why he cannot be filed at position, or None. DH is always allowed.
     A position he has not played in the last QUALIFYING_YEARS is refused when
-    his fielding rows for that window are loaded.
+    his fielding rows for that window are loaded. LF and RF are not refused
+    on that basis when he qualified at CF.
     """
     if position in (None, "DH"):
         return None
