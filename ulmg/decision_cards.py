@@ -38,14 +38,15 @@ def load(players, season):
     """Card-season stats and cards for many players: ({id: (hit, pitch)}, {id: Card})."""
     players = list(players)
     stats = usage.card_stats_by_player(players, season)
-    cards = {
+    stored = {
         row.player_id: row
         for row in models.Card.objects.filter(
             player_id__in=[player.id for player in players],
             season=season - 1,
         )
     }
-    return stats, cards
+    cards.load_played_positions(players, season - 1)
+    return stats, stored
 
 
 def hitter_card(player, hit, card):
@@ -53,7 +54,8 @@ def hitter_card(player, hit, card):
     hit = hit or {}
     versus_left = _platoon_side(card, card.hitter_rates_vs_lhp if card is not None else None)
     versus_right = _platoon_side(card, card.hitter_rates_vs_rhp if card is not None else None)
-    rows = _defense_rows(card, player)
+    played = cards.played_positions(player, card.season) if card is not None else None
+    rows = _defense_rows(card, player, played)
     return {
         "player": player,
         "kind": "h",
@@ -68,10 +70,10 @@ def hitter_card(player, hit, card):
         "slash_vs_r": versus_right["slash"],
         "shade_vs_l": versus_left["shade"],
         "shade_vs_r": versus_right["shade"],
-        "defense_label": _defense(card, player),
+        "defense_label": _defense(card, player, played),
         "defense_rows": rows,
         "speed_label": speed_label(card.spd if card is not None else None),
-        "positions": _lineup_positions(card, player),
+        "positions": _lineup_positions(card, player, played),
         "emergency_positions": [row["position"] for row in rows if row["emergency"]],
         "shade": hitter_shade(war_per_600(hit)),
     }
@@ -265,13 +267,13 @@ def _slash(card):
     return _format_slash(line)
 
 
-def _defense_rows(card, player):
+def _defense_rows(card, player, played=None):
     """Eligible ratings, with a glove at EMERGENCY_DEFENSE or worse marked emergency."""
     if card is None:
         return []
     rows = []
     for position, runs in cards.shown_defense(
-        card.defense, cards.playing_primary(card, player), getattr(player, "throws", None)
+        card.defense, cards.playing_primary(card, player), getattr(player, "throws", None), played
     ):
         sign = "+" if runs > 0 else ""
         rows.append({
@@ -282,15 +284,15 @@ def _defense_rows(card, player):
     return rows
 
 
-def _defense(card, player):
-    rows = _defense_rows(card, player)
+def _defense(card, player, played=None):
+    rows = _defense_rows(card, player, played)
     return ", ".join(row["text"] for row in rows) if rows else "-"
 
 
-def _lineup_positions(card, player):
+def _lineup_positions(card, player, played=None):
     defense = card.defense if card is not None else None
     codes = list(cards.eligible_positions(
-        cards.playing_primary(card, player), defense, getattr(player, "throws", None)
+        cards.playing_primary(card, player), defense, getattr(player, "throws", None), played
     ))
     if "DH" not in codes:
         codes.append("DH")

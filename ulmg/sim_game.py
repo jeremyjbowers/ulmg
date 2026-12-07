@@ -511,6 +511,10 @@ class Play:
             }
             for pid in wanted:
                 self._cards[pid] = found.get(pid)
+            cards.load_played_positions(
+                [self._players[pid] for pid in wanted if pid in self._players],
+                self.season - 1,
+            )
         return self._cards[player.id]
 
     def platoon(self):

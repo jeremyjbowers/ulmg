@@ -108,6 +108,7 @@ def _roster_hitters(plan):
 
 
 def _cards_and_wars(players, season):
+    cards.load_played_positions(players, season - 1)
     cards_by_id = {
         card.player_id: card
         for card in models.Card.objects.filter(

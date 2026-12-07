@@ -105,6 +105,12 @@ LEFTY_BLOCKED_POSITIONS = ("2B", "3B", "SS", "C")
 # An infielder gives back this many runs on top of that when he is read out there.
 INF_TO_OF_PENALTY = 5
 
+# Qualification looks at this many MLB seasons, ending at the card season.
+# A position counts when those seasons record innings there. Zero innings does not.
+# When none of the seasons have a fielding row, there is nothing to judge, and the
+# rating list is left as it is.
+QUALIFYING_YEARS = 3
+
 # Display and tie-break order for card defense.
 DEFENSE_POSITIONS = ["C", "1B", "2B", "3B", "SS", "LF", "CF", "RF"]
 
@@ -615,6 +621,75 @@ def fielding_from_stats(fielding_stats):
     return fielding
 
 
+def positions_from_fielding(*fielding_rows):
+    """Positions with defensive innings in any of the stored FanGraphs fielding rows."""
+    played = set()
+    for row in fielding_rows:
+        played.update(fielding_from_stats(row))
+    return played
+
+
+def _remember_played(player, card_season, played):
+    try:
+        player._played_positions = (card_season, played)
+    except (AttributeError, TypeError):
+        return False
+    return True
+
+
+def load_played_positions(players, card_season):
+    """
+    Remember played positions for these players in one query.
+    A player with no fielding row in the window is remembered as None.
+    """
+    if card_season is None:
+        return
+    pending = []
+    for player in players:
+        if player is None or not getattr(player, "pk", None):
+            continue
+        cached = getattr(player, "_played_positions", None)
+        if cached is not None and cached[0] == card_season:
+            continue
+        pending.append(player)
+    if not pending:
+        return
+
+    from ulmg import models
+
+    start = card_season - QUALIFYING_YEARS + 1
+    grouped = {}
+    rows = models.PlayerStatSeason.objects.filter(
+        player_id__in=[player.pk for player in pending],
+        classification="1-mlb",
+        is_career=False,
+        season__gte=start,
+        season__lte=card_season,
+    ).values_list("player_id", "fielding_stats")
+    for player_id, stats in rows:
+        grouped.setdefault(player_id, []).append(stats)
+    for player in pending:
+        loaded = [row for row in grouped.get(player.pk, []) if row]
+        _remember_played(player, card_season, positions_from_fielding(*loaded) if loaded else None)
+
+
+def played_positions(player, card_season):
+    """
+    Positions with innings in the QUALIFYING_YEARS MLB seasons ending at card_season.
+    None when those seasons have no fielding row, so a card with nothing loaded
+    keeps the rating list.
+    """
+    if player is None or not getattr(player, "pk", None) or card_season is None:
+        return None
+    cached = getattr(player, "_played_positions", None)
+    if cached is None or cached[0] != card_season:
+        load_played_positions([player], card_season)
+        cached = getattr(player, "_played_positions", None)
+    if cached is None or cached[0] != card_season:
+        return None
+    return cached[1]
+
+
 def position_rating(runs, innings):
     """Fielding runs per inning, scaled to a full season and regressed toward average."""
     return runs * FULL_SEASON_INNINGS / (innings + DEFENSE_REGRESSION_INNINGS)
@@ -748,7 +823,7 @@ def playing_primary(card, player=None):
     return None
 
 
-def eligible_positions(primary, defense, throws=None):
+def eligible_positions(primary, defense, throws=None, played=None):
     """
     Defensive positions a manager may slot him at. DH is always added by the lineup.
     An outfielder is always listed at first base and the outfield, and at 2B, 3B, or SS
@@ -756,6 +831,8 @@ def eligible_positions(primary, defense, throws=None):
     A primary first baseman or catcher is listed only where he has a rating, so scooping
     and catching do not qualify him elsewhere. A left-handed thrower is never listed at
     2B, 3B, SS, or C.
+    When played is given, only those positions remain. It is the positions with innings
+    in the last QUALIFYING_YEARS. None leaves this list unchanged.
     """
     defense = defense or {}
     if primary in (CATCHER, FIRST_BASE):
@@ -782,11 +859,17 @@ def eligible_positions(primary, defense, throws=None):
         listed = listed or ["1B", "2B", "3B", "SS", "LF", "CF", "RF"]
     if throws == "L":
         listed = [position for position in listed if position not in LEFTY_BLOCKED_POSITIONS]
+    if played is not None:
+        listed = [position for position in listed if position in played]
     return listed
 
 
 def cannot_play(player, position, defense, primary, season):
-    """Why he cannot be filed at position, or None. DH is always allowed."""
+    """
+    Why he cannot be filed at position, or None. DH is always allowed.
+    A position he has not played in the last QUALIFYING_YEARS is refused when
+    his fielding rows for that window are loaded.
+    """
     if position in (None, "DH"):
         return None
     name = player.name
@@ -794,7 +877,10 @@ def cannot_play(player, position, defense, primary, season):
         return f"{name} throws left and cannot play {position}."
     if position == CATCHER and (defense or {}).get(CATCHER) is None:
         return f"{name} has no catcher rating for {season - 1} and cannot play {CATCHER}."
-    if position not in eligible_positions(primary, defense, getattr(player, "throws", None)):
+    played = played_positions(player, season - 1) if season is not None else None
+    if position not in eligible_positions(primary, defense, getattr(player, "throws", None), played):
+        if played is not None and position not in played:
+            return f"{name} has not played {position} in the last {QUALIFYING_YEARS} years."
         return f"{name} cannot play {position}."
     return None
 
@@ -807,10 +893,10 @@ def slotted_runs(defense, primary, position):
     return round(defense[position] - penalty, 1) + 0.0
 
 
-def shown_defense(defense, primary, throws=None):
+def shown_defense(defense, primary, throws=None, played=None):
     """Eligible positions that have a rating, in display order, after the outfield penalty."""
     rows = []
-    for position in eligible_positions(primary, defense, throws):
+    for position in eligible_positions(primary, defense, throws, played):
         runs = slotted_runs(defense, primary, position)
         if runs is None:
             continue
