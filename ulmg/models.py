@@ -1460,10 +1460,15 @@ class Card(BaseModel):
         throws = player.throws if player is not None else None
         return cards.playing_primary(self, primary_player), throws
 
+    def _played_positions(self):
+        """Positions with innings in the qualifying window, or None when no fielding is loaded."""
+        player = self.player if self.player_id else None
+        return cards.played_positions(player, self.season)
+
     def sim_defense_rating(self, position):
         """The engine's DefenseRating at a position, or None where he cannot be slotted."""
         primary, throws = self._defense_view()
-        if position not in cards.eligible_positions(primary, self.defense, throws):
+        if position not in cards.eligible_positions(primary, self.defense, throws, self._played_positions()):
             return None
         runs = cards.slotted_runs(self.defense, primary, position)
         if runs is None:
@@ -1503,7 +1508,7 @@ class Card(BaseModel):
 
     def defense_display(self):
         primary, throws = self._defense_view()
-        return cards.shown_defense(self.defense, primary, throws)
+        return cards.shown_defense(self.defense, primary, throws, self._played_positions())
 
     @staticmethod
     def _slash_line(hits, total_bases, bb, hbp, k, hr):

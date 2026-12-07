@@ -9,7 +9,7 @@ from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 
-from ulmg import cards, models
+from ulmg import cards, decision_cards, models
 from ulmg.management.commands.live_update_stats_from_fg_stats import Command as FgStatsCommand
 
 FIXTURE_FLD = os.path.join(os.path.dirname(__file__), "fixtures", "fg_mlb_fld_sample.json")
@@ -948,10 +948,11 @@ class GenerateCardsTestCase(TestCase):
         card = models.Card.objects.get(player=self.hitter, season=2025)
         self.assertEqual(card.sim_defense_rating("SS"), {"rating": cards.sim_defense(-2.6), "measured_at": "SS"})
         self.assertIsNone(card.sim_defense_rating("C"))
-        self.assertEqual(
-            card.sim_defense_rating("CF")["rating"],
-            cards.sim_defense(card.defense["CF"] - cards.INF_TO_OF_PENALTY),
-        )
+        # The fixture gives him innings at 2B, 3B, and SS. The spectrum still stores center field.
+        self.assertIsNotNone(card.defense.get("CF"))
+        self.assertIsNone(card.sim_defense_rating("CF"))
+        self.assertIsNotNone(card.sim_defense_rating("2B"))
+        self.assertIsNotNone(card.sim_defense_rating("3B"))
 
     def test_pitcher_card(self):
         self.generate("--season", "2025")
@@ -1135,3 +1136,145 @@ class CardDisplayTestCase(TestCase):
         other = models.Player.objects.create(name="No Card Guy", position="IF")
         response = self.client.get(f"/players/{other.id}/")
         self.assertNotIn("2025 Card", response.content.decode())
+
+
+# A short card line so the player page renders the defense paragraph.
+_SHOWN_HITTER_RATES = {
+    "k": 0.2,
+    "bb": 0.1,
+    "hbp": 0.01,
+    "single": 0.15,
+    "double": 0.05,
+    "triple": 0.005,
+    "hr": 0.04,
+    "bip_out": 0.445,
+}
+
+
+def _fielding_row(player, season, positions):
+    models.PlayerStatSeason.objects.create(
+        player=player,
+        season=season,
+        classification="1-mlb",
+        fielding_stats=positions,
+    )
+
+
+def _card_for(player, fielding_stats):
+    fielding = cards.fielding_from_stats(fielding_stats)
+    return models.Card.objects.create(
+        player=player,
+        season=2025,
+        primary_position=cards.primary_position(fielding),
+        defense=cards.defense_ratings(fielding),
+        plate_appearances=500,
+        hitter_rates=_SHOWN_HITTER_RATES,
+    )
+
+
+@override_settings(CURRENT_SEASON=2026, CURRENT_SEASON_TYPE="midseason")
+class PlayedPositionQualificationTestCase(TestCase):
+    """A player qualifies at a position only with innings there in the last three years."""
+
+    def setUp(self):
+        self.client = Client()
+        user = User.objects.create_user(username="mgr", password="secret")
+        owner = models.Owner.objects.create(user=user, name="Manager")
+        models.Team.objects.create(city="Test City", abbreviation="TST", nickname="Testers", owner_obj=owner)
+        self.client.login(username="mgr", password="secret")
+
+        # Gold-glove innings at short, third, and second. Zero innings on the grass
+        # in the card season, and center-field innings only four years back.
+        self.ortiz = models.Player.objects.create(name="Joey Ortiz", position="IF", throws="R")
+        self.ortiz_fielding = {
+            "SS": {"inn": 1300.0, "frp": 20},
+            "3B": {"inn": 80.0, "frp": 2},
+            "2B": {"inn": 40.0, "frp": 1},
+            "LF": {"inn": 0, "frp": 15},
+            "CF": {"inn": 0.0, "frp": 15},
+            "RF": {"inn": "", "frp": 15},
+        }
+        _fielding_row(self.ortiz, 2025, self.ortiz_fielding)
+        _fielding_row(self.ortiz, 2024, {"SS": {"inn": 900.0, "frp": 12}})
+        _fielding_row(self.ortiz, 2023, {"3B": {"inn": 200.0, "frp": 4}})
+        _fielding_row(self.ortiz, 2022, {"CF": {"inn": 400.0, "frp": 8}})
+        self.ortiz_card = _card_for(self.ortiz, self.ortiz_fielding)
+
+        # Played right field inside the three-year window, shortstop in the card season.
+        self.grass = models.Player.objects.create(name="Grass Guy", position="IF", throws="R")
+        self.grass_fielding = {"SS": {"inn": 1000.0, "frp": 5}}
+        _fielding_row(self.grass, 2025, self.grass_fielding)
+        _fielding_row(self.grass, 2023, {"RF": {"inn": 220.0, "frp": 3}})
+        self.grass_card = _card_for(self.grass, self.grass_fielding)
+
+        # One out in left field is playing left field.
+        self.one_out = models.Player.objects.create(name="One Out", position="OF", throws="R")
+        self.one_out_fielding = {"LF": {"inn": 0.1, "frp": 0}}
+        _fielding_row(self.one_out, 2025, self.one_out_fielding)
+        self.one_out_card = _card_for(self.one_out, self.one_out_fielding)
+
+    def test_zero_outfield_innings_do_not_qualify_a_gold_glove_infielder(self):
+        # The spectrum still rates the outfield. Qualification does not use that number.
+        self.assertGreater(self.ortiz_card.defense["CF"], 10)
+        shown = [position for position, _runs in self.ortiz_card.defense_display()]
+        self.assertEqual(shown, ["2B", "3B", "SS"])
+        self.assertIsNone(self.ortiz_card.sim_defense_rating("CF"))
+        self.assertIsNone(self.ortiz_card.sim_defense_rating("LF"))
+        self.assertIsNone(self.ortiz_card.sim_defense_rating("RF"))
+        self.assertIsNotNone(self.ortiz_card.sim_defense_rating("SS"))
+        self.assertIsNotNone(self.ortiz_card.sim_defense_rating("2B"))
+        self.assertIsNotNone(self.ortiz_card.sim_defense_rating("3B"))
+
+        reason = cards.cannot_play(self.ortiz, "CF", self.ortiz_card.defense, "SS", 2026)
+        self.assertIn("has not played CF in the last 3 years", reason)
+        self.assertIsNone(cards.cannot_play(self.ortiz, "SS", self.ortiz_card.defense, "SS", 2026))
+        self.assertIsNone(cards.cannot_play(self.ortiz, "DH", self.ortiz_card.defense, "SS", 2026))
+
+        shown_card = decision_cards.hitter_card(self.ortiz, {"pa": 500}, self.ortiz_card)
+        self.assertEqual(shown_card["positions"], ["2B", "3B", "SS", "DH"])
+        self.assertNotIn("CF", shown_card["defense_label"])
+        self.assertNotIn("LF", shown_card["defense_label"])
+        self.assertNotIn("RF", shown_card["defense_label"])
+        self.assertIn("SS", shown_card["defense_label"])
+
+        page = self.client.get(f"/players/{self.ortiz.id}/").content.decode()
+        self.assertIn("Defense runs (SS):", page)
+        self.assertNotIn("CF ", page)
+        self.assertNotIn("LF ", page)
+        self.assertNotIn("RF ", page)
+        self.assertIn("SS ", page)
+        self.assertIn("2B ", page)
+        self.assertIn("3B ", page)
+
+    def test_innings_inside_the_last_three_years_qualify_him_there(self):
+        shown = [position for position, _runs in self.grass_card.defense_display()]
+        self.assertIn("RF", shown)
+        self.assertIn("SS", shown)
+        self.assertNotIn("LF", shown)
+        self.assertNotIn("CF", shown)
+        self.assertIsNotNone(self.grass_card.sim_defense_rating("RF"))
+        self.assertIsNone(cards.cannot_play(self.grass, "RF", self.grass_card.defense, "SS", 2026))
+        self.assertIn(
+            "has not played LF in the last 3 years",
+            cards.cannot_play(self.grass, "LF", self.grass_card.defense, "SS", 2026),
+        )
+
+        shown_card = decision_cards.hitter_card(self.grass, {"pa": 500}, self.grass_card)
+        self.assertIn("RF", shown_card["positions"])
+        self.assertNotIn("LF", shown_card["positions"])
+        self.assertIn("DH", shown_card["positions"])
+
+    def test_one_out_counts_as_playing_the_position(self):
+        self.assertIn("LF", [position for position, _runs in self.one_out_card.defense_display()])
+        self.assertIsNone(cards.cannot_play(self.one_out, "LF", self.one_out_card.defense, "LF", 2026))
+        self.assertIn(
+            "has not played CF in the last 3 years",
+            cards.cannot_play(self.one_out, "CF", self.one_out_card.defense, "LF", 2026),
+        )
+
+    def test_innings_from_four_years_ago_do_not_qualify_him(self):
+        self.assertIsNone(self.ortiz_card.sim_defense_rating("CF"))
+        self.assertIn(
+            "has not played CF in the last 3 years",
+            cards.cannot_play(self.ortiz, "CF", self.ortiz_card.defense, "SS", 2026),
+        )

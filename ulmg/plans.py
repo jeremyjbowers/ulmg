@@ -195,6 +195,7 @@ def lineup_errors(team, season, entries, label, roster_problem):
             card.player_id: card
             for card in models.Card.objects.filter(player_id__in=player_ids, season=season - 1)
         }
+    cards.load_played_positions([entry["player"] for entry in entries], season - 1)
 
     seen = set()
     for entry in entries:
@@ -1773,6 +1774,7 @@ class PlanBook:
             if player is not None and not is_pitcher(player)
         ]
         on_roster = {player.id: player for player in resolved}
+        cards.load_played_positions(list(on_roster.values()), self.season - 1)
         bench_ids = [player_id for player_id in (plan.bench if plan else []) if player_id in on_roster]
         benched = set(bench_ids)
         others = [
