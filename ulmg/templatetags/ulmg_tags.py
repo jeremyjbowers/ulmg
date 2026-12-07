@@ -42,16 +42,16 @@ def _away_is_complete(progress):
     return away["scheduled"] > 0 and away["percent"] == 100
 
 
-def _staff_next(user, own, schedule_team, season, halves, bar_team):
-    """A staff user's button for the club whose schedule he is reading.
+def _club_next(user, own, schedule_team, season, halves, bar_team):
+    """A signed-in viewer's button for the club whose schedule he is reading.
 
-    None unless he is staff and that club is not already the bar's club.
+    None unless he is signed in and that club is not already the bar's club.
     done is that club's away schedule at 100%. The game is its next road
     game in an open half, and is absent once that schedule is finished.
     """
     from ulmg import models, schedule
 
-    if not getattr(user, "is_staff", False) or not isinstance(schedule_team, models.Team):
+    if not getattr(user, "is_authenticated", False) or not isinstance(schedule_team, models.Team):
         return None
     if bar_team is not None and bar_team.pk == schedule_team.pk:
         return None
@@ -67,10 +67,10 @@ def play_bar_for(user, own, page, season=None, schedule_team=None):
     """The in-season bar for this viewer: his club, or the club a tester is reading.
 
     None when he has no club to play, or that club has no games in the open halves,
-    and he is not staff reading another club's schedule.
+    and he is not signed in on another club's schedule.
     The game is his next road game in an open half. Once his away games are all
     played, away_complete is set and the game is absent so the button can stay.
-    staff is the club on the schedule page, for a staff user, when that club is
+    club is the schedule page's club, for a signed-in viewer, when that club is
     not already his bar. season is the one on the page. A 2026 schedule still
     plays 2026 after the calendar rolls.
     """
@@ -102,12 +102,12 @@ def play_bar_for(user, own, page, season=None, schedule_team=None):
                 "away_complete": complete,
             }
 
-    staff = _staff_next(user, own, schedule_team, season, halves, bar["team"] if bar else None)
-    if bar is None and staff is None:
+    club = _club_next(user, own, schedule_team, season, halves, bar["team"] if bar else None)
+    if bar is None and club is None:
         return None
     if bar is None:
         bar = {"team": None, "game": None, "home": None, "away": None, "away_complete": False}
-    bar["staff"] = staff
+    bar["club"] = club
     return bar
 
 
@@ -124,7 +124,7 @@ def _page_season(context):
 def play_bar(context):
     """The bar above the player filter. His own club follows him; a tester reads the club on the page.
 
-    On a team's schedule, staff also get that club's next road game.
+    On a team's schedule, a signed-in viewer also gets that club's next road game.
     """
     schedule_team = context.get("team") if context.get("schedule_season") not in (None, "") else None
     return {
