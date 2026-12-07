@@ -10,6 +10,7 @@ from django.test import Client, TestCase, override_settings
 from ulmg import computer_manager, decision_cards, models, plans, schedule, usage, utils
 from ulmg.views.plan import by_last_name
 from tests.plan_fixtures import HITTER_RATES, SEASON, Roster, create_hitter, create_pitcher, create_season
+from tests.test_decision_cards import assert_vs_r_is_on_the_card
 
 
 def form_data(roster, rotation=None, vs_lhp=None, vs_rhp=None):
@@ -210,6 +211,8 @@ class PublicPlanTestCase(PlanViewsTestCase):
         self.assertLess(shown.index(f"background-color: {built['shade_vs_l']}"), shown.index("vsL"))
         self.assertLess(shown.index("vsL"), shown.index(f"background-color: {built['shade_vs_r']}"))
         self.assertLess(shown.index(f"background-color: {built['shade_vs_r']}"), shown.index("vsR"))
+        assert_vs_r_is_on_the_card(self, quiet, ".300/.300/.600")
+        assert_vs_r_is_on_the_card(self, shown, ".300/.300/.600")
 
     def test_a_glove_of_minus_ten_or_worse_is_listed_as_emergency_only(self):
         shortstop = next(player for player in self.roster.fielders if player.name.endswith("SS"))
