@@ -101,7 +101,7 @@
             <td class="text-center py-1">{{ p.age|default_if_none:"-" }}</td>
             <td class="text-center py-1">{{ p.bats_throws_display|default:"—" }}</td>
             <td class="text-center py-1">{{ p.level|default_if_none:"" }}</td>
-            {% include "includes/hitter_stat_cells_player.html" %}
+            {% include "includes/hitter_stat_cells_player.html" with roster_defense=True %}
             {% if show_roster_tools or own_team %}{% include "includes/player_protect_actions.html" %}{% endif %}
         </tr>
         {% endfor %}

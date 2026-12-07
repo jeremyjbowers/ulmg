@@ -902,3 +902,14 @@ def shown_defense(defense, primary, throws=None, played=None):
             continue
         rows.append((position, runs))
     return rows
+
+
+def format_defense_display(rows):
+    """Roster Def text for carded positions: 'C +5.5, RF -0.4'. None with no glove."""
+    if not rows:
+        return None
+    parts = []
+    for position, runs in rows:
+        sign = "+" if runs > 0 else ""
+        parts.append(f"{position} {sign}{runs:.1f}")
+    return ", ".join(parts)
