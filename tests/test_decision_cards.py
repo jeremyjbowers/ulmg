@@ -92,7 +92,7 @@ class DecisionCardTestCase(TestCase):
         self.assertEqual(shown["war_label"], "4.2")
         self.assertEqual(shown["rate_label"], "4.2")
         self.assertEqual(shown["wrc_label"], "140")
-        self.assertEqual(shown["shade"], decision_cards.hitter_shade(4.2))
+        self.assertEqual(shown["shade"], decision_cards.hitter_shade(140))
         self.assertIn("/", shown["slash"])
         self.assertIn("CF +3.5", shown["defense_label"])
         self.assertIn("LF -1.2", shown["defense_label"])
@@ -209,7 +209,7 @@ class DecisionCardTestCase(TestCase):
         self.assertEqual(shown["innings_label"], "190.0 IP")
         self.assertEqual(shown["designation"], usage.ROTATION)
 
-    def test_the_wash_uses_war_per_600_plate_appearances(self):
+    def test_the_summary_line_shows_war_per_600_plate_appearances(self):
         # FanGraphs WAR already counts the glove. Per 600 PA, 2 is average.
         self.assertEqual(decision_cards.war_per_600({"war": 2, "pa": 600}), 2)
         self.assertEqual(decision_cards.war_per_600({"war": 1, "pa": 150}), 4)
@@ -224,15 +224,37 @@ class DecisionCardTestCase(TestCase):
         self.assertEqual(shown["war_label"], "1.2")
         self.assertEqual(shown["wrc_label"], "80")
         self.assertEqual(shown["rate_label"], "3.6")
-        self.assertEqual(shown["shade"], decision_cards.hitter_shade(3.6))
+
+    def test_the_hitter_wash_tracks_the_bat_not_the_glove(self):
+        # A 105 wRC+ bat with a -10 glove at short and 1.5 WAR per 600 washes green, not pink.
+        player = self.player("Bat first")
+        shown = decision_cards.hitter_card(player, {"pa": 489, "war": 1.2, "wrc_plus": 105}, None)
+        self.assertEqual(shown["rate_label"], "1.5")
+        self.assertEqual(shown["shade"], decision_cards.hitter_shade(105))
+        red, green_channel, _ = [int(shown["shade"][i:i + 2], 16) for i in (1, 3, 5)]
+        self.assertGreater(green_channel, red)
+
+    def test_the_card_wrc_plus_wins_over_the_stat_line(self):
+        player = self.player("Carded")
+        card = models.Card.objects.create(player=player, season=2026, plate_appearances=500, wrc_plus=70)
+        shown = decision_cards.hitter_card(player, {"pa": 500, "war": 4, "wrc_plus": 130}, card)
+        self.assertEqual(shown["shade"], decision_cards.hitter_shade(70))
+
+    def test_the_hitter_wash_is_centered_on_a_100_wrc_plus(self):
+        self.assertEqual(decision_cards.WRC_AVERAGE, 100)
+        self.assertEqual(decision_cards.WRC_SPAN, 30)
+        self.assertIsNone(decision_cards.hitter_shade(100))
+        self.assertEqual(decision_cards.hitter_shade(130), decision_cards.shade_color(1))
+        self.assertEqual(decision_cards.hitter_shade(70), decision_cards.shade_color(-1))
+        self.assertEqual(decision_cards.hitter_shade(115), decision_cards.shade_color(0.5))
 
     def test_the_wash_runs_from_a_pale_green_to_a_light_pink(self):
-        self.assertIsNone(decision_cards.hitter_shade(2))
+        self.assertIsNone(decision_cards.hitter_shade(100))
         self.assertIsNone(decision_cards.pitcher_shade(4.10))
         self.assertIsNone(decision_cards.hitter_shade(None))
         self.assertIsNone(decision_cards.pitcher_shade(""))
-        green = decision_cards.hitter_shade(4)
-        pink = decision_cards.hitter_shade(0)
+        green = decision_cards.hitter_shade(130)
+        pink = decision_cards.hitter_shade(70)
         self.assertEqual(green, decision_cards.shade_color(1))
         self.assertEqual(pink, decision_cards.shade_color(-1))
         self.assertEqual(decision_cards.pitcher_shade(2.5), green)
@@ -240,7 +262,7 @@ class DecisionCardTestCase(TestCase):
         for color in (green, pink):
             channels = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
             self.assertTrue(all(channel >= 190 for channel in channels), color)
-        modest = decision_cards.hitter_shade(2.8)
+        modest = decision_cards.hitter_shade(112)
         red, green_channel, _ = [int(modest[i:i + 2], 16) for i in (1, 3, 5)]
         self.assertIsNotNone(modest)
         self.assertNotEqual(modest, green)
@@ -314,8 +336,8 @@ class DecisionCardTestCase(TestCase):
         ).group(1)
         self.assertNotRegex(card_rule, _CLIPPED_STYLE)
 
-    def test_the_card_wash_is_the_war_rate_and_each_split_keeps_its_own(self):
-        # 4.4 WAR per 600 is a full green. A .311 OPS vs LHP is pink, and it
+    def test_the_card_wash_is_the_bat_and_each_split_keeps_its_own(self):
+        # A 140 wRC+ is a full green. A .311 OPS vs LHP is pink, and it
         # belongs on that line: the name and the WAR stay on the player wash.
         player = self.player("Glove first")
         card = models.Card.objects.create(
@@ -324,7 +346,7 @@ class DecisionCardTestCase(TestCase):
             hitter_rates_vs_lhp={"k": 0, "bb": 0.1, "hbp": 0, "single": 0.1, "double": 0, "triple": 0, "hr": 0},
             hitter_rates_vs_rhp={"k": 0, "bb": 0, "hbp": 0, "single": 0.2, "double": 0, "triple": 0, "hr": 0.1},
         )
-        shown = decision_cards.hitter_card(player, {"pa": 600, "war": 4.4}, card)
+        shown = decision_cards.hitter_card(player, {"pa": 600, "war": 4.4, "wrc_plus": 140}, card)
         self.assertEqual(shown["shade"], decision_cards.shade_color(1))
         self.assertNotEqual(shown["shade_vs_l"], shown["shade"])
         html = render_to_string("includes/decision_card.html", {"card": shown})
@@ -342,14 +364,14 @@ class DecisionCardTestCase(TestCase):
         self.assertIsNone(decision_cards.ops_shade(0.348 + 0.370))
         self.assertIsNotNone(decision_cards.ops_shade(0.329 + 0.356))
         self.assertIsNotNone(decision_cards.ops_shade(0.311 + 0.440))
-        # 4.4 and 3.8 per 600 are both above a 2-win average, 4.4 at the full green.
+        # A 140 and a 125 wRC+ are both above a 100 average, 140 at the full green.
         self.assertGreaterEqual(
-            _greenness(decision_cards.hitter_shade(4.4)),
-            _greenness(decision_cards.hitter_shade(3.8)),
+            _greenness(decision_cards.hitter_shade(140)),
+            _greenness(decision_cards.hitter_shade(125)),
         )
-        self.assertGreater(_greenness(decision_cards.hitter_shade(3.8)), 0)
+        self.assertGreater(_greenness(decision_cards.hitter_shade(125)), 0)
 
-    def test_an_ordinary_line_against_righties_does_not_paint_over_the_war_wash(self):
+    def test_an_ordinary_line_against_righties_does_not_paint_over_the_card_wash(self):
         player = self.player("Ordinary vs righties")
         card = models.Card.objects.create(
             player=player,
@@ -363,7 +385,7 @@ class DecisionCardTestCase(TestCase):
                 "double": 0.05, "triple": 0, "hr": 0,
             },
         )
-        shown = decision_cards.hitter_card(player, {"pa": 600, "war": 4.4}, card)
+        shown = decision_cards.hitter_card(player, {"pa": 600, "war": 4.4, "wrc_plus": 140}, card)
         self.assertIsNone(shown["shade_vs_r"])
         self.assertIsNotNone(shown["shade_vs_l"])
         html = render_to_string("includes/decision_card.html", {"card": shown})
@@ -402,7 +424,7 @@ class DecisionCardTestCase(TestCase):
             hitter_rates_vs_lhp={"k": 0, "bb": 0.1, "hbp": 0, "single": 0.1, "double": 0, "triple": 0, "hr": 0},
             hitter_rates_vs_rhp={"k": 0, "bb": 0, "hbp": 0, "single": 0.2, "double": 0, "triple": 0, "hr": 0.1},
         )
-        shown = decision_cards.hitter_card(player, {"pa": 600, "hr": 28, "sb": 12, "war": 4.4}, card)
+        shown = decision_cards.hitter_card(player, {"pa": 600, "hr": 28, "sb": 12, "war": 4.4, "wrc_plus": 140}, card)
         self.assertEqual(shown["hr_label"], "28")
         self.assertEqual(shown["sb_label"], "12")
         html = render_to_string("includes/decision_card.html", {"card": shown, "stats_view": "normal"})

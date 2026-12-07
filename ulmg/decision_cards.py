@@ -9,12 +9,13 @@ from ulmg import cards, models, usage
 # a 27 ft/s sprint, or a FanGraphs Spd of 5 when the line has no sprint speed.
 SPD_AVERAGE = 5
 
-# FanGraphs WAR already counts hitting, baserunning and defense. Per 600
-# plate appearances, about 2 wins is an average hitter. Two wins either
-# side of that is the full wash. An xFIP of 4.10 is an average arm, and
-# 0.80 of xFIP reaches the full wash.
-HITTER_AVERAGE = 2.0
-HITTER_SPAN = 2.0
+# A hitter's wash is his bat alone: wRC+, which is park-adjusted and leaves out
+# the glove, since the defense line shows each position he can play.
+# 100 is average and 30 points either side is the full wash.
+# The summary line still shows FanGraphs WAR per 600 plate appearances.
+# An xFIP of 4.10 is an average arm, and 0.80 of xFIP reaches the full wash.
+WRC_AVERAGE = 100
+WRC_SPAN = 30
 PA_PER_RATE = 600
 PITCHER_AVERAGE = 4.10
 PITCHER_SPAN = 0.80
@@ -50,7 +51,7 @@ def load(players, season):
 
 
 def hitter_card(player, hit, card):
-    """Name, hand, the slash, homers and steals, plus PA, speed and WAR. The card wash is WAR per 600; each platoon line has its own OPS wash."""
+    """Name, hand, the slash, homers and steals, plus PA, speed and WAR. The card wash is wRC+; each platoon line has its own OPS wash."""
     hit = hit or {}
     versus_left = _platoon_side(card, card.hitter_rates_vs_lhp if card is not None else None)
     versus_right = _platoon_side(card, card.hitter_rates_vs_rhp if card is not None else None)
@@ -75,7 +76,7 @@ def hitter_card(player, hit, card):
         "speed_label": speed_label(card.spd if card is not None else None),
         "positions": _lineup_positions(card, player, played),
         "emergency_positions": [row["position"] for row in rows if row["emergency"]],
-        "shade": hitter_shade(war_per_600(hit)),
+        "shade": hitter_shade(_wrc_value(hit, card)),
     }
 
 
@@ -145,12 +146,12 @@ def war_per_600(hit):
     return war * PA_PER_RATE / pa
 
 
-def hitter_shade(rate):
-    """Pale green above 2 WAR per 600 PA, light pink below. None at average or with no rate."""
-    value = _stat_number(rate)
+def hitter_shade(wrc_plus):
+    """Pale green above a 100 wRC+, light pink below. None at average or with no wRC+."""
+    value = _stat_number(wrc_plus)
     if value is None:
         return None
-    return shade_color((value - HITTER_AVERAGE) / HITTER_SPAN)
+    return shade_color((value - WRC_AVERAGE) / WRC_SPAN)
 
 
 def pitcher_shade(xfip):
