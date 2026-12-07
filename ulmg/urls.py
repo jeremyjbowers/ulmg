@@ -177,6 +177,7 @@ urlpatterns = [
     path("teams/<str:abbreviation>/stats/<int:season>/", views.season.team_stats, name="team_stats"),
     path("teams/<str:abbreviation>/usage/", views.season.team_usage, name="team_usage"),
     path("teams/<str:abbreviation>/usage/<int:season>/", views.season.team_usage, name="team_usage"),
+    path("teams/<str:abbreviation>/print/", views.site.team_roster_print, name="team_roster_print"),
     path("teams/<str:abbreviation>/", views.site.team_detail),
     path("trades/csv/", views.csv.trades_csv),
     path("trades/", views.site.trades),
