@@ -631,6 +631,52 @@ class OutfielderInfieldTestCase(SimpleTestCase):
         self.assertEqual(ratings["3B"], round(short + 15, 1))
 
 
+class CenterFieldCornerTestCase(SimpleTestCase):
+    """Innings at CF qualify both corners. A corner he has not played stays off without those innings."""
+
+    def test_center_field_innings_qualify_both_corners_at_the_stored_rating(self):
+        ratings = cards.defense_ratings({"CF": (1300, 10)})
+        # 2B is a real rating and still needs its own innings. 1B does too.
+        defense = {"CF": ratings["CF"], "LF": ratings["LF"], "RF": ratings["RF"], "1B": ratings["1B"], "2B": 1.0}
+        self.assertEqual(cards.eligible_positions("CF", defense, played={"CF"}), ["LF", "CF", "RF"])
+        self.assertEqual(
+            cards.shown_defense(defense, "CF", played={"CF"}),
+            [("LF", ratings["LF"]), ("CF", ratings["CF"]), ("RF", ratings["RF"])],
+        )
+        # The spectrum already treats the corners as easier. The move takes nothing else off.
+        self.assertGreater(ratings["LF"], ratings["CF"])
+        self.assertGreater(ratings["RF"], ratings["CF"])
+        self.assertEqual(cards.slotted_runs(defense, "CF", "LF"), ratings["LF"])
+        self.assertEqual(cards.slotted_runs(defense, "CF", "RF"), ratings["RF"])
+
+    def test_a_corner_without_center_field_does_not_grant_the_other_corner(self):
+        left = cards.defense_ratings({"LF": (900, 4)})
+        right = cards.defense_ratings({"RF": (900, 4)})
+        self.assertEqual(cards.eligible_positions("LF", left, played={"LF"}), ["LF"])
+        self.assertEqual(cards.eligible_positions("RF", right, played={"RF"}), ["RF"])
+
+    def test_an_infielder_without_center_field_innings_stays_off_the_outfield(self):
+        ratings = cards.defense_ratings({"SS": (1300, 20), "3B": (80, 2), "2B": (40, 1)})
+        self.assertGreater(ratings["CF"], 0)
+        self.assertEqual(
+            cards.eligible_positions("SS", ratings, played={"SS", "3B", "2B"}),
+            ["2B", "3B", "SS"],
+        )
+
+    def test_center_field_innings_let_an_infielder_play_the_corners(self):
+        ratings = cards.defense_ratings({"SS": (1000, 5), "CF": (200, 2)})
+        self.assertEqual(
+            cards.eligible_positions("SS", ratings, played={"SS", "CF"}),
+            ["SS", "LF", "CF", "RF"],
+        )
+        # The infielder-to-outfield penalty already on center field, and no further one.
+        for position in ("LF", "CF", "RF"):
+            self.assertEqual(
+                cards.slotted_runs(ratings, "SS", position),
+                round(ratings[position] - cards.INF_TO_OF_PENALTY, 1) + 0.0,
+            )
+
+
 class LeftyDefenseTestCase(SimpleTestCase):
     def test_a_lefty_cannot_qualify_at_second_third_short_or_catcher(self):
         defense = {"C": 3.0, "1B": 6.0, "2B": 1.0, "3B": 4.0, "SS": 2.0, "LF": 5.0, "CF": 4.0, "RF": 4.0}
@@ -1207,11 +1253,38 @@ class PlayedPositionQualificationTestCase(TestCase):
         _fielding_row(self.grass, 2023, {"RF": {"inn": 220.0, "frp": 3}})
         self.grass_card = _card_for(self.grass, self.grass_fielding)
 
-        # One out in left field is playing left field.
+        # One out in left field is playing left field. It does not qualify the other corner.
         self.one_out = models.Player.objects.create(name="One Out", position="OF", throws="R")
         self.one_out_fielding = {"LF": {"inn": 0.1, "frp": 0}}
         _fielding_row(self.one_out, 2025, self.one_out_fielding)
         self.one_out_card = _card_for(self.one_out, self.one_out_fielding)
+
+        # Center-field innings at the start of the window. Zero innings in either corner.
+        self.center = models.Player.objects.create(name="Center Only", position="CF", throws="R")
+        self.center_fielding = {
+            "CF": {"inn": 1100.0, "frp": 10},
+            "LF": {"inn": 0, "frp": 30},
+            "RF": {"inn": 0.0, "frp": 30},
+        }
+        _fielding_row(self.center, 2023, self.center_fielding)
+        self.center_card = _card_for(self.center, self.center_fielding)
+
+        # One out in center field is playing center field, and both corners come with it.
+        self.one_out_cf = models.Player.objects.create(name="One Out Center", position="CF", throws="R")
+        self.one_out_cf_fielding = {"CF": {"inn": 0.1, "frp": 0}}
+        _fielding_row(self.one_out_cf, 2025, self.one_out_cf_fielding)
+        self.one_out_cf_card = _card_for(self.one_out_cf, self.one_out_cf_fielding)
+
+        # A shortstop who also played center. The corners come from the center-field innings.
+        self.short_center = models.Player.objects.create(name="Short Center", position="SS", throws="R")
+        self.short_center_fielding = {
+            "SS": {"inn": 1000.0, "frp": 5},
+            "CF": {"inn": 80.0, "frp": 1},
+            "LF": {"inn": 0, "frp": 20},
+            "RF": {"inn": "", "frp": 20},
+        }
+        _fielding_row(self.short_center, 2025, self.short_center_fielding)
+        self.short_center_card = _card_for(self.short_center, self.short_center_fielding)
 
     def test_zero_outfield_innings_do_not_qualify_a_gold_glove_infielder(self):
         # The spectrum still rates the outfield. Qualification does not use that number.
@@ -1245,6 +1318,11 @@ class PlayedPositionQualificationTestCase(TestCase):
         self.assertIn("SS ", page)
         self.assertIn("2B ", page)
         self.assertIn("3B ", page)
+        roster_def = self.ortiz.roster_defense_display()
+        self.assertNotIn("LF", roster_def)
+        self.assertNotIn("CF", roster_def)
+        self.assertNotIn("RF", roster_def)
+        self.assertIn("SS", roster_def)
 
     def test_innings_inside_the_last_three_years_qualify_him_there(self):
         shown = [position for position, _runs in self.grass_card.defense_display()]
@@ -1266,10 +1344,15 @@ class PlayedPositionQualificationTestCase(TestCase):
 
     def test_one_out_counts_as_playing_the_position(self):
         self.assertIn("LF", [position for position, _runs in self.one_out_card.defense_display()])
+        self.assertNotIn("RF", [position for position, _runs in self.one_out_card.defense_display()])
         self.assertIsNone(cards.cannot_play(self.one_out, "LF", self.one_out_card.defense, "LF", 2026))
         self.assertIn(
             "has not played CF in the last 3 years",
             cards.cannot_play(self.one_out, "CF", self.one_out_card.defense, "LF", 2026),
+        )
+        self.assertIn(
+            "has not played RF in the last 3 years",
+            cards.cannot_play(self.one_out, "RF", self.one_out_card.defense, "LF", 2026),
         )
 
     def test_innings_from_four_years_ago_do_not_qualify_him(self):
@@ -1278,3 +1361,71 @@ class PlayedPositionQualificationTestCase(TestCase):
             "has not played CF in the last 3 years",
             cards.cannot_play(self.ortiz, "CF", self.ortiz_card.defense, "SS", 2026),
         )
+
+    def test_center_field_innings_in_the_window_offer_both_corners(self):
+        shown = [(position, runs) for position, runs in self.center_card.defense_display()]
+        self.assertEqual([position for position, _runs in shown], ["LF", "CF", "RF"])
+        for position, runs in shown:
+            self.assertEqual(runs, self.center_card.defense[position])
+        self.assertGreater(self.center_card.defense["LF"], self.center_card.defense["CF"])
+        self.assertGreater(self.center_card.defense["RF"], self.center_card.defense["CF"])
+        for position in ("LF", "RF"):
+            self.assertEqual(
+                self.center_card.sim_defense_rating(position),
+                {"rating": cards.sim_defense(self.center_card.defense[position]), "measured_at": position},
+            )
+            self.assertIsNone(cards.cannot_play(self.center, position, self.center_card.defense, "CF", 2026))
+        self.assertIsNone(self.center_card.sim_defense_rating("1B"))
+        self.assertIn(
+            "has not played 1B in the last 3 years",
+            cards.cannot_play(self.center, "1B", self.center_card.defense, "CF", 2026),
+        )
+
+        shown_card = decision_cards.hitter_card(self.center, {"pa": 500}, self.center_card)
+        self.assertEqual(shown_card["positions"], ["LF", "CF", "RF", "DH"])
+        self.assertIn("LF", shown_card["defense_label"])
+        self.assertIn("RF", shown_card["defense_label"])
+        self.assertNotIn("1B", shown_card["defense_label"])
+
+        roster_def = self.center.roster_defense_display()
+        self.assertIn("LF ", roster_def)
+        self.assertIn("CF ", roster_def)
+        self.assertIn("RF ", roster_def)
+        self.assertNotIn("1B", roster_def)
+
+        page = self.client.get(f"/players/{self.center.id}/").content.decode()
+        self.assertIn("Defense runs (CF):", page)
+        self.assertIn("LF ", page)
+        self.assertIn("RF ", page)
+
+    def test_one_out_at_center_field_qualifies_both_corners(self):
+        shown = [position for position, _runs in self.one_out_cf_card.defense_display()]
+        self.assertEqual(shown, ["LF", "CF", "RF"])
+        self.assertIsNotNone(self.one_out_cf_card.sim_defense_rating("LF"))
+        self.assertIsNotNone(self.one_out_cf_card.sim_defense_rating("RF"))
+        buttons = decision_cards.hitter_card(self.one_out_cf, {"pa": 100}, self.one_out_cf_card)
+        self.assertEqual(buttons["positions"], ["LF", "CF", "RF", "DH"])
+
+    def test_an_infielder_who_played_center_field_can_play_the_corners(self):
+        shown = [position for position, _runs in self.short_center_card.defense_display()]
+        self.assertEqual(shown, ["SS", "LF", "CF", "RF"])
+        for position in ("LF", "CF", "RF"):
+            self.assertEqual(
+                cards.slotted_runs(self.short_center_card.defense, "SS", position),
+                round(self.short_center_card.defense[position] - cards.INF_TO_OF_PENALTY, 1) + 0.0,
+            )
+            self.assertEqual(
+                self.short_center_card.sim_defense_rating(position)["measured_at"],
+                position,
+            )
+        self.assertIsNone(self.short_center_card.sim_defense_rating("2B"))
+        self.assertIsNone(self.short_center_card.sim_defense_rating("3B"))
+        self.assertIsNone(self.short_center_card.sim_defense_rating("1B"))
+        buttons = decision_cards.hitter_card(self.short_center, {"pa": 500}, self.short_center_card)
+        self.assertEqual(buttons["positions"], ["SS", "LF", "CF", "RF", "DH"])
+        self.assertNotIn("2B", buttons["defense_label"])
+        roster_def = self.short_center.roster_defense_display()
+        self.assertIn("LF ", roster_def)
+        self.assertIn("RF ", roster_def)
+        self.assertNotIn("2B", roster_def)
+        self.assertNotIn("1B", roster_def)
