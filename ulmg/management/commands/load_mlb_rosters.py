@@ -74,6 +74,13 @@ class Command(BaseCommand):
     def _fetch_roster(self, team_id, season):
         url = f"https://statsapi.mlb.com/api/v1/teams/{team_id}/roster/40Man"
         r = requests.get(url, params={"season": season}, timeout=30)
+        # A 406 is one team the API will not serve (bad id, or a season it
+        # rejects). The rest of the download still has to land in the file.
+        if r.status_code == 406:
+            self.stderr.write(
+                f"Skipping team {team_id} season {season}: HTTP 406 from {r.url}"
+            )
+            return []
         r.raise_for_status()
         return r.json().get("roster") or []
 

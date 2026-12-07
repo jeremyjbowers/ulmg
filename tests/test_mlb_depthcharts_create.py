@@ -1,6 +1,8 @@
 # ABOUTME: Tests for player creation in live_update_status_from_mlb_depthcharts.
 # ABOUTME: Ensures missing players are created when MLB ID is available (no FG ID).
 import json
+from datetime import datetime
+from io import StringIO
 from unittest.mock import patch
 
 from django.test import TestCase
@@ -88,3 +90,64 @@ class LiveUpdateStatusFromMlbDepthchartsCreateTestCase(TestCase):
         self.assertIsNotNone(pss)
         self.assertEqual(pss.roster_status, 'MLB')
         self.assertEqual(pss.mlb_org, 'BOS')
+
+    def test_missing_roster_file_skips_without_clearing_status(self):
+        player = models.Player.objects.create(
+            name='Kept Player',
+            position='IF',
+            level='B',
+            mlbam_id='111',
+        )
+        pss = models.PlayerStatSeason.objects.create(
+            player=player,
+            season=datetime.now().year,
+            classification='1-mlb',
+            roster_status='MLB',
+            mlb_org='NYY',
+        )
+        real_open = open
+
+        def open_roster(path, *args, **kwargs):
+            if path == 'data/rosters/all_mlb_rosters.json':
+                raise FileNotFoundError(2, 'No such file or directory', path)
+            return real_open(path, *args, **kwargs)
+
+        raised = None
+        err = StringIO()
+        cmd = LiveCommand(stdout=StringIO(), stderr=err)
+        with patch('sys.stderr', err), patch('builtins.open', side_effect=open_roster):
+            try:
+                cmd.handle()
+            except FileNotFoundError as exc:
+                raised = exc
+        self.assertIn('No MLB roster file', err.getvalue())
+        self.assertIn('data/rosters/all_mlb_rosters.json', err.getvalue())
+
+        pss.refresh_from_db()
+        self.assertEqual(pss.roster_status, 'MLB')
+        self.assertEqual(pss.mlb_org, 'NYY')
+        self.assertIsNone(raised, f'missing roster file aborted the update: {raised}')
+
+    def test_empty_roster_file_does_not_clear_status(self):
+        player = models.Player.objects.create(
+            name='Kept Empty File',
+            position='OF',
+            level='A',
+            mlbam_id='222',
+        )
+        pss = models.PlayerStatSeason.objects.create(
+            player=player,
+            season=datetime.now().year,
+            classification='1-mlb',
+            roster_status='IL-60',
+            mlb_org='BOS',
+        )
+        err = StringIO()
+        with patch('builtins.open') as mock_open, patch('sys.stderr', err):
+            mock_open.return_value.__enter__.return_value.read.return_value = '[]'
+            LiveCommand(stdout=StringIO(), stderr=err).handle()
+
+        pss.refresh_from_db()
+        self.assertEqual(pss.roster_status, 'IL-60')
+        self.assertEqual(pss.mlb_org, 'BOS')
+        self.assertIn('no players', err.getvalue())
