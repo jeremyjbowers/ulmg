@@ -13,7 +13,7 @@
 <div class="flex mb-2">{% include "includes/stats_view_toggle.html" %}</div>
 <div class="hud-page{% if not log or engine_down %} max-w-3xl{% endif %}">
     {% if not log or engine_down %}
-    <h1 class="text-lg font-bold mb-1">Day {{ game.day }}: {{ game.series.road_team.abbreviation }} at {{ game.series.home_team.abbreviation }}</h1>
+    <h1 class="text-lg font-bold mb-1">{% if game.exhibition %}Exhibition{% else %}Day {{ game.day }}{% endif %}: {{ game.series.road_team.abbreviation }} at {{ game.series.home_team.abbreviation }}</h1>
     <p class="text-sm text-gray-600 mb-4">
         <a href="/teams/{{ game.series.road_team.abbreviation|lower }}/schedule/{{ game.series.slot.season }}/" class="underline">{{ game.series.road_team.abbreviation }} schedule</a> ·
         <a href="/teams/{{ game.series.home_team.abbreviation|lower }}/schedule/{{ game.series.slot.season }}/" class="underline">{{ game.series.home_team.abbreviation }} schedule</a>
@@ -30,8 +30,21 @@
         {% for side in sides %}
         {% if side.editor %}
         <div class="border border-gray-300 p-3">
+            {% if side.starter_choices %}
+            <label class="block font-bold mb-1" for="{{ side.prefix }}starter">Starting pitcher</label>
+            <select name="{{ side.prefix }}starter" id="{{ side.prefix }}starter" class="border border-gray-300 px-2 py-1 mb-2">
+                {% for pitcher in side.starter_choices %}
+                <option value="{{ pitcher.id }}"{% if side.starter and pitcher.id == side.starter.id %} selected{% endif %}>{{ pitcher.name }}</option>
+                {% endfor %}
+            </select>
+            {% else %}
             <p class="mb-2">Starter: {{ side.starter.name|default:"none planned" }}</p>
+            {% endif %}
+            {% if game.exhibition %}
+            {% include "includes/lineup_editor.html" with team=side.team rows=side.editor.rows hitters=side.editor.hitters positions=side.editor.positions prefix=side.prefix note="This lineup is for this game. Plate appearances left are what he has left this season. Your plan doesn't change." %}
+            {% else %}
             {% include "includes/lineup_editor.html" with team=side.team rows=side.editor.rows hitters=side.editor.hitters positions=side.editor.positions prefix=side.prefix note="This lineup is for today. Plate appearances left are what he has left this season. Your plan doesn't change." %}
+            {% endif %}
             {% if side.can_edit_plan %}<a href="{{ side.plan_day_url }}" class="underline text-xs">Spot-start or change this day in the plan</a>{% endif %}
         </div>
         {% endif %}
@@ -41,7 +54,11 @@
             {% for value, label in seat_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
         </select>
         <button type="submit" class="w-full sm:w-auto bg-black text-white px-4 py-2 font-bold">Proceed with this lineup</button>
+        {% if game.exhibition %}
+        <p class="text-xs text-gray-600">Proceeding opens the game. Your plans stay as they are. The other club is played by its computer.</p>
+        {% else %}
         <p class="text-xs text-gray-600">Proceeding opens the game and freezes both plans. A seat you don't take is played by that team's computer.</p>
+        {% endif %}
     </form>
     {% else %}
     <p class="text-sm mb-6">You can't open this game.</p>

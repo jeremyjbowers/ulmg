@@ -1,12 +1,12 @@
 # ABOUTME: An exhibition is one game between a manager's club and another club, opened from their filed plans.
-# ABOUTME: The manager plays it in the game. It keeps a box score and is marked so standings, stats, usage and the schedule skip it.
+# ABOUTME: He sets both clubs on the lineups page, then plays it. Standings, stats, usage and the schedule skip it.
 
 from dataclasses import dataclass
 
 from django.db import transaction
 from django.db.models import Max, Q
 
-from ulmg import engine_client, models, plans, schedule, sim_game, utils
+from ulmg import models, plans, schedule, sim_game, utils
 
 
 class ExhibitionRefused(Exception):
@@ -138,16 +138,15 @@ def _create_game(home, road, season, half, day):
     return models.ScheduleGame.objects.create(series=series, day=day, exhibition=True)
 
 
-def start(user, opponent, seeds=None):
+def start(user, opponent):
     """
-    Open one exhibition in the game and return it.
+    Create one unopened exhibition and return it.
 
-    The manager's club is at home and he holds that seat. The other club
-    is played by its computer. Nothing is played until he does. Raises
+    The manager's club will be at home. He sets both clubs' pitchers and
+    lineups on the game page, then plays his club at home. The other club
+    is played by its computer. Nothing is played here. Raises
     ExhibitionRefused, with nothing saved, when either club cannot start.
     """
-    if seeds is None:
-        seeds = engine_client.new_seed
     team = utils.get_team_for_owner(utils.get_owner_for_user(user))
     if team is None:
         raise ExhibitionRefused("You don't have a club.")
@@ -167,10 +166,4 @@ def start(user, opponent, seeds=None):
 
     day = plan_day(season, half)
     with transaction.atomic():
-        game = _create_game(team, other, season, half, day)
-        try:
-            log = sim_game.open_game(game, user, (sim_game.HOME,), seeds)
-        except sim_game.GameRefused as refused:
-            raise ExhibitionRefused(refused.reasons)
-        sim_game.confirm_lineups(log, user)
-    return game
+        return _create_game(team, other, season, half, day)

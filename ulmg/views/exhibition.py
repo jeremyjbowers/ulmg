@@ -1,5 +1,5 @@
 # ABOUTME: The exhibition page: a signed-in manager starts his club against one other club.
-# ABOUTME: Starting one opens that game. A club that cannot start is refused.
+# ABOUTME: Starting one opens the lineups. A club that cannot start is refused.
 
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render

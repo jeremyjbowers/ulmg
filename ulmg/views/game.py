@@ -53,10 +53,26 @@ def _optional_lineup(request, prefix):
     return _posted_lineup(request, prefix)
 
 
+def _opening_choices(request, game):
+    """Posted starters and lineups for an exhibition. A scheduled game opens from the plan, so this is None."""
+    if not game.exhibition:
+        return None
+    choices = {}
+    for side in sim_game.SIDES:
+        starter = _posted_player(request, f"{side}-starter")
+        lineup = _optional_lineup(request, f"{side}-")
+        if starter is None and lineup is None:
+            continue
+        if starter is None:
+            raise sim_game.GameRefused(f"Pick a starting pitcher for {sim_game.side_label(game, side)}.")
+        choices[side] = {"starter": starter, "lineup": lineup}
+    return choices or None
+
+
 def _open(request, game, user):
     """Open the game, use a posted lineup when it differs from the one just seated, and accept the seats he took."""
     seats = [side for side in request.POST.get("seats", "").split(",") if side]
-    log = sim_game.open_game(game, user, seats)
+    log = sim_game.open_game(game, user, seats, opening=_opening_choices(request, game))
     for side in seats:
         entries = _optional_lineup(request, f"{side}-")
         if entries is None:
