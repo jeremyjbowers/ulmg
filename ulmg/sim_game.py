@@ -103,12 +103,17 @@ def open_seat_choices(user, game):
     """
     The seat choices a user may open a game with: a sim tester any unplayed
     game as away, home or both; a signed-in manager the club's next unplayed
-    road game, from the visiting seat only. Empty when he can't open it.
+    road game, from the visiting seat only. An exhibition is opened by the
+    home club's manager, in the home seat. Empty when he can't open it.
     """
     if not user.is_authenticated or game.is_played or has_log(game):
         return []
     if utils.is_sim_tester(user):
         return [(AWAY,), (HOME,), (AWAY, HOME)]
+    if game.exhibition:
+        if is_owner_of(user, game.series.home_team):
+            return [(HOME,)]
+        return []
     road = game.series.road_team
     if plays_road_game(user, road) and schedule.next_unplayed_road_game(road, season_of(game)) == game:
         return [(AWAY,)]
@@ -119,6 +124,10 @@ def seat_refusal(user, game, side):
     """Why a user may not hold a side's seat in a game, or None."""
     if utils.is_sim_tester(user):
         return None
+    if game.exhibition:
+        if side == HOME and is_owner_of(user, game.series.home_team):
+            return None
+        return "You play your club. The other club is played by its computer."
     if side != AWAY:
         return "Managers play the visiting side of their road games; the home side is the home team's computer."
     if not plays_road_game(user, game.series.road_team):
@@ -1286,8 +1295,12 @@ def finish(play):
         payload={"score": dict(score)},
         text=f"Final: {side_label(game, AWAY)} {score['away']}, {side_label(game, HOME)} {score['home']}.",
     )
-    # An exhibition keeps its log and its score for the box score. It is not a season game.
+    # An exhibition keeps its log and its score for the box score. It is not a season game,
+    # and the usage rows that limited this game are not part of the season.
     if game.exhibition:
+        models.UsageAppearance.objects.filter(game=game).delete()
+        models.UsagePause.objects.filter(game=game).delete()
+        models.UsageOverride.objects.filter(game=game).delete()
         return
     # The season's 6-ulmg lines and both clubs' records, summed again from the logs.
     season_record.record_final(play.log)
@@ -2304,7 +2317,7 @@ def page(log, user, confirm=None):
         "paused": fold.pause,
         "user_sides": fold.user_sides(user),
         "events": [e for e in reversed(play.events) if e.text],
-        "box": box_score.box_score(log),
+        "box": box_score.box_score(log, season=False if game.exhibition else None),
     }
     users = models.User.objects.in_bulk([uid for uid in fold.seats.values() if uid])
     context["seats"] = [

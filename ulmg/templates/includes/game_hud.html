@@ -50,6 +50,9 @@
     </div>
     {% endif %}
 
+    {% if game.exhibition %}
+    <p class="hud-note" id="exhibition-note">Exhibition. This game does not count. It is not in the standings and it does not change stats.</p>
+    {% endif %}
     <section class="hud-board" aria-label="Scoreboard">
         <table class="hud-line line-score">
             <thead>

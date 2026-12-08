@@ -30,7 +30,9 @@ def autoplay_refusal(user, game, log=None):
     superuser) may autoplay any game that isn't final; the road team's
     manager only his own road game: his next unplayed one if it isn't open
     yet, and one already open only when nobody else holds a seat in it.
-    user None is the autoplay_season command, run by whoever runs the site.
+    An exhibition is played one plate appearance at a time, so it is not
+    autoplayed. user None is the autoplay_season command, run by whoever
+    runs the site.
     """
     log = log if log is not None else _log_for(game)
     fold = sim_game.Fold(log.events.order_by("sequence")) if log is not None else None
@@ -39,13 +41,7 @@ def autoplay_refusal(user, game, log=None):
     if log is None and game.is_played:
         return "This game already has a score and can't be autoplayed."
     if game.exhibition:
-        if user is None or user.is_superuser:
-            return None
-        if user.is_authenticated and (
-            sim_game.is_owner_of(user, game.series.home_team) or sim_game.is_owner_of(user, game.series.road_team)
-        ):
-            return None
-        return "Only one of these clubs' managers can play this exhibition."
+        return "An exhibition is played one plate appearance at a time."
     if user is None or user.is_superuser:
         return None
     road = game.series.road_team

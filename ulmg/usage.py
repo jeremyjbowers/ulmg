@@ -1,6 +1,7 @@
 # ABOUTME: The ULMG usage ledger: season caps, per-game limits and series rest built from the card season.
 # ABOUTME: Games call record_plate_appearance inside their log transaction; it locks, checks and counts.
 
+import copy
 import logging
 import math
 from dataclasses import dataclass, field
@@ -406,7 +407,10 @@ class LedgerReads:
             for pid in batch:
                 self._made_starts[pid] = []
             rows = models.UsageAppearance.objects.filter(
-                player__in=list(batch), game__series__slot__season=self.season, started=True
+                player__in=list(batch),
+                game__series__slot__season=self.season,
+                game__exhibition=False,
+                started=True,
             ).select_related("game__series__slot")
             for row in rows:
                 self._made_starts[row.player_id].append(row.game)
@@ -598,6 +602,25 @@ def _appearance(player, game):
     return models.UsageAppearance.objects.filter(player=player, game=game).first()
 
 
+def _with_exhibition(counter, appearance):
+    """A copy of the season counter plus this exhibition's appearance. Nothing is saved."""
+    shadow = copy.copy(counter)
+    if appearance is None:
+        return shadow
+    shadow.plate_appearances = counter.plate_appearances + appearance.plate_appearances
+    shadow.at_bats = counter.at_bats + appearance.at_bats
+    shadow.outs = counter.outs + appearance.outs
+    shadow.starts = counter.starts + (1 if appearance.started else 0)
+    return shadow
+
+
+def _for_exhibition(counter, game, appearance):
+    """The counter a check reads. An exhibition adds this game on top of the season, unsaved."""
+    if not game.exhibition:
+        return counter
+    return _with_exhibition(counter, appearance)
+
+
 def check_batter(player, game, reads=None):
     """
     Before seating a batter and before each of his plate appearances:
@@ -606,9 +629,14 @@ def check_batter(player, game, reads=None):
     """
     if reads is not None:
         reads = reads.for_game(game)
-        return _batter_check(reads.counter(player), reads.approved_overrides(player, game))
-    counter = _current_counter(player, _season(game))
-    return _batter_check(counter, _approved_overrides(player, game))
+        counter = reads.counter(player)
+        overrides = reads.approved_overrides(player, game)
+        appearance = reads.appearance(player, game)
+    else:
+        counter = _current_counter(player, _season(game))
+        overrides = _approved_overrides(player, game)
+        appearance = _appearance(player, game)
+    return _batter_check(_for_exhibition(counter, game, appearance), overrides)
 
 
 def check_pitcher(player, game, starting=False, reads=None, *, single_inning_finish=False):
@@ -623,23 +651,22 @@ def check_pitcher(player, game, starting=False, reads=None, *, single_inning_fin
     """
     if reads is not None:
         reads = reads.for_game(game)
-        return _pitcher_check(
-            reads.counter(player),
-            game,
-            starting,
-            reads.approved_overrides(player, game),
-            reads.appearance(player, game),
-            reads.series_appearances(player, game),
-            single_inning_finish,
-        )
-    counter = _current_counter(player, _season(game))
+        counter = reads.counter(player)
+        overrides = reads.approved_overrides(player, game)
+        appearance = reads.appearance(player, game)
+        series = reads.series_appearances(player, game)
+    else:
+        counter = _current_counter(player, _season(game))
+        overrides = _approved_overrides(player, game)
+        appearance = _appearance(player, game)
+        series = _series_appearances(player, game)
     return _pitcher_check(
-        counter,
+        _for_exhibition(counter, game, appearance),
         game,
         starting,
-        _approved_overrides(player, game),
-        _appearance(player, game),
-        _series_appearances(player, game),
+        overrides,
+        appearance,
+        series,
         single_inning_finish,
     )
 
@@ -660,7 +687,7 @@ def check_planned_start(player, game, planned_starts, reads=None):
     else:
         counter = _current_counter(player, _season(game))
         made = [a.game for a in models.UsageAppearance.objects.filter(
-            player=player, game__series__slot__season=counter.season, started=True
+            player=player, game__series__slot__season=counter.season, game__exhibition=False, started=True
         ).select_related("game__series__slot")]
     made_ids = {g.id for g in made}
     planned = {g.id: g for g in planned_starts if g.id not in made_ids}
@@ -697,6 +724,8 @@ def record_plate_appearance(
     remain; the extra outs are kept as allowance_outs. single_inning_finish
     lets a single-inning reliever record a 4th and 5th out, 1.2 innings,
     including after the half inning he started has ended, and not a 6th.
+    An exhibition checks the season counter plus this game, and writes the
+    appearance only. The season counter stays as it is.
 
     Pass batter=None for outs recorded on the bases during a plate
     appearance (a caught stealing): those count for the pitcher with no
@@ -710,14 +739,21 @@ def record_plate_appearance(
 
     with transaction.atomic():
         players = sorted([p for p in (batter, pitcher) if p is not None], key=lambda p: p.id)
-        counters = {p.id: _locked_counter(p, season) for p in players}
-        pitcher_counter = counters[pitcher.id]
+        # An exhibition never creates or changes a season counter. The check reads a copy.
+        counting = not game.exhibition
+        stored = {
+            p.id: _locked_counter(p, season) if counting else _current_counter(p, season)
+            for p in players
+        }
+        pitcher_stored = stored[pitcher.id]
         pitcher_overrides = _approved_overrides(pitcher, game)
         pitcher_appearance = _appearance(pitcher, game)
+        pitcher_counter = _for_exhibition(pitcher_stored, game, pitcher_appearance)
 
         batter_record = None
         if batter is not None:
-            batter_counter = counters[batter.id]
+            batter_stored = stored[batter.id]
+            batter_counter = _for_exhibition(batter_stored, game, _appearance(batter, game))
             batter_check = _batter_check(batter_counter, _approved_overrides(batter, game))
             if not batter_check.legal:
                 raise UsageViolation(batter_check)
@@ -733,16 +769,18 @@ def record_plate_appearance(
             if not pitcher_check.legal:
                 raise UsageViolation(pitcher_check)
 
-            batter_counter.plate_appearances += 1
-            batter_counter.at_bats += 1 if at_bat else 0
-            batter_counter.save()
+            if counting:
+                batter_stored.plate_appearances += 1
+                batter_stored.at_bats += 1 if at_bat else 0
+                batter_stored.save()
             batter_record, _ = models.UsageAppearance.objects.get_or_create(player=batter, game=game)
             batter_record.plate_appearances += 1
             batter_record.at_bats += 1 if at_bat else 0
             batter_record.save()
-            for override in batter_check.overrides:
-                override.plate_appearances_used += 1
-                override.save()
+            if counting:
+                for override in batter_check.overrides:
+                    override.plate_appearances_used += 1
+                    override.save()
             used_overrides = pitcher_check.overrides
         else:
             used_overrides = []
@@ -751,7 +789,10 @@ def record_plate_appearance(
             pitcher_appearance = models.UsageAppearance.objects.create(player=pitcher, game=game)
         if pitcher_starting and not _pitched(pitcher_appearance):
             pitcher_appearance.started = True
-            pitcher_counter.starts += 1
+            if counting:
+                pitcher_stored.starts += 1
+            else:
+                pitcher_counter.starts += 1
 
         rooms = []
         season_cap = season_innings_cap(pitcher_counter)
@@ -762,8 +803,9 @@ def record_plate_appearance(
             rooms.append(game_limit - pitcher_appearance.outs)
         allowance = max(outs - max(min(rooms), 0), 0) if rooms else 0
 
-        pitcher_counter.outs += outs
-        pitcher_counter.save()
+        if counting:
+            pitcher_stored.outs += outs
+            pitcher_stored.save()
         pitcher_appearance.outs += outs
         pitcher_appearance.pitches += pitches
         pitcher_appearance.allowance_outs += allowance
@@ -771,12 +813,13 @@ def record_plate_appearance(
             pitcher_appearance.batters_faced += 1
         pitcher_appearance.save()
 
-        for override in used_overrides:
-            if override.cap in (models.UsageOverride.SEASON_INNINGS, models.UsageOverride.GAME_INNINGS):
-                override.outs_used += outs
-            if override.cap == models.UsageOverride.STARTS and pitcher_starting:
-                override.starts_used += 1
-            override.save()
+        if counting:
+            for override in used_overrides:
+                if override.cap in (models.UsageOverride.SEASON_INNINGS, models.UsageOverride.GAME_INNINGS):
+                    override.outs_used += outs
+                if override.cap == models.UsageOverride.STARTS and pitcher_starting:
+                    override.starts_used += 1
+                override.save()
 
     return PlayRecord(batter_record, pitcher_appearance, allowance)
 
