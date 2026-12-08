@@ -192,7 +192,10 @@ def relief_outs(player_ids, season):
     """Outs each pitcher has thrown in relief this season, as {player id: outs}."""
     outs = Counter()
     rows = models.UsageAppearance.objects.filter(
-        player_id__in=list(player_ids), game__series__slot__season=season, started=False
+        player_id__in=list(player_ids),
+        game__series__slot__season=season,
+        game__exhibition=False,
+        started=False,
     ).values_list("player_id", "outs")
     for player_id, row_outs in rows:
         outs[player_id] += row_outs

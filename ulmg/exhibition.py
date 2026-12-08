@@ -1,12 +1,12 @@
-# ABOUTME: An exhibition is one game between a manager's club and another club, played from their filed plans.
-# ABOUTME: It keeps a box score and is marked so the season's standings, stats, usage and schedule skip it.
+# ABOUTME: An exhibition is one game between a manager's club and another club, opened from their filed plans.
+# ABOUTME: The manager plays it in the game. It keeps a box score and is marked so standings, stats, usage and the schedule skip it.
 
 from dataclasses import dataclass
 
 from django.db import transaction
 from django.db.models import Max, Q
 
-from ulmg import autoplay, engine_client, models, plans, schedule, sim_game, utils
+from ulmg import engine_client, models, plans, schedule, sim_game, utils
 
 
 class ExhibitionRefused(Exception):
@@ -138,45 +138,13 @@ def _create_game(home, road, season, half, day):
     return models.ScheduleGame.objects.create(series=series, day=day, exhibition=True)
 
 
-def _usage_snapshot(player_ids, season):
-    counters = {
-        row.player_id: (row.starts, row.outs, row.at_bats, row.plate_appearances)
-        for row in models.UsageCounter.objects.filter(player_id__in=player_ids, season=season)
-    }
-    overrides = {
-        row.pk: (row.starts_used, row.outs_used, row.plate_appearances_used)
-        for row in models.UsageOverride.objects.filter(player_id__in=player_ids)
-    }
-    return counters, overrides
-
-
-def _restore_usage(game, player_ids, season, counters, overrides):
-    """Drop this game's ledger rows and put the season counters back. The game itself stays."""
-    models.UsageAppearance.objects.filter(game=game).delete()
-    models.UsagePause.objects.filter(game=game).delete()
-    models.UsageOverride.objects.filter(game=game).delete()
-    for row in models.UsageCounter.objects.filter(player_id__in=player_ids, season=season):
-        kept = counters.get(row.player_id)
-        if kept is None:
-            row.delete()
-            continue
-        if (row.starts, row.outs, row.at_bats, row.plate_appearances) != kept:
-            row.starts, row.outs, row.at_bats, row.plate_appearances = kept
-            row.save(update_fields=["starts", "outs", "at_bats", "plate_appearances", "last_modified"])
-    for row in models.UsageOverride.objects.filter(pk__in=list(overrides)):
-        kept = overrides[row.pk]
-        if (row.starts_used, row.outs_used, row.plate_appearances_used) != kept:
-            row.starts_used, row.outs_used, row.plate_appearances_used = kept
-            row.save(update_fields=["starts_used", "outs_used", "plate_appearances_used", "last_modified"])
-
-
-def play(user, opponent, seeds=None):
+def start(user, opponent, seeds=None):
     """
-    Play one exhibition and return autoplay's result.
+    Open one exhibition in the game and return it.
 
-    The manager's club is at home. Raises ExhibitionRefused, with nothing
-    saved, when either club cannot start or the game does not finish.
-    Usage recorded while the game was played is put back before the commit.
+    The manager's club is at home and he holds that seat. The other club
+    is played by its computer. Nothing is played until he does. Raises
+    ExhibitionRefused, with nothing saved, when either club cannot start.
     """
     if seeds is None:
         seeds = engine_client.new_seed
@@ -200,14 +168,9 @@ def play(user, opponent, seeds=None):
     day = plan_day(season, half)
     with transaction.atomic():
         game = _create_game(team, other, season, half, day)
-        player_ids = list(models.Player.objects.filter(team__in=[team, other]).values_list("id", flat=True))
-        counters, overrides = _usage_snapshot(player_ids, season)
         try:
-            result = autoplay.autoplay_game(game, user, seeds=seeds)
+            log = sim_game.open_game(game, user, (sim_game.HOME,), seeds)
         except sim_game.GameRefused as refused:
             raise ExhibitionRefused(refused.reasons)
-        if not result.final:
-            reason = result.paused["reason"] if result.paused else "The game did not finish."
-            raise ExhibitionRefused(reason)
-        _restore_usage(game, player_ids, season, counters, overrides)
-    return result
+        sim_game.confirm_lineups(log, user)
+    return game

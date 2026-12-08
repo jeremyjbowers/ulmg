@@ -1,5 +1,5 @@
-# ABOUTME: The exhibition page: a signed-in manager plays his club against one other club.
-# ABOUTME: A club that cannot start is refused, and a finished game opens on its box score.
+# ABOUTME: The exhibition page: a signed-in manager starts his club against one other club.
+# ABOUTME: Starting one opens that game. A club that cannot start is refused.
 
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
@@ -27,13 +27,13 @@ def exhibition_page(request):
             reasons = own
         else:
             try:
-                result = exhibition.play(request.user, request.POST.get("opponent"))
+                game = exhibition.start(request.user, request.POST.get("opponent"))
             except exhibition.ExhibitionRefused as refused:
                 reasons = refused.reasons
             except engine_client.EngineUnavailable:
                 reasons = ["The game engine is not answering, so nothing was played. Try again in a minute."]
             else:
-                return redirect(f"/games/{result.log.game_id}/box/")
+                return redirect(f"/games/{game.id}/")
 
     context.update({"team": team, "clubs": clubs, "reasons": reasons, "can_play": can_play})
     return render(request, "exhibition.html", context)

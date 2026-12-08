@@ -508,7 +508,10 @@ def team_overrides(team, season):
     """The commissioner's approved usage overrides for the club's players this season."""
     return (
         models.UsageOverride.objects.filter(
-            player__team=team, game__series__slot__season=season, approved_by__isnull=False
+            player__team=team,
+            game__series__slot__season=season,
+            game__exhibition=False,
+            approved_by__isnull=False,
         )
         .select_related("player", "game__series__home_team", "game__series__road_team")
         .order_by("game__day", "player__name")

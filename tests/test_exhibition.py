@@ -1,11 +1,11 @@
 # ABOUTME: Tests an unscheduled exhibition: which clubs can play, that the game does not count, and the page.
-# ABOUTME: Plays a real engine game from the clubs' filed plans and checks the season is unchanged.
+# ABOUTME: Opens a real engine game from the clubs' filed plans, plays it in the HUD, and checks the season is unchanged.
 
 from django.contrib.auth.models import User
 from django.test import TestCase
 
 from tests import game_fixtures as gf
-from ulmg import depth_pacing, exhibition, models, plans, roster_moves, schedule
+from ulmg import autoplay, depth_pacing, exhibition, models, plans, roster_moves, schedule, sim_game
 
 
 def _usage():
@@ -78,14 +78,30 @@ class DoesNotCountTest(gf.EngineMixin, TestCase):
             )
         )
 
-        result = exhibition.play(self.manager, self.home.team, seeds=gf.seeds())
-
-        game = result.log.game
-        game.refresh_from_db()
+        game = exhibition.start(self.manager, self.home.team, seeds=gf.seeds())
+        log = models.GameLog.objects.get(game=game)
+        opened = sim_game.Play(log)
         self.assertTrue(game.exhibition)
-        self.assertTrue(result.final)
+        self.assertFalse(game.is_played)
+        self.assertFalse(opened.fold.final)
+        self.assertTrue(opened.fold.holds(self.manager, sim_game.HOME))
+        self.assertIsNone(opened.fold.seats[sim_game.AWAY])
+        self.assertFalse(log.events.filter(kind=models.GameEvent.PLATE_APPEARANCE).exists())
+        self.assertFalse(log.events.filter(payload__autoplay=True).exists())
+        self.assertEqual(_usage(), usage_before)
+        with self.assertRaises(sim_game.GameRefused):
+            autoplay.autoplay_game(game, self.manager, seeds=gf.seeds())
+
+        sim_game.step(log, self.manager, sim_game.Play(gf.refresh(log)).sequence, seeds=gf.seeds())
+        self.assertEqual(_usage(), usage_before)
+        self.assertTrue(models.UsageAppearance.objects.filter(game=game).exists())
+        self.assertEqual(depth_pacing.position_starts(self.road.team, gf.SEASON), {})
+        self.assertEqual(depth_pacing.position_starts(self.home.team, gf.SEASON), {})
+
+        log = gf.play_out(log, self.manager, gf.seeds())
+        game.refresh_from_db()
         self.assertTrue(game.is_played)
-        self.assertTrue(result.log.events.filter(kind=models.GameEvent.FINAL).exists())
+        self.assertTrue(log.events.filter(kind=models.GameEvent.FINAL).exists())
         self.assertFalse(schedule.season_has_played_games(gf.SEASON))
         self.assertFalse(schedule.season_games(gf.SEASON).filter(pk=game.pk).exists())
         self.assertEqual(schedule.season_games(gf.SEASON).count(), scheduled_before)
@@ -120,6 +136,9 @@ class DoesNotCountTest(gf.EngineMixin, TestCase):
 
         page = self.client.get(f"/schedule/{gf.SEASON}/")
         self.assertNotContains(page, f"Slot {game.series.slot.number}")
+        box = self.client.get(f"/games/{game.id}/box/")
+        self.assertContains(box, "Exhibition:")
+        self.assertContains(box, "does not count")
 
 
 class ExhibitionPageTest(gf.EngineMixin, TestCase):
@@ -189,11 +208,34 @@ class ExhibitionPageTest(gf.EngineMixin, TestCase):
         self.assertContains(response, "Pick another club.")
         self.assertFalse(models.ScheduleGame.objects.filter(exhibition=True).exists())
 
-    def test_playing_lands_on_a_box_score_that_says_it_does_not_count(self):
+    def test_playing_opens_the_game_and_one_plate_appearance_does_not_finish_it(self):
+        usage_before = _usage()
         response = self.client.post("/exhibition/", {"opponent": self.home.team.id}, follow=True)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Exhibition:")
-        self.assertContains(response, "does not count")
-        self.assertFalse(schedule.season_has_played_games(gf.SEASON))
         game = models.ScheduleGame.objects.get(exhibition=True)
-        self.assertEqual(response.request["PATH_INFO"], f"/games/{game.id}/box/")
+        self.assertEqual(response.request["PATH_INFO"], f"/games/{game.id}/")
+        self.assertContains(response, 'id="hud"')
+        self.assertContains(response, "Play the next plate appearance")
+        self.assertContains(response, "This game does not count")
+        self.assertNotContains(response, "Autoplay this game")
+        self.assertFalse(game.is_played)
+        self.assertFalse(schedule.season_has_played_games(gf.SEASON))
+        self.assertEqual(_usage(), usage_before)
+
+        log = models.GameLog.objects.get(game=game)
+        stepped = self.client.post(
+            f"/games/{game.id}/step/",
+            {"expected": sim_game.Play(log).sequence},
+            follow=True,
+        )
+        self.assertEqual(stepped.status_code, 200)
+        self.assertEqual(stepped.request["PATH_INFO"], f"/games/{game.id}/")
+        self.assertEqual(len(gf.refresh(log).state["results"]), 1)
+        game.refresh_from_db()
+        self.assertFalse(game.is_played)
+        self.assertEqual(_usage(), usage_before)
+        self.assertFalse(schedule.season_has_played_games(gf.SEASON))
+
+        box = self.client.get(f"/games/{game.id}/box/")
+        self.assertContains(box, "Exhibition:")
+        self.assertContains(box, "does not count")
