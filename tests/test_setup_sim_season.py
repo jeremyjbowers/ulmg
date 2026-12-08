@@ -7,7 +7,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 
-from ulmg import models, plans, roster_moves, schedule, sim_setup
+from ulmg import cards, models, plans, roster_moves, schedule, sim_setup
 from tests.plan_fixtures import CARD_SEASON, RELIEVER_STATS, SEASON, Roster, create_hitter, create_pitcher
 from tests.schedule_fixtures import create_league_teams
 
@@ -36,12 +36,81 @@ def lineup_positions(entries):
     return {entry["player"]: entry["position"] for entry in entries}
 
 
+def spectrum_hitter(team_obj, name, innings, wrc_plus, throws="R"):
+    """
+    A 30-man hitter. innings is {position: innings} for the card season, stored
+    as FanGraphs fielding. His card defense is the defensive spectrum of those
+    innings, so the card rates him at positions this window does not qualify.
+    """
+    raw = {position: {"inn": value, "frp": 1} for position, value in innings.items()}
+    fielding = cards.fielding_from_stats(raw)
+    primary = cards.primary_position(fielding)
+    player = create_hitter(
+        team_obj,
+        name,
+        position=primary or "DH",
+        defense=cards.defense_ratings(fielding),
+        primary=primary,
+    )
+    if throws != "R":
+        player.throws = throws
+        player.save(update_fields=["throws"])
+    row = models.PlayerStatSeason.objects.get(player=player, season=CARD_SEASON, classification="1-mlb")
+    row.fielding_stats = raw
+    row.save(update_fields=["fielding_stats"])
+    set_wrc_plus(player, wrc_plus)
+    return player
+
+
+def give_card_season_rotation(team_obj):
+    """Five starters, so a lineup test is not also a short rotation."""
+    for number in range(1, 6):
+        create_pitcher(team_obj, f"{team_obj.abbreviation} Starter {number}")
+
+
+def grant_rated_innings(player):
+    """
+    Card-season fielding innings at every position the card rates.
+    The roster fixtures name a position with a rating and no fielding row;
+    qualification reads the innings.
+    """
+    card = models.Card.objects.filter(player=player, season=CARD_SEASON).first()
+    if card is None:
+        return
+    positions = [position for position, runs in (card.defense or {}).items() if runs is not None]
+    if not positions:
+        return
+    row = models.PlayerStatSeason.objects.get(
+        player=player, season=CARD_SEASON, classification="1-mlb", is_career=False
+    )
+    row.fielding_stats = {position: {"inn": 300.0, "frp": 0} for position in positions}
+    row.save(update_fields=["fielding_stats"])
+
+
+def qualify_roster(roster):
+    for player in roster.hitters + roster.bench:
+        grant_rated_innings(player)
+
+
+def refusal(player, position):
+    """Why the card rule refuses this slot, or None. The same call the plan uses."""
+    card = models.Card.objects.get(player=player, season=CARD_SEASON)
+    return cards.cannot_play(
+        player,
+        position,
+        card.defense,
+        cards.playing_primary(card, player),
+        SEASON,
+    )
+
+
 class DefaultPlanTestCase(TestCase):
     @classmethod
     def setUpTestData(cls):
         create_league_teams()
         cls.atl = team("ATL")
         cls.roster = Roster(cls.atl)
+        qualify_roster(cls.roster)
 
     def test_rotation_is_the_five_with_the_most_card_season_starts(self):
         sixth = create_pitcher(self.atl, "ATL Sixth", stats={"g": 30, "gs": 20, "ip": "120.0"})
@@ -65,6 +134,7 @@ class DefaultPlanTestCase(TestCase):
 
     def test_lineup_is_the_best_bats_at_positions_they_can_play_with_the_best_remaining_at_dh(self):
         utility = create_hitter(self.atl, "ATL Utility", position="IF", defense={"2B": 1.0, "SS": 1.0})
+        grant_rated_innings(utility)
         shortstop = next(p for p in self.roster.fielders if p.name.endswith("SS"))
         second_base = next(p for p in self.roster.fielders if p.name.endswith("2B"))
         bench_bat = self.roster.bench[0]
@@ -110,12 +180,140 @@ class DefaultPlanTestCase(TestCase):
         )
         self.assertEqual(len(fields["lineup_vs_rhp"]), 8)
 
+    def test_lineup_slots_only_positions_qualified_by_the_last_three_seasons(self):
+        # The card rates each of these men across the defensive spectrum.
+        # Innings in the qualifying window are the only way into a slot.
+        abq = team("ABQ")
+        give_card_season_rotation(abq)
+        tucker = spectrum_hitter(abq, "Kyle Tucker", {"RF": 1200}, 170)
+        witt = spectrum_hitter(abq, "Bobby Witt Jr.", {"SS": 1400}, 160)
+        caminero = spectrum_hitter(abq, "Junior Caminero", {"3B": 1100}, 150)
+        acuna = spectrum_hitter(abq, "Ronald Acuna Jr.", {"CF": 1000}, 140)
+        catcher = spectrum_hitter(abq, "ABQ Catcher", {"C": 900}, 130)
+        olson = spectrum_hitter(abq, "Matt Olson", {"1B": 1000}, 120)
+        lowe = spectrum_hitter(abq, "Brandon Lowe", {"2B": 1000}, 110)
+        happ = spectrum_hitter(abq, "Ian Happ", {"LF": 800}, 100)
+        dh_bat = create_hitter(abq, "ABQ DH")
+        set_wrc_plus(dh_bat, 90)
+        seager = spectrum_hitter(abq, "Corey Seager", {"SS": 1200}, 80)
+        # Shortstop innings this window, zero in center, and a center-field line
+        # from the season before the window. None of that is center field.
+        diaz = spectrum_hitter(abq, "Yandy Diaz", {"SS": 400, "CF": 0}, 70)
+        models.PlayerStatSeason.objects.create(
+            player=diaz,
+            season=CARD_SEASON - cards.QUALIFYING_YEARS,
+            classification="1-mlb",
+            fielding_stats={"CF": {"inn": 500, "frp": 8}},
+        )
+
+        tucker_card = models.Card.objects.get(player=tucker, season=CARD_SEASON)
+        witt_card = models.Card.objects.get(player=witt, season=CARD_SEASON)
+        self.assertIsNotNone(tucker_card.defense.get("1B"))
+        self.assertIsNotNone(witt_card.defense.get("2B"))
+        self.assertIsNotNone(witt_card.defense.get("CF"))
+        self.assertIsNotNone(refusal(witt, "CF"))
+        self.assertIsNotNone(refusal(tucker, "1B"))
+        self.assertIsNotNone(refusal(diaz, "CF"))
+
+        fields, problems = sim_setup.default_plan(abq, SEASON)
+        self.assertEqual(problems, [])
+        positions = lineup_positions(fields["lineup_vs_rhp"])
+        self.assertEqual(positions[witt], "SS")
+        self.assertEqual(positions[tucker], "RF")
+        self.assertEqual(positions[caminero], "3B")
+        self.assertEqual(positions[acuna], "CF")
+        self.assertEqual(positions[catcher], "C")
+        self.assertEqual(positions[olson], "1B")
+        self.assertEqual(positions[lowe], "2B")
+        self.assertEqual(positions[happ], "LF")
+        self.assertEqual(positions[dh_bat], "DH")
+        self.assertNotIn(seager, positions)
+        self.assertNotIn(diaz, positions)
+        self.assertEqual(fields["bench"], [seager, diaz])
+        for label in ("lineup_vs_lhp", "lineup_vs_rhp"):
+            entries = fields[label]
+            self.assertEqual([entry["player"] for entry in entries][:3], [tucker, witt, caminero])
+            for entry in entries:
+                reason = refusal(entry["player"], entry["position"])
+                self.assertIsNone(reason, msg=f"{label}: {entry['player'].name} {entry['position']}: {reason}")
+
+    def test_center_field_innings_fill_a_corner_the_card_does_not_rate(self):
+        # Two center fielders and nobody with left-field innings. The corner
+        # rating is taken off the card, so LF is open only because CF qualifies it.
+        chi = team("CHI")
+        give_card_season_rotation(chi)
+        catcher = spectrum_hitter(chi, "CHI Catcher", {"C": 900}, 100)
+        first = spectrum_hitter(chi, "CHI First", {"1B": 900}, 100)
+        second = spectrum_hitter(chi, "CHI Second", {"2B": 900}, 100)
+        third = spectrum_hitter(chi, "CHI Third", {"3B": 900}, 100)
+        short = spectrum_hitter(chi, "CHI Short", {"SS": 900}, 100)
+        right = spectrum_hitter(chi, "CHI Right", {"RF": 900}, 100)
+        first_cf = spectrum_hitter(chi, "CHI Center A", {"CF": 1000}, 150)
+        second_cf = spectrum_hitter(chi, "CHI Center B", {"CF": 800}, 140)
+        for player in (first_cf, second_cf):
+            card = models.Card.objects.get(player=player, season=CARD_SEASON)
+            card.defense["LF"] = None
+            card.defense["RF"] = None
+            card.save(update_fields=["defense"])
+            self.assertIsNone(refusal(player, "LF"))
+            self.assertIsNotNone(card.defense.get("CF"))
+        dh_bat = create_hitter(chi, "CHI DH")
+        set_wrc_plus(dh_bat, 40)
+
+        fields, problems = sim_setup.default_plan(chi, SEASON)
+        positions = lineup_positions(fields["lineup_vs_rhp"])
+        self.assertEqual(problems, [])
+        self.assertEqual(positions[right], "RF")
+        self.assertEqual(positions[first], "1B")
+        self.assertEqual(positions[second], "2B")
+        self.assertEqual(positions[third], "3B")
+        self.assertEqual(positions[short], "SS")
+        self.assertEqual(positions[catcher], "C")
+        self.assertEqual(positions[dh_bat], "DH")
+        self.assertCountEqual([positions[first_cf], positions[second_cf]], ["LF", "CF"])
+        for entry in fields["lineup_vs_rhp"]:
+            self.assertIsNone(refusal(entry["player"], entry["position"]))
+
+    def test_a_spectrum_rating_at_an_unplayed_spot_is_left_open(self):
+        # Nobody has caught. Tucker's card still carries a catcher rating, and
+        # he is a left-handed thrower who has shortstop innings. Neither number
+        # is a slot. Catcher is reported; he plays right field.
+        car = team("CAR")
+        give_card_season_rotation(car)
+        tucker = spectrum_hitter(car, "Kyle Tucker", {"RF": 1200, "SS": 40}, 170, throws="L")
+        card = models.Card.objects.get(player=tucker, season=CARD_SEASON)
+        card.defense["C"] = 4.0
+        card.save(update_fields=["defense"])
+        self.assertIsNotNone(card.defense.get("SS"))
+        self.assertIn("throws left", refusal(tucker, "SS"))
+        self.assertIn("throws left", refusal(tucker, "C"))
+        spectrum_hitter(car, "CAR First", {"1B": 900}, 120)
+        spectrum_hitter(car, "CAR Second", {"2B": 900}, 110)
+        spectrum_hitter(car, "CAR Third", {"3B": 900}, 100)
+        spectrum_hitter(car, "CAR Short", {"SS": 900}, 90)
+        spectrum_hitter(car, "CAR Left", {"LF": 900}, 80)
+        spectrum_hitter(car, "CAR Center", {"CF": 900}, 70)
+        dh_bat = create_hitter(car, "CAR DH")
+        set_wrc_plus(dh_bat, 60)
+
+        fields, problems = sim_setup.default_plan(car, SEASON)
+        positions = lineup_positions(fields["lineup_vs_rhp"])
+        self.assertEqual(problems, ["No hitter with a card can play C."])
+        self.assertNotIn("C", positions.values())
+        self.assertEqual(positions[tucker], "RF")
+        self.assertEqual(positions[dh_bat], "DH")
+        self.assertEqual(len(fields["lineup_vs_lhp"]), 8)
+        for entry in fields["lineup_vs_rhp"]:
+            self.assertIsNone(refusal(entry["player"], entry["position"]))
+
 
 @override_settings(CURRENT_SEASON=SEASON, CURRENT_SEASON_TYPE="midseason", TEAM_SEASON_HALF="1h")
 class SetupSimSeasonCommandTestCase(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.rosters = {t.abbreviation: Roster(t) for t in create_league_teams()}
+        for roster in cls.rosters.values():
+            qualify_roster(roster)
 
     def assert_complete_plan(self, team_obj, half):
         plan = plans.find_plan(team_obj, SEASON, half)
