@@ -270,7 +270,8 @@ def build_season_plan(teams, seed):
 
 
 def season_games(season):
-    return models.ScheduleGame.objects.filter(series__slot__season=season)
+    """The season's scheduled games. An exhibition is stored beside them and is not one of them."""
+    return models.ScheduleGame.objects.filter(series__slot__season=season, exhibition=False)
 
 
 def season_has_played_games(season):
@@ -287,7 +288,10 @@ def save_season_plan(season, plan):
     """
     if season_has_played_games(season):
         raise ScheduleError(f"{season} has played games; its schedule can no longer be regenerated.")
-    models.ScheduleSlot.objects.filter(season=season).delete()
+    # Exhibition slots sit beside the 46 and keep their box scores when the schedule is drawn again.
+    models.ScheduleSlot.objects.filter(season=season).exclude(
+        slot_type=models.ScheduleSlot.EXHIBITION
+    ).delete()
 
     slot_count = series_count = game_count = 0
     for planned in plan:

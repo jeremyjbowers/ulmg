@@ -205,5 +205,7 @@ def game_box_score(request, game_id):
     game = _game(game_id)
     context = utils.build_context(request)
     log = get_object_or_404(models.GameLog, game=game)
-    context.update({"game": game, "log": log, "box": box_score.box_score(log)})
+    # An exhibition's notes count only the game. It is not part of the season.
+    tally = False if game.exhibition else None
+    context.update({"game": game, "log": log, "box": box_score.box_score(log, season=tally)})
     return render(request, "game_box_score.html", context)

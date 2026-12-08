@@ -1,0 +1,32 @@
+{# ABOUTME: A manager picks another club and plays one exhibition. #}
+{# ABOUTME: Expects team, clubs, reasons and can_play. A club that cannot start is disabled. #}
+{% extends "base.html" %}
+
+{% block content %}
+<div class="max-w-xl">
+    <h1 class="text-lg font-bold mb-1">Exhibition</h1>
+    <p class="text-sm mb-4">Play your club against another club. The game has a box score. It does not count: no wins, losses, standings, or stats.</p>
+    {% if reasons %}
+    <ul class="mb-4 text-sm border border-red-300 bg-red-50 px-3 py-2">
+        {% for reason in reasons %}<li>{{ reason }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% if not team %}
+    <p class="text-sm">You don't have a club.</p>
+    {% elif can_play %}
+    <form method="post" action="{% url 'exhibition' %}">
+        {% csrf_token %}
+        <label class="block text-sm font-bold mb-1" for="opponent">Opponent</label>
+        <select name="opponent" id="opponent" class="border border-gray-300 px-2 py-1 text-sm mb-3">
+            <option value="">Choose a club</option>
+            {% for club in clubs %}
+            <option value="{{ club.team.id }}"{% if not club.ready %} disabled{% endif %}>{{ club.label }}</option>
+            {% endfor %}
+        </select>
+        <div>
+            <button type="submit" class="border border-gray-400 px-3 py-1 text-sm">Play the game</button>
+        </div>
+    </form>
+    {% endif %}
+</div>
+{% endblock %}

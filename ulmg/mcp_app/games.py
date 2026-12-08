@@ -88,7 +88,7 @@ def player_ref(player):
 def _games(season):
     final = Event.objects.filter(log__game=OuterRef("pk"), kind=Event.FINAL)
     return (
-        models.ScheduleGame.objects.filter(series__slot__season=season)
+        models.ScheduleGame.objects.filter(series__slot__season=season, exhibition=False)
         .select_related("series__slot", "series__home_team", "series__road_team")
         .annotate(is_final=Exists(final), has_log=Exists(models.GameLog.objects.filter(game=OuterRef("pk"))))
     )

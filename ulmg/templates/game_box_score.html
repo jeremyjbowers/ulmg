@@ -5,7 +5,12 @@
 {% block content %}
 <div class="max-w-3xl">
     {% include 'includes/plan_errors.html' %}
+    {% if game.exhibition %}
+    <h1 class="text-lg font-bold mb-1">Exhibition: {{ game.series.road_team.abbreviation }} at {{ game.series.home_team.abbreviation }}{% if box.final %}, final{% endif %}</h1>
+    <p class="text-sm border border-gray-300 bg-gray-50 px-3 py-2 mb-4">This game does not count. It is not in the standings and it does not change stats.</p>
+    {% else %}
     <h1 class="text-lg font-bold mb-1">Day {{ game.day }}: {{ game.series.road_team.abbreviation }} at {{ game.series.home_team.abbreviation }}{% if box.final %}, final{% endif %}</h1>
+    {% endif %}
     <p class="text-sm text-gray-600 mb-4">
         <a href="/teams/{{ game.series.road_team.abbreviation|lower }}/schedule/{{ game.series.slot.season }}/" class="underline">{{ game.series.road_team.abbreviation }} schedule</a> ·
         <a href="/teams/{{ game.series.home_team.abbreviation|lower }}/schedule/{{ game.series.slot.season }}/" class="underline">{{ game.series.home_team.abbreviation }} schedule</a>

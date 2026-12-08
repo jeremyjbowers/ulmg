@@ -191,6 +191,7 @@ urlpatterns = [
     path("leaders/<int:season>/", views.season.league_leaders, name="league_leaders"),
     path("usage/", views.season.league_usage, name="league_usage"),
     path("usage/<int:season>/", views.season.league_usage, name="league_usage"),
+    path("exhibition/", views.exhibition.exhibition_page, name="exhibition"),
     path("games/<int:game_id>/", views.game.game_page, name="game_page"),
     path("games/<int:game_id>/box/", views.game.game_box_score, name="game_box_score"),
     path("games/<int:game_id>/<str:action>/", views.game.game_action, name="game_action"),

@@ -2298,10 +2298,12 @@ class ScheduleSlot(BaseModel):
     OTHER_CONFERENCE = "other_conference"
     OTHER_DIVISION = "other_division"
     DIVISION = "division"
+    EXHIBITION = "exhibition"
     SLOT_TYPE_CHOICES = (
         (OTHER_CONFERENCE, "Other conference"),
         (OTHER_DIVISION, "Other division"),
         (DIVISION, "Division"),
+        (EXHIBITION, "Exhibition"),
     )
 
     season = models.IntegerField()
@@ -2360,7 +2362,8 @@ class ScheduleSeries(BaseModel):
 class ScheduleGame(BaseModel):
     """
     One game of a series. Its day is both teams' game number, 1 through 162.
-    A game is played once it has a score.
+    A game is played once it has a score. An exhibition is not a season
+    game: standings, stats, usage and the schedule skip it.
     """
 
     series = models.ForeignKey(
@@ -2373,6 +2376,7 @@ class ScheduleGame(BaseModel):
     # bullpen as their half plans had them when the game opened.
     opened_at = models.DateTimeField(null=True, blank=True)
     opening_sheet = models.JSONField(null=True, blank=True)
+    exhibition = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["day", "series__home_team__abbreviation"]
