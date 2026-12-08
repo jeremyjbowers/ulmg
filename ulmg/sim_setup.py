@@ -1,7 +1,7 @@
 # ABOUTME: Test-setup defaults for setup_sim_season: picks each team's rotation, bullpen, lineups and bench from its 30-man.
 # ABOUTME: These picks exist only so testers get a playable plan; managers' real plans go through the plan pages.
 
-from ulmg import models, plans, usage
+from ulmg import cards, models, plans, usage
 
 # Everything in this module is for building a test season. None of it is a
 # league rule, and nothing outside setup_sim_season should call it.
@@ -12,11 +12,15 @@ from ulmg import models, plans, usage
 # - SIRP: the next two by holds, then saves. One inning.
 # - MIRP: every other bullpen pitcher, in the same order. More than one inning.
 # - Lineups: the nine best hitters by card wrc_plus. The best eight who can
-#   cover C, 1B, 2B, 3B, SS, LF, CF and RF field those positions (a position
-#   is playable when the card has a defense rating there), and the best
-#   remaining bat is the DH. Batting order is by wrc_plus. Both lineup cards
-#   get the same nine, because a card has one wrc_plus; the vs-LHP / vs-RHP
-#   choice on each day is still made by the plan rules.
+#   cover C, 1B, 2B, 3B, SS, LF, CF and RF field those positions, and the best
+#   remaining bat is the DH. A position is playable only when he is qualified
+#   there by the card rule: FanGraphs fielding innings in the three MLB
+#   seasons ending at the card season, and innings at CF also qualify LF and
+#   RF. A defensive-spectrum rating does not qualify him. With no innings in
+#   that window he stays on the bench, or the open position is reported.
+#   Batting order is by wrc_plus. Both lineup cards get the same nine, because
+#   a card has one wrc_plus; the vs-LHP / vs-RHP choice on each day is still
+#   made by the plan rules.
 # - Bench: every other hitter, by wrc_plus.
 # Ties go to the player whose name sorts first. A card without wrc_plus ranks
 # below every card with one.
@@ -38,21 +42,45 @@ def _hitter_rank(player, card):
     return (-wrc_plus, player.name, player.id)
 
 
-def _playable(card):
-    defense = card.defense or {}
-    return [p for p in FIELD_POSITIONS if defense.get(p) is not None]
+def _allowed(played):
+    """Positions the innings qualify, plus both corners when he played center field."""
+    allowed = set(played)
+    if "CF" in allowed:
+        allowed.update(cards.CORNER_OUTFIELD)
+    return allowed
 
 
-def _fielders(hitters, cards):
+def _playable(player, card, season):
+    """
+    Positions he is qualified to field. The card rule: innings in the three
+    MLB seasons ending at the card season, with CF innings also qualifying
+    both corners. A spectrum rating is not a position. No innings in that
+    window qualifies nothing, so he is not slotted at an open spot.
+    """
+    played = cards.played_positions(player, season - 1)
+    if not played:
+        return []
+    allowed = _allowed(played)
+    primary = cards.playing_primary(card, player)
+    defense = card.defense
+    return [
+        position
+        for position in FIELD_POSITIONS
+        if position in allowed and not cards.cannot_play(player, position, defense, primary, season)
+    ]
+
+
+def _fielders(hitters, hitter_cards, season):
     """
     The best hitters who can cover the eight field positions, as
     {position: player}. Hitters are taken best first; each one joins when
     the players already chosen can be rearranged to make room for him.
+    A hitter stays out of a spot he is not qualified to play.
     """
     assigned = {}
 
     def place(player, tried):
-        for position in _playable(cards[player.id]):
+        for position in _playable(player, hitter_cards[player.id], season):
             if position in tried:
                 continue
             tried.add(position)
@@ -69,9 +97,10 @@ def _fielders(hitters, cards):
     return assigned
 
 
-def _lineup(hitters, cards):
+def _lineup(hitters, hitter_cards, season):
     """The default lineup entries from hitters ranked best first, and its problems."""
-    assigned = _fielders(hitters, cards)
+    cards.load_played_positions(hitters, season - 1)
+    assigned = _fielders(hitters, hitter_cards, season)
     problems = [
         f"No hitter with a card can play {position}."
         for position in FIELD_POSITIONS
@@ -99,15 +128,15 @@ def default_plan(team, season):
     and positions nobody can fill.
     """
     problems = []
-    cards = {}
+    carded = {}
     for player in plans.thirty_man(team):
         card = plans.card_for(player, season)
         if card is None:
             problems.append(f"No card for {player.name}; left out of the plan.")
         else:
-            cards[player.id] = (player, card)
+            carded[player.id] = (player, card)
 
-    pitchers = [player for player, _ in cards.values() if plans.can_pitch(player)]
+    pitchers = [player for player, _ in carded.values() if plans.can_pitch(player)]
     pitch_stats = {p.id: usage.card_stats(p, season)[1] for p in pitchers}
 
     starters = sorted(
@@ -131,12 +160,12 @@ def default_plan(team, season):
         key=lambda p: (-_count(pitch_stats[p.id], "hld"), -_count(pitch_stats[p.id], "sv"), p.name, p.id),
     )
 
-    hitter_cards = {pid: card for pid, (player, card) in cards.items() if not plans.is_pitcher(player)}
+    hitter_cards = {pid: card for pid, (player, card) in carded.items() if not plans.is_pitcher(player)}
     hitters = sorted(
-        (player for player, _ in cards.values() if player.id in hitter_cards),
+        (player for player, _ in carded.values() if player.id in hitter_cards),
         key=lambda p: _hitter_rank(p, hitter_cards[p.id]),
     )
-    lineup, lineup_problems = _lineup(hitters, hitter_cards)
+    lineup, lineup_problems = _lineup(hitters, hitter_cards, season)
     problems += lineup_problems
     in_lineup = {entry["player"].id for entry in lineup}
 
