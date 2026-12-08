@@ -1374,6 +1374,8 @@ def _opening_starter(play, side, human, planned):
     if problem is None:
         return planned, None
     if human:
+        if play.game.exhibition:
+            return None, f"{planned.name} cannot start. {problem}"
         return None, (
             f"Your planned starter {planned.name} cannot start: {problem} Spot-start another pitcher "
             f"for day {play.game.day} in your plan, then open the game."
@@ -1514,13 +1516,55 @@ def _opening_lineup(play, side, planned, starter):
     return lineup, problems
 
 
-def open_game(game, user, seats, seeds=engine_client.new_seed):
+def _opening_from_post(play, side, chosen):
+    """
+    The starter and lineup an exhibition form posted for one side.
+
+    chosen is {"starter": Player or None, "lineup": entries or None}, or
+    None when the game opens from the plan. A posted lineup is checked the
+    same way a change before the first pitch is. Returns starter, lineup
+    pairs, errors, whether a starter was posted, and whether a lineup was.
+    """
+    planned_starter, planned_lineup = _sheet_starter_and_lineup(play, side)
+    if not chosen:
+        return planned_starter, planned_lineup, [], False, False
+    errors = []
+    lineup = planned_lineup
+    posted_lineup = bool(chosen.get("lineup"))
+    if posted_lineup:
+        team = team_for(play.game, side)
+        entries = chosen["lineup"]
+
+        def roster_problem(player):
+            if player.id not in play.roster(side):
+                return f"{player.name} is not on {team.abbreviation}'s roster for this game."
+            return None
+
+        errors.extend(plans.lineup_errors(team, play.season, entries, team.abbreviation, roster_problem))
+        if not errors:
+            for entry in entries:
+                problem = play.batter_problem(side, entry["player"], entry["position"])
+                if problem:
+                    errors.append(problem)
+        if not errors:
+            lineup = [
+                (entry["player"], entry["position"])
+                for entry in sorted(entries, key=lambda entry: entry["order"])
+            ]
+    explicit_starter = chosen.get("starter") is not None
+    starter = chosen["starter"] if explicit_starter else planned_starter
+    return starter, lineup, plans._unique_errors(errors), explicit_starter, posted_lineup
+
+
+def open_game(game, user, seats, seeds=engine_client.new_seed, opening=None):
     """
     Open an unplayed game and start its log. seats are the sides the user
     takes; a side nobody holds is played by its team's computer. Both
-    teams' plans for the day are frozen and copied into the log. Raises
-    GameRefused, with nothing saved, when the user may not open it this way,
-    a filed player has no card, or a starter or lineup can't be set.
+    teams' plans for the day are frozen and copied into the log. opening,
+    when an exhibition posts one, is {side: {"starter", "lineup"}} and
+    replaces that side's plan for this game only. Raises GameRefused, with
+    nothing saved, when the user may not open it this way, a filed player
+    has no card, or a starter or lineup can't be set.
     """
     seats = tuple(side for side in SIDES if side in set(seats))
     if not seats:
@@ -1536,20 +1580,20 @@ def open_game(game, user, seats, seeds=engine_client.new_seed):
         if seats not in open_seat_choices(user, game):
             reasons = [r for r in (seat_refusal(user, game, side) for side in seats) if r]
             raise GameRefused(reasons or ["You can open only your team's next unplayed road game."])
-        return start_log(game, user, seats, seeds)
+        return start_log(game, user, seats, seeds, opening=opening)
 
 
 def autoplayer_name(user):
     return user.username if user is not None else "the autoplay_season command"
 
 
-def start_log(game, user, seats, seeds=engine_client.new_seed, autoplay=False):
+def start_log(game, user, seats, seeds=engine_client.new_seed, autoplay=False, opening=None):
     """
     Start a game's log inside the caller's transaction, with the game row
     locked and the user's right to open it already checked. seats are the
     sides the user takes. With autoplay both seats go to the computer, and
-    each seat event names who handed it over. Raises GameRefused as
-    open_game does.
+    each seat event names who handed it over. opening is the exhibition
+    form's starters and lineups. Raises GameRefused as open_game does.
     """
     frozen = plans.open_game(game)
     game.refresh_from_db()
@@ -1599,14 +1643,22 @@ def start_log(game, user, seats, seeds=engine_client.new_seed, autoplay=False):
 
     starters, lineups = {}, {}
     for side in SIDES:
-        planned_starter, planned_lineup = _sheet_starter_and_lineup(play, side)
-        starter, problem = _opening_starter(play, side, side in seats, planned_starter)
+        planned_starter, planned_lineup, posted_errors, explicit_starter, posted_lineup = _opening_from_post(
+            play, side, (opening or {}).get(side)
+        )
+        if posted_errors:
+            problems.extend(posted_errors)
+            continue
+        starter, problem = _opening_starter(play, side, side in seats or explicit_starter, planned_starter)
         if problem:
             problems.append(problem)
             continue
         starters[side] = starter
-        lineups[side], lineup_problems = _opening_lineup(play, side, planned_lineup, starter)
-        problems += lineup_problems
+        if posted_lineup:
+            lineups[side] = planned_lineup
+        else:
+            lineups[side], lineup_problems = _opening_lineup(play, side, planned_lineup, starter)
+            problems += lineup_problems
     if problems:
         raise GameRefused(problems)
 
@@ -2400,18 +2452,64 @@ def page(log, user, confirm=None):
 SEAT_LABELS = {(AWAY,): "Away", (HOME,): "Home", (AWAY, HOME): "Both"}
 
 
+def exhibition_starters(team, game, planned):
+    """Pitchers who can start an exhibition for this club: the filed starter, then the rotation, then the rest by name."""
+    season = season_of(game)
+    roster_ids = set(roster_moves.game_roster_ids(team, game))
+    players = {
+        player.id: player
+        for player in models.Player.objects.filter(id__in=roster_ids)
+        if plans.can_pitch(player)
+    }
+    plan = plans.find_plan(team, season, game.series.slot.half)
+    ordered_ids = []
+    seen = set()
+    if planned is not None and planned.id not in seen:
+        ordered_ids.append(planned.id)
+        seen.add(planned.id)
+    for player_id in (plan.rotation or []) if plan is not None else []:
+        if player_id not in seen:
+            ordered_ids.append(player_id)
+            seen.add(player_id)
+    for player in sorted((p for pid, p in players.items() if pid not in seen), key=lambda p: p.name):
+        ordered_ids.append(player.id)
+    cards_by_id = {
+        card.player_id: card
+        for card in models.Card.objects.filter(player_id__in=list(players), season=season - 1)
+    }
+    legal = []
+    for player_id in ordered_ids:
+        player = players.get(player_id)
+        if player is None:
+            continue
+        if pitcher_card_problem(player, cards_by_id.get(player_id)):
+            continue
+        check = usage.check_pitcher(player, game, starting=True)
+        if not check.legal:
+            continue
+        legal.append(player)
+    return legal
+
+
 def pregame(game, user):
-    """The page for a game nobody has opened: both sides' plans for the day, a lineup editor for each seat he may take, and those seats."""
+    """The page for a game nobody has opened: both sides' plans for the day, a lineup editor for each seat he may take, and those seats.
+
+    An exhibition is set by the home club's manager: both clubs' starters and lineups, then he plays at home.
+    """
     sheet = plans.game_sheet(game)
     season = season_of(game)
     sittable = {side for seats in open_seat_choices(user, game) for side in seats}
+    editable = set(sittable)
+    if game.exhibition and is_owner_of(user, game.series.home_team):
+        editable.update(SIDES)
     sides = []
     for side in SIDES:
         team = team_for(game, side)
         team_sheet = sheet[SHEET_KEYS[side]]
         lineup = team_sheet["lineup"] or []
         editor = None
-        if side in sittable and len(lineup) == plans.LINEUP_SIZE:
+        starter_choices = None
+        if side in editable and len(lineup) == plans.LINEUP_SIZE:
             editor = lineup_form(
                 season,
                 roster_moves.game_roster_ids(team, game),
@@ -2420,11 +2518,14 @@ def pregame(game, user):
                     for i, (player, position) in enumerate(lineup)
                 ],
             )
+            if game.exhibition:
+                starter_choices = exhibition_starters(team, game, team_sheet["starter"])
         sides.append(
             {
                 "side": side,
                 "team": team,
                 "starter": team_sheet["starter"],
+                "starter_choices": starter_choices,
                 "lineup": lineup,
                 "editor": editor,
                 "prefix": f"{side}-",
@@ -2432,7 +2533,7 @@ def pregame(game, user):
                     f"/teams/{team.abbreviation.lower()}/plan/{game.series.slot.half}/"
                     f"{season}/day/{game.day}/"
                 ),
-                "can_edit_plan": plans.can_edit(user, team),
+                "can_edit_plan": plans.can_edit(user, team) and not game.exhibition,
             }
         )
     return {
