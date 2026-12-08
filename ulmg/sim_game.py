@@ -1286,6 +1286,9 @@ def finish(play):
         payload={"score": dict(score)},
         text=f"Final: {side_label(game, AWAY)} {score['away']}, {side_label(game, HOME)} {score['home']}.",
     )
+    # An exhibition keeps its log and its score for the box score. It is not a season game.
+    if game.exhibition:
+        return
     # The season's 6-ulmg lines and both clubs' records, summed again from the logs.
     season_record.record_final(play.log)
 

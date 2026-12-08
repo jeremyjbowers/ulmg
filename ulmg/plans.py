@@ -2052,7 +2052,9 @@ def open_game(game):
         if game.opened_at is not None:
             return game.opening_sheet
         # The half's first game to open fixes the rosters it started with.
-        roster_moves.ensure_snapshot(game.series.slot.season, game.series.slot.half)
+        # An exhibition is not that game.
+        if not game.exhibition:
+            roster_moves.ensure_snapshot(game.series.slot.season, game.series.slot.half)
         sheet = game_sheet(game)
         game.opening_sheet = {key: _frozen_side(side) for key, side in sheet.items()}
         game.opened_at = timezone.now()

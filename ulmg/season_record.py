@@ -72,7 +72,9 @@ LEADERS_SHOWN = 10
 def final_logs(season):
     """The season's game logs that reached a final, in day order."""
     return (
-        models.GameLog.objects.filter(game__series__slot__season=season, events__kind=Event.FINAL)
+        models.GameLog.objects.filter(
+            game__series__slot__season=season, game__exhibition=False, events__kind=Event.FINAL
+        )
         .select_related("game__series__slot", "game__series__home_team", "game__series__road_team")
         .distinct()
         .order_by("game__day", "game_id")

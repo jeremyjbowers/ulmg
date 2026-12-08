@@ -38,7 +38,7 @@ def league_schedule(request, season=None):
     season = int(season)
     context = utils.build_context(request)
     context["schedule_season"] = season
-    slots = models.ScheduleSlot.objects.filter(season=season)
+    slots = models.ScheduleSlot.objects.filter(season=season).exclude(slot_type=models.ScheduleSlot.EXHIBITION)
     if 2 not in plans.visible_halves():
         slots = slots.filter(half=1)
     context["slots"] = list(slots.prefetch_related("series__home_team", "series__road_team"))

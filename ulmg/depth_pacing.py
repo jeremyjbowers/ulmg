@@ -21,6 +21,7 @@ def position_starts(team, season):
     events = models.GameEvent.objects.filter(
         kind=models.GameEvent.START,
         log__game__series__slot__season=season,
+        log__game__exhibition=False,
     ).filter(
         Q(log__game__series__home_team=team) | Q(log__game__series__road_team=team)
     ).select_related("log__game__series")

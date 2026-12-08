@@ -12,6 +12,7 @@
         <a href="/standings/" class="underline hidden sm:inline">Standings</a>
         <a href="/leaders/" class="underline hidden sm:inline">Leaders</a>
         <a href="/schedule/" class="underline hidden sm:inline">Schedule</a>
+        {% if user.is_authenticated %}<a href="{% url 'exhibition' %}" class="underline hidden sm:inline">Exhibition</a>{% endif %}
         
         <!-- Drafts dropdown (desktop) -->
         <div class="nav-dropdown hidden sm:block">
@@ -101,6 +102,7 @@
       <a href="/standings/" class="underline block">Standings</a>
       <a href="/leaders/" class="underline block">Leaders</a>
       <a href="/schedule/" class="underline block">Schedule</a>
+      {% if user.is_authenticated %}<a href="{% url 'exhibition' %}" class="underline block">Exhibition</a>{% endif %}
       <div>
         <div class="font-bold mb-1">Drafts</div>
         <div class="grid grid-cols-4 gap-2 text-xs">

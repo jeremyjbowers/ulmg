@@ -38,6 +38,14 @@ def autoplay_refusal(user, game, log=None):
         return "The game is final."
     if log is None and game.is_played:
         return "This game already has a score and can't be autoplayed."
+    if game.exhibition:
+        if user is None or user.is_superuser:
+            return None
+        if user.is_authenticated and (
+            sim_game.is_owner_of(user, game.series.home_team) or sim_game.is_owner_of(user, game.series.road_team)
+        ):
+            return None
+        return "Only one of these clubs' managers can play this exhibition."
     if user is None or user.is_superuser:
         return None
     road = game.series.road_team

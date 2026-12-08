@@ -66,7 +66,9 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING("Dry run: nothing saved"))
             return
 
-        if models.ScheduleSlot.objects.filter(season=season).exists():
+        if models.ScheduleSlot.objects.filter(season=season).exclude(
+            slot_type=models.ScheduleSlot.EXHIBITION
+        ).exists():
             self.stdout.write(self.style.WARNING(f"Replacing the existing {season} schedule"))
 
         try:

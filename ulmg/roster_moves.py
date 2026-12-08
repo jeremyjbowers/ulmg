@@ -122,14 +122,14 @@ def _not_final(games):
 def road_games(team, season, half):
     """The team's road games in a half, in day order."""
     return models.ScheduleGame.objects.filter(
-        series__road_team=team, series__slot__season=season, series__slot__half=half
+        series__road_team=team, series__slot__season=season, series__slot__half=half, exhibition=False
     ).order_by("day")
 
 
 def road_game_in_progress(team, season):
     """The team's road game that has opened and isn't final, or None."""
     games = models.ScheduleGame.objects.filter(
-        series__road_team=team, series__slot__season=season, opened_at__isnull=False
+        series__road_team=team, series__slot__season=season, opened_at__isnull=False, exhibition=False
     )
     return _not_final(games).order_by("day").first()
 
@@ -491,7 +491,9 @@ def play_periods(season):
 
 def half_has_started(season, half):
     """A half starts when its first game opens or is played, or its first move is made."""
-    games = models.ScheduleGame.objects.filter(series__slot__season=season, series__slot__half=half)
+    games = models.ScheduleGame.objects.filter(
+        series__slot__season=season, series__slot__half=half, exhibition=False
+    )
     started = games.filter(opened_at__isnull=False).exists() or _final(games).exists()
     return started or models.RosterMove.objects.filter(season=season, half=half).exists()
 
