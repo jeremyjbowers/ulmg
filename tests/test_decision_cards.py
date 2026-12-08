@@ -6,7 +6,7 @@ import re
 from django.template.loader import render_to_string
 from django.test import TestCase
 
-from ulmg import decision_cards, models, usage
+from ulmg import cards, decision_cards, models, usage
 
 
 def _greenness(color):
@@ -19,6 +19,10 @@ LEAGUE_RATES = {
     "k": 0.22, "bb": 0.08, "hbp": 0.01, "single": 0.14,
     "double": 0.045, "triple": 0.004, "hr": 0.03, "bip_out": 0.471,
 }
+
+# The engine's log5 baseline (engine/src/sim.rs). A pitcher who matches it
+# hands the hitter's rates back. h is hits that are not home runs.
+ENGINE_LINE = {"k": 0.226, "bb": 0.084, "hbp": 0.011, "hr": 0.031, "h": 0.192}
 
 
 # Classes and declarations that take the vsR slash off the card. `truncate` is
@@ -199,7 +203,8 @@ class DecisionCardTestCase(TestCase):
         self.assertEqual(shown["xfip_label"], "3.21")
         self.assertEqual(shown["k9_label"], "9.4")
         self.assertEqual(shown["bb9_label"], "2.2")
-        self.assertEqual(shown["shade"], decision_cards.pitcher_shade(3.21))
+        # No engine card, so the xFIP does not wash the card.
+        self.assertIsNone(shown["shade"])
         self.assertEqual(shown["designation"], usage.BULLPEN)
 
         above_70 = {"g": 70, "gs": 0, "ip": "80.0", "relief_minusip": "80.0"}
@@ -302,11 +307,17 @@ class DecisionCardTestCase(TestCase):
         first = self.player("First")
         second = self.player("Second")
         for player in (first, second):
-            models.Card.objects.create(player=player, season=2025, hitter_rates=dict(LEAGUE_RATES))
+            models.Card.objects.create(
+                player=player, season=2025, hitter_rates=dict(LEAGUE_RATES),
+                pitcher_rates=dict(ENGINE_LINE),
+                pitcher_rates_vs_lhh=dict(ENGINE_LINE),
+                pitcher_rates_vs_rhh=dict(ENGINE_LINE),
+            )
         _stats, stored = decision_cards.load([first, second], 2026)
         with self.assertNumQueries(0):
             for player in (first, second):
                 decision_cards.split_woba_above_average(stored[player.id])
+                decision_cards.pitcher_woba_above_average(stored[player.id], player.throws)
 
     def test_the_hitter_wash_is_centered_on_a_league_average_card(self):
         self.assertEqual(decision_cards.WOBA_SPAN, 0.040)
@@ -317,15 +328,16 @@ class DecisionCardTestCase(TestCase):
 
     def test_the_wash_runs_from_a_pale_green_to_a_light_pink(self):
         self.assertIsNone(decision_cards.hitter_shade(0))
-        self.assertIsNone(decision_cards.pitcher_shade(4.10))
+        self.assertIsNone(decision_cards.pitcher_shade(0))
         self.assertIsNone(decision_cards.hitter_shade(None))
-        self.assertIsNone(decision_cards.pitcher_shade(""))
+        self.assertIsNone(decision_cards.pitcher_shade(None))
         green = decision_cards.hitter_shade(0.040)
         pink = decision_cards.hitter_shade(-0.040)
         self.assertEqual(green, decision_cards.shade_color(1))
         self.assertEqual(pink, decision_cards.shade_color(-1))
-        self.assertEqual(decision_cards.pitcher_shade(2.5), green)
-        self.assertEqual(decision_cards.pitcher_shade(6.0), pink)
+        # The same forty points of wOBA, and the same white point, as a hitter.
+        self.assertEqual(decision_cards.pitcher_shade(0.040), green)
+        self.assertEqual(decision_cards.pitcher_shade(-0.040), pink)
         for color in (green, pink):
             channels = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
             self.assertTrue(all(channel >= 190 for channel in channels), color)
@@ -334,6 +346,112 @@ class DecisionCardTestCase(TestCase):
         self.assertIsNotNone(modest)
         self.assertNotEqual(modest, green)
         self.assertGreater(green_channel, red)
+        self.assertEqual(decision_cards.pitcher_shade(0.016), modest)
+
+    def _pitcher(self, name, throws, overall, versus_left=None, versus_right=None, season=2026):
+        player = self.player(name, position="P")
+        if throws != "R":
+            player.throws = throws
+            player.save()
+        card = models.Card.objects.create(
+            player=player, season=season, pitcher_rates=dict(overall),
+            pitcher_rates_vs_lhh=dict(versus_left) if versus_left else None,
+            pitcher_rates_vs_rhh=dict(versus_right) if versus_right else None,
+        )
+        return player, card
+
+    def test_an_average_engine_card_is_white_on_the_hitters_line(self):
+        self.assertEqual(decision_cards.ENGINE_LEAGUE_PITCHER, ENGINE_LINE)
+        self.league_line()
+        player, card = self._pitcher("Average arm", "R", ENGINE_LINE, ENGINE_LINE, ENGINE_LINE)
+        self.assertAlmostEqual(decision_cards.pitcher_woba_above_average(card, "R"), 0)
+        shown = decision_cards.pitcher_card(player, {"xfip": 2.40, "g": 30, "gs": 30, "ip": "180.0"}, card)
+        self.assertIsNone(shown["shade"])
+        self.assertEqual(shown["xfip_label"], "2.40")
+        # The engine returns the hitter's own rates, including how the hits split.
+        allowed = decision_cards.allowed_line(LEAGUE_RATES, ENGINE_LINE)
+        self.assertAlmostEqual(allowed["hr"], LEAGUE_RATES["hr"])
+        self.assertAlmostEqual(allowed["single"], LEAGUE_RATES["single"])
+        self.assertAlmostEqual(allowed["double"], LEAGUE_RATES["double"])
+        self.assertAlmostEqual(allowed["hbp"], LEAGUE_RATES["hbp"])
+
+    def test_a_pitcher_who_hits_nobody_allows_no_hit_batters(self):
+        # The engine's log5 sends a zero rate to zero. It does not leave the hitter's rate.
+        nobody = dict(ENGINE_LINE, hbp=0)
+        self.assertEqual(decision_cards.allowed_line(LEAGUE_RATES, nobody)["hbp"], 0)
+
+    def test_events_that_pass_one_are_scaled_back_to_a_plate_appearance(self):
+        huge = {key: 0.9 for key in ENGINE_LINE}
+        line = decision_cards.allowed_line(LEAGUE_RATES, huge)
+        total = sum(line[key] for key in ("k", "bb", "hbp", "single", "double", "triple", "hr"))
+        self.assertLessEqual(total, 1)
+
+    def test_a_better_engine_card_washes_green_and_a_worse_one_pink(self):
+        self.league_line()
+        better = dict(ENGINE_LINE, hr=0.01, h=0.15)
+        worse = dict(ENGINE_LINE, hr=0.08, h=0.25)
+        good_player, good = self._pitcher("Good arm", "R", better, better, better)
+        _bad_player, bad = self._pitcher("Bad arm", "R", worse, worse, worse)
+        good_score = decision_cards.pitcher_woba_above_average(good, "R")
+        bad_score = decision_cards.pitcher_woba_above_average(bad, "R")
+        self.assertGreater(good_score, 0)
+        self.assertLess(bad_score, 0)
+        shown = decision_cards.pitcher_card(good_player, {"xfip": 6.40, "g": 30, "gs": 30, "ip": "180.0"}, good)
+        self.assertEqual(shown["shade"], decision_cards.pitcher_shade(good_score))
+        self.assertGreater(_greenness(shown["shade"]), 0)
+        self.assertLess(_greenness(decision_cards.pitcher_shade(bad_score)), 0)
+
+    def test_both_hands_mix_by_how_often_his_arm_faces_a_lefty(self):
+        # A right-hander faces a lefty in 1 of 5 PA. A left-hander faces one in 4 of 5.
+        cells = {}
+        for cell, pa in (("LvL", 4000), ("RvL", 1000), ("LvR", 1000), ("RvR", 4000)):
+            cells[cell] = dict(LEAGUE_RATES, pa=pa)
+        models.LeaguePlatoonLine.objects.create(season=2026, cells=cells)
+        worse = dict(ENGINE_LINE, hr=0.08)
+        _same_player, same = self._pitcher("Same arm", "R", worse, worse, worse)
+        worse_only = decision_cards.pitcher_woba_above_average(same, "R")
+        self.assertLess(worse_only, 0)
+        _righty, right = self._pitcher("Right arm", "R", ENGINE_LINE, worse, ENGINE_LINE)
+        _lefty, left = self._pitcher("Left arm", "L", ENGINE_LINE, worse, ENGINE_LINE)
+        self.assertAlmostEqual(decision_cards.pitcher_woba_above_average(right, "R"), 0.2 * worse_only)
+        self.assertAlmostEqual(decision_cards.pitcher_woba_above_average(left, "L"), 0.8 * worse_only)
+
+    def test_a_pitcher_without_both_splits_uses_his_overall_card(self):
+        self.league_line()
+        worse = dict(ENGINE_LINE, hr=0.08)
+        _one, one_side = self._pitcher("One side", "R", worse, versus_left=ENGINE_LINE)
+        _both, both = self._pitcher("Both sides", "R", worse, worse, worse)
+        self.assertAlmostEqual(
+            decision_cards.pitcher_woba_above_average(one_side, "R"),
+            decision_cards.pitcher_woba_above_average(both, "R"),
+        )
+
+    def test_the_platoon_edge_comes_off_before_the_wash(self):
+        # Lefties hit right-handers harder. An average arm's stored split carries that edge.
+        hot = dict(LEAGUE_RATES, single=LEAGUE_RATES["single"] + 0.05, bip_out=LEAGUE_RATES["bip_out"] - 0.05)
+        cells = {
+            "LvL": dict(LEAGUE_RATES, pa=2500),
+            "LvR": dict(hot, pa=2500),
+            "RvL": dict(LEAGUE_RATES, pa=2500),
+            "RvR": dict(LEAGUE_RATES, pa=2500),
+        }
+        models.LeaguePlatoonLine.objects.create(season=2026, cells=cells)
+        baselines = cards.platoon_baselines(cells)
+        versus_left = cards.add_platoon_edge(ENGINE_LINE, baselines, "LvR")
+        versus_right = cards.add_platoon_edge(ENGINE_LINE, baselines, "RvR")
+        self.assertNotAlmostEqual(versus_left["h"], ENGINE_LINE["h"])
+        _player, card = self._pitcher("Edged", "R", ENGINE_LINE, versus_left, versus_right)
+        self.assertAlmostEqual(decision_cards.pitcher_woba_above_average(card, "R"), 0)
+
+    def test_no_engine_card_or_league_line_leaves_a_pitcher_unwashed(self):
+        player = self.player("Bare", position="P")
+        shown = decision_cards.pitcher_card(player, {"xfip": 2.10, "g": 10, "gs": 10, "ip": "60.0"}, None)
+        self.assertIsNone(shown["shade"])
+        self.assertEqual(shown["xfip_label"], "2.10")
+        _player, card = self._pitcher("Unlined", "R", ENGINE_LINE, ENGINE_LINE, ENGINE_LINE)
+        self.assertIsNone(decision_cards.pitcher_woba_above_average(card, "R"))
+        shown = decision_cards.pitcher_card(player, {"xfip": 6.50}, card)
+        self.assertIsNone(shown["shade"])
 
     def test_the_starter_or_reliever_button_follows_the_stored_designation(self):
         self.assertEqual(decision_cards.shown_designation({"g": 60, "gs": 0}, None), usage.BULLPEN)
@@ -471,9 +589,17 @@ class DecisionCardTestCase(TestCase):
         self.assertNotIn("28 HR", advanced)
 
         arm = self.player("Ace", position="P")
-        pitching = decision_cards.pitcher_card(
-            arm, {"g": 32, "gs": 32, "ip": "190.0", "era": 3.14, "w": 15, "whip": 1.05, "xfip": 3.21, "war": 4.2, "k_9": 9.4, "bb_9": 2.2}, None
+        # The printed xFIP is 3.21. The wash follows the engine card, which allows more than the league line.
+        worse = dict(ENGINE_LINE, hr=0.08)
+        engine = models.Card.objects.create(
+            player=arm, season=2026, pitcher_rates=worse,
+            pitcher_rates_vs_lhh=dict(worse), pitcher_rates_vs_rhh=dict(worse),
         )
+        pitching = decision_cards.pitcher_card(
+            arm, {"g": 32, "gs": 32, "ip": "190.0", "era": 3.14, "w": 15, "whip": 1.05, "xfip": 3.21, "war": 4.2, "k_9": 9.4, "bb_9": 2.2}, engine
+        )
+        self.assertLess(_greenness(pitching["shade"]), 0)
+        self.assertEqual(pitching["shade"], decision_cards.pitcher_shade(decision_cards.pitcher_woba_above_average(engine, arm.throws)))
         self.assertEqual(pitching["era_label"], "3.14")
         self.assertEqual(pitching["wins_label"], "15")
         self.assertEqual(pitching["whip_label"], "1.05")
