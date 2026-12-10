@@ -1,11 +1,11 @@
 # ABOUTME: Tests an unscheduled exhibition: which clubs can play, that the game does not count, and the page.
 # ABOUTME: Starts on the lineups page, then plays a real engine game in the HUD, and checks the season is unchanged.
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Group, User
 from django.test import TestCase
 
 from tests import game_fixtures as gf
-from ulmg import autoplay, depth_pacing, exhibition, models, plans, roster_moves, schedule, sim_game
+from ulmg import autoplay, depth_pacing, exhibition, models, plans, roster_moves, schedule, sim_game, utils
 
 
 def _usage():
@@ -57,6 +57,41 @@ class EligibilityTest(TestCase):
         models.Card.objects.filter(player=row.starter, season=gf.CARD_SEASON).delete()
         reasons = exhibition.blockers(self.home.team, gf.SEASON, 1)
         self.assertIn(f"{row.starter.name} has no card.", reasons)
+
+
+class HomeSeatTest(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        gf.create_game_season(cls)
+
+    def test_the_owner_opens_in_his_own_clubs_home_seat(self):
+        game = exhibition.start(self.manager, self.home.team)
+        self.assertEqual(game.series.home_team, self.road.team)
+        self.assertEqual(game.series.road_team, self.home.team)
+        self.assertEqual(sim_game.open_seat_choices(self.manager, game), [(sim_game.HOME,)])
+        self.assertIsNone(sim_game.seat_refusal(self.manager, game, sim_game.HOME))
+        self.assertEqual(
+            sim_game.seat_refusal(self.manager, game, sim_game.AWAY),
+            "You play your club. The other club is played by its computer.",
+        )
+
+    def test_a_sim_tester_who_owns_the_club_still_opens_at_home(self):
+        group, _ = Group.objects.get_or_create(name=utils.SIM_TESTERS_GROUP)
+        self.manager.groups.add(group)
+        self.manager.is_superuser = True
+        self.manager.save(update_fields=["is_superuser"])
+        game = exhibition.start(self.manager, self.home.team)
+        self.assertEqual(sim_game.open_seat_choices(self.manager, game), [(sim_game.HOME,)])
+        self.assertIsNone(sim_game.seat_refusal(self.manager, game, sim_game.HOME))
+        self.assertEqual(
+            sim_game.seat_refusal(self.manager, game, sim_game.AWAY),
+            "You play your club. The other club is played by its computer.",
+        )
+        stranger = User.objects.create_superuser("other-tester", "other@example.com", "pw")
+        self.assertEqual(
+            sim_game.open_seat_choices(stranger, game),
+            [(sim_game.AWAY,), (sim_game.HOME,), (sim_game.AWAY, sim_game.HOME)],
+        )
 
 
 class DoesNotCountTest(gf.EngineMixin, TestCase):
@@ -212,6 +247,19 @@ class ExhibitionPageTest(gf.EngineMixin, TestCase):
         self.assertContains(response, "Pick another club.")
         self.assertFalse(models.ScheduleGame.objects.filter(exhibition=True).exists())
 
+    def _default_seat(self, body):
+        start = body.index('id="seats"')
+        select = body[start:body.index("</select>", start)]
+        marker = 'value="'
+        at = select.index(marker) + len(marker)
+        return select[at:select.index('"', at)]
+
+    def _call_groups(self, html):
+        def group(name):
+            return html.split(f'class="hud-group hud-{name}', 1)[1].split("</div>", 1)[0]
+
+        return group("offense"), group("defense")
+
     def _options(self, body, name):
         marker = f'name="{name}"'
         start = body.index(marker)
@@ -268,6 +316,38 @@ class ExhibitionPageTest(gf.EngineMixin, TestCase):
         self.assertFalse(schedule.season_has_played_games(gf.SEASON))
         self.assertEqual(_usage(), usage_before)
 
+    def test_a_tester_who_proceeds_plays_his_club_while_it_fields(self):
+        group, _ = Group.objects.get_or_create(name=utils.SIM_TESTERS_GROUP)
+        self.manager.groups.add(group)
+        started = self.client.post("/exhibition/", {"opponent": self.home.team.id}, follow=True)
+        body = started.content.decode()
+        self.assertIn('<option value="home">Home</option>', body)
+        self.assertNotIn('<option value="away">Away</option>', body)
+        self.assertIn('name="away-player-1"', body)
+        self.assertIn('name="home-player-1"', body)
+        self.assertEqual(self._default_seat(body), sim_game.HOME)
+        game = models.ScheduleGame.objects.get(exhibition=True)
+        refused = self.client.post(f"/games/{game.id}/open/", {"seats": sim_game.AWAY}, follow=True)
+        self.assertContains(refused, "You play your club. The other club is played by its computer.")
+        self.assertFalse(models.GameLog.objects.filter(game=game).exists())
+
+        response = self.client.post(
+            f"/games/{game.id}/open/",
+            {"seats": self._default_seat(body)},
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        offense, defense = self._call_groups(html)
+        self.assertIn(f"<b>{self.home.team.abbreviation} computer</b>", offense)
+        self.assertIn(f"<b>{self.road.team.abbreviation} (you)</b>", defense)
+        self.assertIn(f"{self.road.team.abbreviation} in the field", html)
+        play = sim_game.Play(models.GameLog.objects.get(game=game))
+        self.assertEqual(play.state["half"], "top")
+        self.assertEqual(play.state["inning"], 1)
+        self.assertTrue(play.fold.holds(self.manager, sim_game.HOME))
+        self.assertIsNone(play.fold.seats[sim_game.AWAY])
+
     def test_proceeding_uses_both_pitchers_and_lineups_then_the_hud(self):
         usage_before = _usage()
         started = self.client.post("/exhibition/", {"opponent": self.home.team.id}, follow=True)
@@ -293,6 +373,12 @@ class ExhibitionPageTest(gf.EngineMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.request["PATH_INFO"], f"/games/{game.id}/")
         self.assertContains(response, 'id="hud"')
+        html = response.content.decode()
+        offense, defense = self._call_groups(html)
+        self.assertIn(f"<b>{self.home.team.abbreviation} computer</b>", offense)
+        self.assertIn(f"<b>{self.road.team.abbreviation} (you)</b>", defense)
+        self.assertIn(f"{self.road.team.abbreviation} in the field", html)
+        self.assertNotIn(f"<b>{self.home.team.abbreviation} (you)</b>", offense)
         self.assertContains(response, 'id="exhibition-badge"')
         self.assertContains(response, "Exhibition, does not count")
         self.assertNotContains(response, "It is not in the standings")
