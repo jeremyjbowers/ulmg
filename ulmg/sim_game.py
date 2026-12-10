@@ -104,15 +104,18 @@ def open_seat_choices(user, game):
     The seat choices a user may open a game with: a sim tester any unplayed
     game as away, home or both; a signed-in manager the club's next unplayed
     road game, from the visiting seat only. An exhibition is opened by the
-    home club's manager, in the home seat. Empty when he can't open it.
+    home club's manager, in the home seat, including when he can test other
+    games. Empty when he can't open it.
     """
     if not user.is_authenticated or game.is_played or has_log(game):
         return []
+    # His club is at home and he holds that seat for the whole game.
+    # The other club is the computer.
+    if game.exhibition and is_owner_of(user, game.series.home_team):
+        return [(HOME,)]
     if utils.is_sim_tester(user):
         return [(AWAY,), (HOME,), (AWAY, HOME)]
     if game.exhibition:
-        if is_owner_of(user, game.series.home_team):
-            return [(HOME,)]
         return []
     road = game.series.road_team
     if plays_road_game(user, road) and schedule.next_unplayed_road_game(road, season_of(game)) == game:
@@ -122,11 +125,13 @@ def open_seat_choices(user, game):
 
 def seat_refusal(user, game, side):
     """Why a user may not hold a side's seat in a game, or None."""
+    if game.exhibition and is_owner_of(user, game.series.home_team):
+        if side == HOME:
+            return None
+        return "You play your club. The other club is played by its computer."
     if utils.is_sim_tester(user):
         return None
     if game.exhibition:
-        if side == HOME and is_owner_of(user, game.series.home_team):
-            return None
         return "You play your club. The other club is played by its computer."
     if side != AWAY:
         return "Managers play the visiting side of their road games; the home side is the home team's computer."
