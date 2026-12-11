@@ -309,6 +309,7 @@ def _built_cards(players, season, kind):
                 pitch,
                 card,
                 designation=decision_cards.shown_designation(pitch, confined),
+                card_season=season - 1,
             )
         else:
             built[player.id] = decision_cards.hitter_card(player, hit, card)

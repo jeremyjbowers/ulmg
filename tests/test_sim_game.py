@@ -9,7 +9,7 @@ from django.test.utils import CaptureQueriesContext
 
 from tests import game_fixtures as gf
 from tests.plan_fixtures import create_hitter
-from ulmg import autoplay, box_score, cards, depth, models, plans, roster_moves, sim_game, usage
+from ulmg import autoplay, box_score, cards, depth, league, models, plans, roster_moves, sim_game, usage
 
 Event = models.GameEvent
 AWAY, HOME = sim_game.AWAY, sim_game.HOME
@@ -583,12 +583,27 @@ class PlayingTestCase(SimGameTestCase):
         self.assertIn(self.home.relievers[0].id, offered)
         self.assertIn(self.home.swingman.id, offered, "a swingman filed only in the pen is a reliever")
 
-    def test_a_starter_left_off_the_rotation_can_relieve(self):
+    def test_a_starter_left_off_the_rotation_can_relieve_when_he_pitched_in_relief(self):
+        spare = self.home.starters[4]
+        stats = models.PlayerStatSeason.objects.get(player=spare, season=gf.CARD_SEASON, classification="1-mlb")
+        stats.pitch_stats = {**stats.pitch_stats, "relief_minusip": "10.0"}
+        stats.save()
+        self.home.file(rotation=self.home.starters[:4])
+        log = self.open(user=self.tester, seats=(AWAY, HOME))
+        offered = {option.player.id: option for option in self.play(log).relief_choices(HOME)}
+        self.assertTrue(offered[spare.id].legal)
+        for starter in self.home.starters[:4]:
+            self.assertNotIn(starter.id, offered)
+
+    def test_a_starter_who_did_not_pitch_in_relief_cannot_relieve(self):
         spare = self.home.starters[4]
         self.home.file(rotation=self.home.starters[:4])
         log = self.open(user=self.tester, seats=(AWAY, HOME))
-        offered = {option.player.id for option in self.play(log).relief_choices(HOME)}
+        offered = {option.player.id: option for option in self.play(log).relief_choices(HOME)}
         self.assertIn(spare.id, offered)
+        self.assertFalse(offered[spare.id].legal)
+        self.assertIn(str(league.relief_eligibility_season()), offered[spare.id].problem)
+        self.assertIn("only start", offered[spare.id].problem)
         for starter in self.home.starters[:4]:
             self.assertNotIn(starter.id, offered)
 

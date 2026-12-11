@@ -53,7 +53,7 @@ class LeagueSettingsQuerySet(models.QuerySet):
 
 
 class LeagueSettings(BaseModel):
-    """The one row that says which season the league is in and which roster windows are open."""
+    """The one row for the season, the roster windows, and the starter relief rule."""
 
     OFFSEASON = "offseason"
     MIDSEASON = "midseason"
@@ -146,6 +146,19 @@ class LeagueSettings(BaseModel):
         default=40,
         verbose_name="Protected roster size",
         help_text="Size of the protected roster (the 40-man).",
+    )
+    relief_eligibility_season = models.PositiveIntegerField(
+        default=2026,
+        verbose_name="Relief eligibility season",
+        help_text="MLB season whose starts and relief innings decide whether a starter may relieve.",
+    )
+    starter_relief_rule = models.BooleanField(
+        default=True,
+        verbose_name="Starter relief rule",
+        help_text=(
+            "On, a starter with no relief innings in that season can only start. "
+            "Off, any starter may relieve under the usual innings rules."
+        ),
     )
 
     class Meta:

@@ -5,8 +5,9 @@ from django.contrib.auth.models import Permission, User
 from django.core.exceptions import PermissionDenied
 from django.test import TestCase
 
-from ulmg import models, usage
+from ulmg import league, models, usage
 from tests.usage_fixtures import (
+    CARD_SEASON,
     ULMG_SEASON,
     create_hitter,
     create_pitcher,
@@ -441,6 +442,125 @@ class SwingmanTestCase(TestCase):
     def test_unknown_designation_is_refused(self):
         with self.assertRaises(ValueError):
             usage.set_swingman_designation(self.swingman, ULMG_SEASON, "closer")
+
+
+class StarterReliefEligibilityTestCase(TestCase):
+    """
+    While the starter relief rule is on for the card season, a starter with no
+    relief innings may only start. One who also threw in relief may do both:
+    combined use is his combined innings, and exclusive relief use is the
+    reliever table. Off, or for any other season, any starter may relieve
+    under the usual innings rules. A pitcher who did not start keeps that table.
+    """
+
+    def setUp(self):
+        row = league.load()
+        row.relief_eligibility_season = CARD_SEASON
+        row.starter_relief_rule = True
+        row.save()
+        home, road = create_teams()
+        self.games = create_series(home, road, length=5)
+        self.hitter = create_hitter("Everyday", ab=600, pa=650)
+
+    def test_a_starter_with_no_relief_innings_may_only_start(self):
+        # One relief appearance recorded no outs. That is still no relief innings.
+        ace = create_pitcher("Ace", ip=175, g=31, gs=30, start_minusip=175, relief_minusip=0)
+        caps = usage.card_caps(ace, ULMG_SEASON)
+        self.assertEqual(caps["starts_cap"], 34)
+        self.assertIsNone(caps["innings_cap_outs"])
+        self.assertIsNone(caps["confined_innings_cap_outs"])
+
+        start = usage.check_pitcher(ace, self.games[0], starting=True)
+        self.assertTrue(start.legal)
+        relief = usage.check_pitcher(ace, self.games[0])
+        self.assertFalse(relief.legal)
+        self.assertIn(str(CARD_SEASON), relief.reason)
+        self.assertIn("only start", relief.reason)
+
+        with self.assertRaises(usage.UsageViolation):
+            strikeout(self.games[0], self.hitter, ace)
+        self.assertFalse(models.UsageAppearance.objects.filter(player=ace).exists())
+        self.assertFalse(models.UsageCounter.objects.filter(player=ace).exists())
+
+        strikeout(self.games[0], self.hitter, ace, pitcher_starting=True)
+        # The rest of the start is still a start, even when the call does not say so.
+        self.assertTrue(usage.check_pitcher(ace, self.games[0]).legal)
+        strikeout(self.games[0], self.hitter, ace)
+        appearance = models.UsageAppearance.objects.get(player=ace, game=self.games[0])
+        self.assertTrue(appearance.started)
+        self.assertEqual(appearance.outs, 2)
+
+    def test_naming_him_a_reliever_does_not_open_the_pen(self):
+        ace = create_pitcher("Ace", ip=180, g=30, gs=30, start_minusip=180)
+        usage.set_swingman_designation(ace, ULMG_SEASON, usage.BULLPEN)
+        check = usage.check_pitcher(ace, self.games[0])
+        self.assertFalse(check.legal)
+        self.assertIn("only start", check.reason)
+        self.assertTrue(usage.check_pitcher(ace, self.games[0], starting=True).legal)
+
+    def test_a_starter_who_also_threw_in_relief_may_start_and_relieve(self):
+        # Games equal starts, but Relief-IP is on the card. He pitched in relief.
+        arm = create_pitcher("Arm", ip=80, g=20, gs=20, start_minusip=70, relief_minusip=10)
+        caps = usage.card_caps(arm, ULMG_SEASON)
+        self.assertEqual(caps["innings_cap_outs"], 240)
+        self.assertEqual(caps["confined_innings_cap_outs"], 360)
+
+        self.assertTrue(usage.check_pitcher(arm, self.games[0], starting=True).legal)
+        self.assertTrue(usage.check_pitcher(arm, self.games[0]).legal)
+        strikeout(self.games[0], self.hitter, arm)
+        self.assertEqual(models.UsageCounter.objects.get(player=arm, season=ULMG_SEASON).starts, 0)
+
+        usage.set_swingman_designation(arm, ULMG_SEASON, usage.BULLPEN)
+        self.assertEqual(usage.season_innings_cap(usage.counter_for(arm, ULMG_SEASON)), 360)
+        strikeout(self.games[4], self.hitter, arm, pitcher_starting=True)
+        self.assertEqual(usage.season_innings_cap(usage.counter_for(arm, ULMG_SEASON)), 240)
+
+    def test_a_fraction_of_a_relief_inning_is_enough_to_open_the_pen(self):
+        spot = create_pitcher("Spot", ip=40, g=10, gs=10, start_minusip=39.2, relief_minusip=0.1)
+        caps = usage.card_caps(spot, ULMG_SEASON)
+        self.assertEqual(caps["innings_cap_outs"], 120)
+        # Under 60 innings the reliever table is his real innings, not 1.5x.
+        self.assertEqual(caps["confined_innings_cap_outs"], 120)
+        self.assertTrue(usage.check_pitcher(spot, self.games[0]).legal)
+
+    def test_a_pitcher_who_did_not_start_keeps_the_reliever_table(self):
+        # No starts, and the relief-innings field is empty. His cap is still 1.5x of his innings.
+        mop = create_pitcher("Mop", ip=70, g=40, gs=0, start_minusip=70, relief_minusip=0)
+        caps = usage.card_caps(mop, ULMG_SEASON)
+        self.assertEqual(caps["starts_cap"], 0)
+        self.assertEqual(caps["innings_cap_outs"], 315)
+        self.assertIsNone(caps["confined_innings_cap_outs"])
+        self.assertTrue(usage.check_pitcher(mop, self.games[0]).legal)
+        self.assertFalse(usage.check_pitcher(mop, self.games[0], starting=True).legal)
+        strikeout(self.games[0], self.hitter, mop)
+        self.assertEqual(models.UsageCounter.objects.get(player=mop, season=ULMG_SEASON).outs, 1)
+
+    def test_with_the_rule_off_any_starter_may_relieve(self):
+        row = league.load()
+        row.starter_relief_rule = False
+        row.save()
+        ace = create_pitcher("Ace", ip=180, g=30, gs=30, start_minusip=180)
+        self.assertIsNone(usage.card_caps(ace, ULMG_SEASON)["innings_cap_outs"])
+        self.assertTrue(usage.check_pitcher(ace, self.games[0]).legal)
+        strikeout(self.games[0], self.hitter, ace)
+        self.assertEqual(models.UsageCounter.objects.get(player=ace, season=ULMG_SEASON).outs, 1)
+
+        # A relief appearance with no outs is still relief under the old innings rules.
+        arm = create_pitcher("Arm", ip=80, g=21, gs=20, start_minusip=80, relief_minusip=0)
+        caps = usage.card_caps(arm, ULMG_SEASON)
+        self.assertEqual(caps["innings_cap_outs"], 240)
+        self.assertEqual(caps["confined_innings_cap_outs"], 360)
+        self.assertTrue(usage.check_pitcher(arm, self.games[1]).legal)
+
+    def test_another_mlb_season_keeps_the_old_innings_rules(self):
+        row = league.load()
+        row.relief_eligibility_season = CARD_SEASON - 1
+        row.save()
+        ace = create_pitcher("Ace", ip=180, g=30, gs=30, start_minusip=180)
+        self.assertTrue(usage.check_pitcher(ace, self.games[0]).legal)
+        arm = create_pitcher("Arm", ip=80, g=21, gs=20, start_minusip=80, relief_minusip=0)
+        self.assertEqual(usage.card_caps(arm, ULMG_SEASON)["innings_cap_outs"], 240)
+        self.assertTrue(usage.check_pitcher(arm, self.games[0]).legal)
 
 
 class PlannedStartTestCase(TestCase):

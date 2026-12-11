@@ -120,7 +120,9 @@ def _cards(players, season):
         if not plans.is_pitcher(player):
             built[(player.id, "h")] = decision_cards.hitter_card(player, hit, card)
         if plans.can_pitch(player):
-            built[(player.id, "p")] = decision_cards.pitcher_card(player, pitch, card)
+            built[(player.id, "p")] = decision_cards.pitcher_card(
+                player, pitch, card, card_season=season - 1
+            )
     return built
 
 

@@ -53,6 +53,9 @@ ROTATION = "rotation"
 BULLPEN = "bullpen"
 DESIGNATIONS = (ROTATION, BULLPEN)
 
+# Eligibility, not a cap. check_pitcher reports it, and an override does not waive it.
+STARTS_ONLY = "starts_only"
+
 
 class UsageViolation(Exception):
     """Raised by record_plate_appearance when the action would cross a cap."""
@@ -168,17 +171,34 @@ def card_stats_by_player(players, season):
     return stats
 
 
+def _relief_rule_on(card_season):
+    """The starter relief rule is on, and card_season is the MLB season it names."""
+    from ulmg import league
+
+    on, year = league.starter_relief()
+    return on and card_season == year
+
+
+def _started_without_relief(counter):
+    """He started in the card season and Relief-IP is zero. A scoreless relief appearance does not count."""
+    pitch = card_stats(counter.player, counter.season)[1]
+    return _count(pitch, "gs") > 0 and innings_to_outs(pitch.get("relief_minusip")) == 0
+
+
 def card_caps(player, season):
     """The UsageCounter cap fields for a player's ULMG season, from his card season."""
-    return caps_from_stats(*card_stats(player, season))
+    return caps_from_stats(*card_stats(player, season), card_season=season - 1)
 
 
-def caps_from_stats(hit, pitch):
+def caps_from_stats(hit, pitch, *, card_season=None, relief_rule=None):
     """The UsageCounter cap fields from a card season's (hit_stats, pitch_stats)."""
 
     outs = innings_to_outs(pitch.get("ip"))
     starts = _count(pitch, "gs")
     relief_appearances = max(_count(pitch, "g") - starts, 0)
+    # FanGraphs Relief-IP, stored as relief_minusip. A relief appearance
+    # that recorded no outs is not pitching in relief.
+    relief_outs = innings_to_outs(pitch.get("relief_minusip"))
 
     start_limit = game_limit_outs(
         innings_to_outs(pitch.get("start_minusip")),
@@ -190,14 +210,23 @@ def caps_from_stats(hit, pitch):
         relief_limit = start_limit
     else:
         relief_limit = game_limit_outs(
-            innings_to_outs(pitch.get("relief_minusip")),
+            relief_outs,
             relief_appearances,
             RELIEF_LIMIT_MIN_INNINGS,
             RELIEF_LIMIT_MAX_INNINGS,
         )
 
+    # While the starter relief rule is on for this card season, no relief
+    # innings means he may only start. Otherwise a starter with no relief
+    # appearances has no innings cap and may still relieve. A starter who did
+    # both is capped at his combined innings, and at the reliever table while
+    # confined to relief before any start. A pitcher who did not start keeps
+    # the reliever table.
     confined_cap = None
-    if starts and not relief_appearances:
+    if relief_rule is None:
+        relief_rule = card_season is not None and _relief_rule_on(card_season)
+    no_relief = relief_outs == 0 if relief_rule else not relief_appearances
+    if starts and no_relief:
         innings_cap = None
     elif starts:
         innings_cap = outs
@@ -264,8 +293,9 @@ def refresh_caps(player, season):
 
 def season_innings_cap(counter):
     """
-    The season innings cap in outs, None for a pure starter. A swingman gets
-    the reliever bonus only while confined to relief and before any start.
+    The season innings cap in outs, None when he has no innings cap.
+    A swingman gets the reliever bonus only while confined to relief and
+    before any start.
     """
     if (
         counter.confined_innings_cap_outs is not None
@@ -370,10 +400,18 @@ class LedgerReads:
         self._overrides = {}
         self._appearances = {}
         self._series_appearances = {}
+        self._starter_relief_rule = None
+
+    def starter_relief_rule(self):
+        """Whether this season's card year is the one the starter relief rule names, and the rule is on."""
+        if self._starter_relief_rule is None:
+            self._starter_relief_rule = _relief_rule_on(self.season - 1)
+        return self._starter_relief_rule
 
     def preload(self, players):
         for player in players:
             self._wanted[player.id] = player
+        self.starter_relief_rule()
 
     def _batch(self, player, loaded):
         """The player plus every preloaded player not yet in loaded."""
@@ -394,7 +432,15 @@ class LedgerReads:
             for pid, p in batch.items():
                 counter = found.get(pid)
                 if counter is None:
-                    counter = models.UsageCounter(player=p, season=self.season, **caps_from_stats(*stats[pid]))
+                    counter = models.UsageCounter(
+                        player=p,
+                        season=self.season,
+                        **caps_from_stats(
+                            *stats[pid],
+                            card_season=self.season - 1,
+                            relief_rule=self.starter_relief_rule(),
+                        ),
+                    )
                 else:
                     counter.player = p
                 self._counters[pid] = counter
@@ -530,7 +576,10 @@ def _outing_limit(counter, starting, single_inning_finish):
     return limit
 
 
-def _pitcher_check(counter, game, starting, overrides, appearance, series_appearances, single_inning_finish=False):
+def _pitcher_check(
+    counter, game, starting, overrides, appearance, series_appearances,
+    single_inning_finish=False, starter_relief_rule=None,
+):
     name = counter.player.name
     if appearance is not None and _pitched(appearance):
         starting = appearance.started
@@ -568,6 +617,18 @@ def _pitcher_check(counter, game, starting, overrides, appearance, series_appear
                 )
             )
     elif not starting:
+        if starter_relief_rule is None:
+            starter_relief_rule = _relief_rule_on(counter.season - 1)
+        if starter_relief_rule and _started_without_relief(counter):
+            from ulmg import league
+
+            _, year = league.starter_relief()
+            problems.append(
+                (
+                    STARTS_ONLY,
+                    f"{name} did not pitch in relief in {year}, so he can only start.",
+                )
+            )
         rest = reliever_rest_problem(counter.player, game, series_appearances)
         if rest:
             problems.append((models.UsageOverride.REST, rest))
@@ -668,6 +729,7 @@ def check_pitcher(player, game, starting=False, reads=None, *, single_inning_fin
         appearance,
         series,
         single_inning_finish,
+        None if reads is None else reads.starter_relief_rule(),
     )
 
 

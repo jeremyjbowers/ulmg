@@ -1,4 +1,4 @@
-# ABOUTME: Reads the one LeagueSettings row: season, half, and which roster windows are open.
+# ABOUTME: Reads the one LeagueSettings row: season, half, roster windows, and the starter relief rule.
 # ABOUTME: A Django setting of the old name still overrides that row, which is how the tests pin a season.
 from django.conf import settings
 
@@ -19,6 +19,8 @@ _SETTINGS_NAMES = {
     "wishlist_tab": "TEAM_WISHLIST_TAB",
     "mlb_roster_size": "MLB_ROSTER_SIZE",
     "protect_roster_size": "PROTECT_ROSTER_SIZE",
+    "relief_eligibility_season": "RELIEF_ELIGIBILITY_SEASON",
+    "starter_relief_rule": "STARTER_RELIEF_RULE",
 }
 
 
@@ -90,3 +92,25 @@ def mlb_roster_size():
 
 def protect_roster_size():
     return _value("protect_roster_size")
+
+
+def relief_eligibility_season():
+    """The MLB season whose starts and relief innings the starter relief rule reads."""
+    return _value("relief_eligibility_season")
+
+
+def starter_relief_rule():
+    """When on, a starter with no relief innings in that season may only start."""
+    return _value("starter_relief_rule")
+
+
+def starter_relief():
+    """Whether the rule is on, and the MLB season it names. One read of the row."""
+    on_override = getattr(settings, _SETTINGS_NAMES["starter_relief_rule"], _MISSING)
+    year_override = getattr(settings, _SETTINGS_NAMES["relief_eligibility_season"], _MISSING)
+    row = None
+    if on_override is _MISSING or year_override is _MISSING:
+        row = load()
+    on = row.starter_relief_rule if on_override is _MISSING else on_override
+    year = row.relief_eligibility_season if year_override is _MISSING else year_override
+    return bool(on), year
