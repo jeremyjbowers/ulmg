@@ -705,10 +705,13 @@ class Play:
         Pitchers a manager may bring in from the pen. Someone in the active
         rotation is left out unless he is designated a reliever. While the
         starter relief rule is on, a starter with no relief appearance in
-        the qualifying window is left out.
+        the qualifying window is left out, except the one starter the half
+        names as its MIRP.
         """
         pitchers = [player for player in self.roster_players(side) if plans.can_pitch(player)]
         blocked = usage.starts_only_ids(pitchers, self.season - 1)
+        if blocked:
+            blocked -= self.usage.starter_mirp_ids(self.game.series.slot.half)
         return [
             option
             for option in self.pitcher_options(side)

@@ -21,6 +21,10 @@ SECOND_HALF_OPENS = "2h"
 HALVES = (1, 2)
 
 
+# save_bullpen keeps the starter MIRP when the caller does not pass one.
+KEEP = object()
+
+
 class PlanError(Exception):
     """A plan or day edit that breaks a rule. errors are messages; days are the days without a legal starter."""
 
@@ -277,15 +281,74 @@ def rotation_errors(team, rotation, roster_ids):
     return _unique_errors([e for e in errors if e])
 
 
-def bullpen_errors(team, closer, sirp, mirp, roster_ids, *, season):
+def _other_half(half):
+    return 2 if half == 1 else 1
+
+
+def other_half_mirp_reason(player):
+    """Why he cannot be named: he is already the other half's MIRP."""
+    return (
+        f"{player.name} is already the MIRP in the other half, "
+        "so he cannot be this half's MIRP."
+    )
+
+
+def starter_mirp_errors(plan, player, roster_ids):
+    """
+    Rule errors for naming one pure starter as this half's MIRP.
+    None clears the slot. A second man is refused until the current one is cleared.
+    The same player cannot be the MIRP in the other half, on any team.
+    """
+    if player is None:
+        return []
+    errors = [_roster_error(player, plan.team, roster_ids)]
+    if not can_pitch(player):
+        errors.append(f"{player.name} is not a pitcher and cannot be the MIRP.")
+    current = plan.starter_mirp if plan.pk and plan.starter_mirp_id else None
+    if current is not None and current.id != player.id:
+        errors.append(f"{current.name} is already the MIRP. Clear him before naming another.")
+    reason = usage.pure_starter_reason(player, plan.season - 1)
+    if reason:
+        errors.append(reason)
+    other = _other_half(plan.half)
+    if models.HalfPlan.objects.filter(
+        season=plan.season, half=other, starter_mirp_id=player.id
+    ).exists():
+        errors.append(other_half_mirp_reason(player))
+    return _unique_errors([error for error in errors if error])
+
+
+def starter_mirp_choices(season, half, pitchers, selected_id):
+    """
+    Pure starters the bullpen page can name, and the sentences for pure starters
+    it cannot name because they are already the other half's MIRP.
+    """
+    pure = usage.pure_starter_ids(pitchers, season - 1)
+    taken = usage.starter_mirp_ids(season, _other_half(half))
+    choices = []
+    notes = []
+    for player in pitchers:
+        if player.id in pure and player.id in taken and player.id != selected_id:
+            notes.append(other_half_mirp_reason(player))
+            continue
+        if player.id in pure or player.id == selected_id:
+            choices.append(player)
+    return choices, notes
+
+
+def bullpen_errors(team, closer, sirp, mirp, roster_ids, *, season, half=None, starter_mirp=None):
     """
     Rule errors for the bullpen roles: 30-man pitchers, each in one role once.
     While the starter relief rule is on, a starter with no relief appearance
-    in the qualifying window cannot be listed.
+    in the qualifying window cannot be listed. The half's starter MIRP can.
     """
     errors = []
     bullpen = ([closer] if closer else []) + list(sirp) + list(mirp)
     blocked = usage.starts_only_ids(bullpen, season - 1)
+    if blocked and half is not None:
+        blocked -= usage.starter_mirp_ids(season, half)
+    if starter_mirp is not None:
+        blocked.discard(starter_mirp.id)
     for player in bullpen:
         errors.append(_roster_error(player, team, roster_ids))
         if not can_pitch(player):
@@ -352,7 +415,7 @@ def plan_errors(
     roster_ids = rosters.all
     errors = []
     errors += rotation_errors(team, rotation, roster_ids)
-    errors += bullpen_errors(team, closer, sirp, mirp, roster_ids, season=season)
+    errors += bullpen_errors(team, closer, sirp, mirp, roster_ids, season=season, half=half)
     errors += bench_errors(team, bench, roster_ids)
     errors += designation_errors(
         team, roster_ids, pinch_vs_rhp, pinch_vs_lhp, defensive_replacements
@@ -585,10 +648,12 @@ def _release_blanks(plan):
 
 
 def _bullpen_ids(plan):
-    """Player ids named in any bullpen role."""
-    ids = set(plan.sirp) | set(plan.mirp)
+    """Player ids named in any bullpen role, including the starter MIRP."""
+    ids = set(plan.sirp or []) | set(plan.mirp or [])
     if plan.closer_id:
         ids.add(plan.closer_id)
+    if plan.starter_mirp_id:
+        ids.add(plan.starter_mirp_id)
     return ids
 
 
@@ -596,10 +661,11 @@ def _designate(plan, previous_bullpen=()):
     """
     Set each plan pitcher's swingman designation for the current half: in
     the rotation or with a planned spot start, he starts and relieves; only
-    in the bullpen, he is confined to relief. A pitcher who left the bullpen
-    and is not starting goes back to the rotation. previous_bullpen is the
-    ids the plan held before this save. Returns warnings for any
-    bullpen-only swingman whose spot start ends that confinement.
+    in the bullpen, he is confined to relief. The starter MIRP counts as
+    bullpen, so until he starts he is on the reliever table. A pitcher who
+    left the bullpen and is not starting goes back to the rotation.
+    previous_bullpen is the ids the plan held before this save. Returns
+    warnings for any bullpen-only swingman whose spot start ends that confinement.
     """
     if plan.half != current_half():
         return []
@@ -1240,20 +1306,34 @@ def clear_starters(plan):
         return _designate(plan)
 
 
-def save_bullpen(plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=None, reliever_hooks=None):
+def save_bullpen(
+    plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=None, reliever_hooks=None,
+    starter_mirp=KEEP,
+):
     """
-    Save the closer, single-inning relief, multi-inning relief and the
-    bullpen usage. Lineups, the rotation and the schedule's starters stay
-    as they are. A player sent to AAA who is not on the home roster is left
-    out of every bullpen role. Someone the home roster still names stays
-    filed for home games, and road games skip him. A bullpen_logic of None
-    keeps the plan's usage and its advanced rules.
+    Save the closer, single-inning relief, multi-inning relief, the one
+    starter MIRP and the bullpen usage. Lineups, the rotation and the
+    schedule's starters stay as they are. A player sent to AAA who is not
+    on the home roster is left out of every bullpen role. Someone the home
+    roster still names stays filed for home games, and road games skip him.
+    A bullpen_logic of None keeps the plan's usage and its advanced rules.
+    starter_mirp of KEEP leaves the named starter as he is. None clears him.
     A shortcut clears advanced rules. Returns warnings to show.
     """
     if not is_open(plan.half):
         raise PlanError([closed_message(plan.half)])
+    if starter_mirp is KEEP:
+        chosen = plan.starter_mirp if plan.pk else None
+        naming = False
+    else:
+        chosen = starter_mirp
+        naming = True
     rosters = roster_moves.HalfRosters(plan.team, plan.season, plan.half)
-    errors = bullpen_errors(plan.team, closer, sirp, mirp, rosters.all, season=plan.season)
+    errors = bullpen_errors(
+        plan.team, closer, sirp, mirp, rosters.all, season=plan.season, half=plan.half, starter_mirp=chosen
+    )
+    if naming:
+        errors += starter_mirp_errors(plan, chosen, rosters.all)
     errors += bullpen_logic_errors(bullpen_logic)
     errors += bullpen_rules_errors(bullpen_logic, bullpen_rules)
     errors += reliever_hooks_errors(reliever_hooks, _bullpen_hook_ids(closer, sirp, mirp))
@@ -1271,13 +1351,21 @@ def save_bullpen(plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=
     sirp = _without_sent_down(list(sirp), sent_down)
     mirp = _without_sent_down(list(mirp), sent_down)
     previous = _bullpen_ids(plan) if plan.pk else set()
+    previous_mirp = plan.starter_mirp if plan.pk else None
     with transaction.atomic():
         plan.closer = closer
         plan.sirp = [p.id for p in sirp]
         plan.mirp = [p.id for p in mirp]
+        if naming:
+            plan.starter_mirp = chosen
         plan.reliever_hooks = _kept_reliever_hooks(plan, _bullpen_hook_ids(closer, sirp, mirp), reliever_hooks)
         _assign_bullpen_logic(plan, bullpen_logic, bullpen_rules)
         plan.save()
+        if naming and (previous_mirp is None or chosen is None or previous_mirp.id != chosen.id):
+            if previous_mirp is not None:
+                usage.refresh_caps(previous_mirp, plan.season)
+            if chosen is not None:
+                usage.refresh_caps(chosen, plan.season)
         return _designate(plan, previous)
 
 
@@ -1441,7 +1529,9 @@ def fill_plan(
     if errors:
         problems += errors
         rotation = []
-    errors = bullpen_errors(plan.team, closer, sirp, mirp, roster_ids, season=plan.season)
+    errors = bullpen_errors(
+        plan.team, closer, sirp, mirp, roster_ids, season=plan.season, half=plan.half, starter_mirp=plan.starter_mirp
+    )
     if errors:
         problems += errors
         closer, sirp, mirp = None, [], []

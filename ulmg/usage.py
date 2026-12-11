@@ -245,6 +245,35 @@ def _card_pitch(rows, card_season):
     return _card_line(rows, card_season)[1]
 
 
+def pure_starter_ids(players, card_season):
+    """
+    Starters with no relief appearance in the qualifying window.
+    The starter relief rule's switch is not consulted. This is the set the
+    rule blocks while it is on for card_season.
+    """
+    grouped = _window_rows(players, card_season)
+    found = set()
+    for player in players:
+        rows = grouped.get(player.id, [])
+        if _count(_card_pitch(rows, card_season), "gs") > 0 and not _relieved(rows):
+            found.add(player.id)
+    return found
+
+
+def pure_starter_reason(player, card_season):
+    """Why he is not a pure starter, or None when he is one."""
+    rows = _window_rows([player], card_season).get(player.id, [])
+    pitch = _card_pitch(rows, card_season)
+    if _count(pitch, "gs") <= 0:
+        return f"{player.name} did not start, so he cannot be the MIRP."
+    if _relieved(rows):
+        return (
+            f"{player.name} has pitched in relief in the last {QUALIFYING_YEARS} years, "
+            "so he cannot be the MIRP."
+        )
+    return None
+
+
 def starts_only_ids(players, card_season):
     """
     Starters with no relief appearance in the qualifying window, while the
@@ -252,13 +281,30 @@ def starts_only_ids(players, card_season):
     """
     if not _relief_rule_on(card_season):
         return set()
-    grouped = _window_rows(players, card_season)
-    blocked = set()
-    for player in players:
-        rows = grouped.get(player.id, [])
-        if _count(_card_pitch(rows, card_season), "gs") > 0 and not _relieved(rows):
-            blocked.add(player.id)
-    return blocked
+    return pure_starter_ids(players, card_season)
+
+
+def starter_mirp_ids(season, half):
+    """Player ids named as a half's starter MIRP, on any team's saved plan."""
+    if not season or half is None:
+        return set()
+    return set(
+        models.HalfPlan.objects.filter(
+            season=season, half=half, starter_mirp__isnull=False
+        ).values_list("starter_mirp_id", flat=True)
+    )
+
+
+def _designated_starter_mirp_ids(season, player_ids):
+    """Which of these players is some half's starter MIRP in this ULMG season."""
+    ids = [player_id for player_id in player_ids if player_id]
+    if not ids:
+        return set()
+    return set(
+        models.HalfPlan.objects.filter(
+            season=season, starter_mirp_id__in=ids
+        ).values_list("starter_mirp_id", flat=True)
+    )
 
 
 def _started_without_relief(counter):
@@ -275,9 +321,18 @@ def card_caps(player, season):
     if on:
         # One read of the window. The card season's line is in it, so this
         # stands in for the single-season read the caps used to make.
+        # The half's starter MIRP has not relieved. Once he may, his caps are
+        # the same as a starter who has: real innings once he starts, and the
+        # reliever table while he is used only in relief.
         rows = _window_rows([player], card_season).get(player.id, [])
         hit, pitch = _card_line(rows, card_season)
         relieved = _relieved(rows)
+        if (
+            not relieved
+            and _count(pitch, "gs") > 0
+            and player.id in _designated_starter_mirp_ids(season, [player.id])
+        ):
+            relieved = True
     else:
         hit, pitch = card_stats(player, season)
         relieved = None
@@ -503,12 +558,21 @@ class LedgerReads:
         self._appearances = {}
         self._series_appearances = {}
         self._starter_relief_rule = None
+        self._starter_mirp_ids = {}
 
     def starter_relief_rule(self):
         """Whether this season's card year is the one the starter relief rule names, and the rule is on."""
         if self._starter_relief_rule is None:
             self._starter_relief_rule = _relief_rule_on(self.season - 1)
         return self._starter_relief_rule
+
+    def starter_mirp_ids(self, half):
+        """Players named as this half's starter MIRP, loaded once for the half."""
+        cached = self._starter_mirp_ids.get(half)
+        if cached is None:
+            cached = starter_mirp_ids(self.season, half)
+            self._starter_mirp_ids[half] = cached
+        return cached
 
     def preload(self, players):
         for player in players:
@@ -536,10 +600,16 @@ class LedgerReads:
                 # The window read also carries the card season's line.
                 grouped = _window_rows(missing, self.season - 1)
                 stats = {}
+                pure_ids = []
                 for missing_player in missing:
                     rows = grouped.get(missing_player.id, [])
-                    stats[missing_player.id] = _card_line(rows, self.season - 1)
+                    line = _card_line(rows, self.season - 1)
+                    stats[missing_player.id] = line
                     relieved[missing_player.id] = _relieved(rows)
+                    if not relieved[missing_player.id] and _count(line[1], "gs") > 0:
+                        pure_ids.append(missing_player.id)
+                for player_id in _designated_starter_mirp_ids(self.season, pure_ids):
+                    relieved[player_id] = True
             else:
                 stats = card_stats_by_player(missing, self.season) if missing else {}
             for pid, p in batch.items():
@@ -690,9 +760,17 @@ def _outing_limit(counter, starting, single_inning_finish):
     return limit
 
 
+def _mirp_exempt(player, game, reads):
+    """Whether a saved half plan names him as this game's half's starter MIRP."""
+    slot = game.series.slot
+    if reads is not None:
+        return player.id in reads.starter_mirp_ids(slot.half)
+    return player.id in starter_mirp_ids(slot.season, slot.half)
+
+
 def _pitcher_check(
     counter, game, starting, overrides, appearance, series_appearances,
-    single_inning_finish=False, starter_relief_rule=None,
+    single_inning_finish=False, starter_relief_rule=None, *, reads=None,
 ):
     name = counter.player.name
     if appearance is not None and _pitched(appearance):
@@ -733,7 +811,13 @@ def _pitcher_check(
     elif not starting:
         if starter_relief_rule is None:
             starter_relief_rule = _relief_rule_on(counter.season - 1)
-        if starter_relief_rule and _started_without_relief(counter):
+        # The half's one starter MIRP may relieve. Every other starter with no
+        # relief appearance in the window may only start.
+        if (
+            starter_relief_rule
+            and _started_without_relief(counter)
+            and not _mirp_exempt(counter.player, game, reads)
+        ):
             problems.append(
                 (
                     STARTS_ONLY,
@@ -841,6 +925,7 @@ def check_pitcher(player, game, starting=False, reads=None, *, single_inning_fin
         series,
         single_inning_finish,
         None if reads is None else reads.starter_relief_rule(),
+        reads=reads,
     )
 
 

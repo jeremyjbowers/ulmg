@@ -513,6 +513,23 @@ def _posted_ids(post, name):
     return [player_id for player_id in (_int_or_none(value) for value in post.getlist(name)) if player_id]
 
 
+def _posted_starter_mirp(post, errors):
+    """The posted starter MIRP. KEEP when the form did not send the field. None clears it."""
+    if "starter_mirp" not in post:
+        return plans.KEEP
+    ids = _posted_ids(post, "starter_mirp")
+    if len(ids) > 1:
+        errors.append("A half has one MIRP. Clear him before naming another.")
+        return plans.KEEP
+    if not ids:
+        return None
+    player = models.Player.objects.filter(pk=ids[0]).first()
+    if player is None:
+        errors.append("That pitcher is not a player.")
+        return plans.KEEP
+    return player
+
+
 def _bullpen_from_plan(plan):
     return {
         "closer": [plan.closer_id] if plan.closer_id else [],
@@ -850,14 +867,21 @@ def _bullpen_players(state, errors):
     return {name: [players[player_id] for player_id in state[name]] for name, _, _, _ in BULLPEN_GROUPS}
 
 
-def _bullpen_context(request, team, half, season, state, errors, rotation_ids=(), spot_errors=(), hooks=None):
+def _bullpen_context(
+    request, team, half, season, state, errors, rotation_ids=(), spot_errors=(), hooks=None, starter_mirp_id=None,
+):
     context = _common(request, team, half, season)
     context["playing_time"] = _playing_time(team, season, "bullpen", spot_errors)
     roster = _roster(team, season, half)
     # Starters already in this half's rotation are not bullpen arms.
-    # A starter with no relief appearance in the qualifying window is not listed.
+    # A starter with no relief appearance in the qualifying window is not listed,
+    # except the one starter this half names as its MIRP.
     taken = set(rotation_ids)
     blocked = usage.starts_only_ids(roster["pitchers"], season - 1)
+    if blocked:
+        blocked -= usage.starter_mirp_ids(season, half)
+        if starter_mirp_id:
+            blocked.discard(starter_mirp_id)
     available = [player for player in roster["pitchers"] if player.id not in taken and player.id not in blocked]
     cards = _built_cards(available, season, "p")
     labels = dict(models.HalfPlan.BULLPEN_LOGIC_CHOICES)
@@ -902,6 +926,11 @@ def _bullpen_context(request, team, half, season, state, errors, rotation_ids=()
             "pitcher_hooks": _pitcher_hook_choices(),
         }
     )
+    choices, notes = plans.starter_mirp_choices(season, half, roster["pitchers"], starter_mirp_id)
+    context["starter_mirp_choices"] = choices
+    context["starter_mirp_notes"] = notes
+    context["starter_mirp_id"] = starter_mirp_id
+    context["starter_mirp"] = next((player for player in choices if player.id == starter_mirp_id), None)
     return context
 
 
@@ -941,8 +970,12 @@ def team_plan_bullpen(request, abbreviation, half, season=None):
             state["bullpen_rules"] = rules or {}
             errors.extend(rule_errors)
         found = _bullpen_players(state, errors)
+        named = _posted_starter_mirp(request.POST, errors)
         if found is not None and not errors:
             try:
+                save_kwargs = {}
+                if named is not plans.KEEP:
+                    save_kwargs["starter_mirp"] = named
                 warnings = plans.save_bullpen(
                     plan,
                     closer=found["closer"][0] if found["closer"] else None,
@@ -951,6 +984,7 @@ def team_plan_bullpen(request, abbreviation, half, season=None):
                     bullpen_logic=state["bullpen_logic"],
                     bullpen_rules=state.get("bullpen_rules"),
                     reliever_hooks=_posted_reliever_hooks(request.POST),
+                    **save_kwargs,
                 )
             except plans.PlanError as error:
                 errors = error.errors
@@ -964,8 +998,13 @@ def team_plan_bullpen(request, abbreviation, half, season=None):
         shown_hooks = _posted_reliever_hooks(request.POST) or {}
     else:
         shown_hooks = (plan.reliever_hooks or {}) if plan.pk else {}
+    if request.method == "POST" and not depth_views.is_spot_post(request) and "starter_mirp" in request.POST:
+        posted_mirp = _posted_ids(request.POST, "starter_mirp")
+        starter_mirp_id = posted_mirp[0] if len(posted_mirp) == 1 else None
+    else:
+        starter_mirp_id = plan.starter_mirp_id if plan.pk else None
     context = _bullpen_context(
-        request, team, half, season, state, errors, rotation_ids, spot_errors, shown_hooks
+        request, team, half, season, state, errors, rotation_ids, spot_errors, shown_hooks, starter_mirp_id,
     )
     return render(request, "team_bullpen.html", context, status=400 if errors or spot_errors else 200)
 
