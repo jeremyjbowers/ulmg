@@ -95,17 +95,17 @@ def protect_roster_size():
 
 
 def relief_eligibility_season():
-    """The MLB season whose starts and relief innings the starter relief rule reads."""
+    """The card season the starter relief rule applies to. The window is the three MLB seasons ending then."""
     return _value("relief_eligibility_season")
 
 
 def starter_relief_rule():
-    """When on, a starter with no relief innings in that season may only start."""
+    """When on, a starter with no relief appearance in that window may only start."""
     return _value("starter_relief_rule")
 
 
 def starter_relief():
-    """Whether the rule is on, and the MLB season it names. One read of the row."""
+    """Whether the rule is on, and the card season it names. One read of the row."""
     on_override = getattr(settings, _SETTINGS_NAMES["starter_relief_rule"], _MISSING)
     year_override = getattr(settings, _SETTINGS_NAMES["relief_eligibility_season"], _MISSING)
     row = None

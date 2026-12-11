@@ -277,14 +277,24 @@ def rotation_errors(team, rotation, roster_ids):
     return _unique_errors([e for e in errors if e])
 
 
-def bullpen_errors(team, closer, sirp, mirp, roster_ids):
-    """Rule errors for the bullpen roles: 30-man pitchers, each in one role once."""
+def bullpen_errors(team, closer, sirp, mirp, roster_ids, *, season):
+    """
+    Rule errors for the bullpen roles: 30-man pitchers, each in one role once.
+    While the starter relief rule is on, a starter with no relief appearance
+    in the qualifying window cannot be listed.
+    """
     errors = []
     bullpen = ([closer] if closer else []) + list(sirp) + list(mirp)
+    blocked = usage.starts_only_ids(bullpen, season - 1)
     for player in bullpen:
         errors.append(_roster_error(player, team, roster_ids))
         if not can_pitch(player):
             errors.append(f"{player.name} is not a pitcher and cannot be in the bullpen.")
+        elif player.id in blocked:
+            errors.append(
+                f"{player.name} has not pitched in relief in the last {usage.QUALIFYING_YEARS} years, "
+                "so he cannot be in the bullpen."
+            )
         if bullpen.count(player) > 1:
             errors.append(f"{player.name} is in the bullpen twice.")
     return _unique_errors([e for e in errors if e])
@@ -342,7 +352,7 @@ def plan_errors(
     roster_ids = rosters.all
     errors = []
     errors += rotation_errors(team, rotation, roster_ids)
-    errors += bullpen_errors(team, closer, sirp, mirp, roster_ids)
+    errors += bullpen_errors(team, closer, sirp, mirp, roster_ids, season=season)
     errors += bench_errors(team, bench, roster_ids)
     errors += designation_errors(
         team, roster_ids, pinch_vs_rhp, pinch_vs_lhp, defensive_replacements
@@ -1243,7 +1253,7 @@ def save_bullpen(plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=
     if not is_open(plan.half):
         raise PlanError([closed_message(plan.half)])
     rosters = roster_moves.HalfRosters(plan.team, plan.season, plan.half)
-    errors = bullpen_errors(plan.team, closer, sirp, mirp, rosters.all)
+    errors = bullpen_errors(plan.team, closer, sirp, mirp, rosters.all, season=plan.season)
     errors += bullpen_logic_errors(bullpen_logic)
     errors += bullpen_rules_errors(bullpen_logic, bullpen_rules)
     errors += reliever_hooks_errors(reliever_hooks, _bullpen_hook_ids(closer, sirp, mirp))
@@ -1431,7 +1441,7 @@ def fill_plan(
     if errors:
         problems += errors
         rotation = []
-    errors = bullpen_errors(plan.team, closer, sirp, mirp, roster_ids)
+    errors = bullpen_errors(plan.team, closer, sirp, mirp, roster_ids, season=plan.season)
     if errors:
         problems += errors
         closer, sirp, mirp = None, [], []

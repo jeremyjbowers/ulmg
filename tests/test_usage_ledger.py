@@ -444,13 +444,24 @@ class SwingmanTestCase(TestCase):
             usage.set_swingman_designation(self.swingman, ULMG_SEASON, "closer")
 
 
+def _pitch_line(player, season, **pitch_stats):
+    """An MLB pitching line in one season of the relief window."""
+    return models.PlayerStatSeason.objects.create(
+        player=player,
+        season=season,
+        classification="1-mlb",
+        pitch_stats=pitch_stats,
+    )
+
+
 class StarterReliefEligibilityTestCase(TestCase):
     """
-    While the starter relief rule is on for the card season, a starter with no
-    relief innings may only start. One who also threw in relief may do both:
-    combined use is his combined innings, and exclusive relief use is the
-    reliever table. Off, or for any other season, any starter may relieve
-    under the usual innings rules. A pitcher who did not start keeps that table.
+    While the starter relief rule is on for the card season, a starter who has
+    not relieved even once in the three MLB seasons ending at that season may
+    only start. One relief appearance in that window, including one that
+    recorded no outs, lets him start and relieve. Off, or for any other card
+    season, any starter may relieve under the usual innings rules. A pitcher
+    who did not start keeps the reliever table.
     """
 
     def setUp(self):
@@ -462,9 +473,8 @@ class StarterReliefEligibilityTestCase(TestCase):
         self.games = create_series(home, road, length=5)
         self.hitter = create_hitter("Everyday", ab=600, pa=650)
 
-    def test_a_starter_with_no_relief_innings_may_only_start(self):
-        # One relief appearance recorded no outs. That is still no relief innings.
-        ace = create_pitcher("Ace", ip=175, g=31, gs=30, start_minusip=175, relief_minusip=0)
+    def test_a_starter_with_no_relief_appearance_may_only_start(self):
+        ace = create_pitcher("Ace", ip=175, g=30, gs=30, start_minusip=175, relief_minusip=0)
         caps = usage.card_caps(ace, ULMG_SEASON)
         self.assertEqual(caps["starts_cap"], 34)
         self.assertIsNone(caps["innings_cap_outs"])
@@ -474,8 +484,61 @@ class StarterReliefEligibilityTestCase(TestCase):
         self.assertTrue(start.legal)
         relief = usage.check_pitcher(ace, self.games[0])
         self.assertFalse(relief.legal)
-        self.assertIn(str(CARD_SEASON), relief.reason)
+        self.assertIn("last 3 years", relief.reason)
         self.assertIn("only start", relief.reason)
+
+    def test_one_relief_appearance_with_no_outs_opens_the_pen(self):
+        # Games exceed starts and Relief-IP is zero. He relieved once.
+        ace = create_pitcher("Ace", ip=175, g=31, gs=30, start_minusip=175, relief_minusip=0)
+        caps = usage.card_caps(ace, ULMG_SEASON)
+        self.assertEqual(caps["starts_cap"], 34)
+        self.assertEqual(caps["innings_cap_outs"], 525)
+        self.assertTrue(usage.check_pitcher(ace, self.games[0], starting=True).legal)
+        self.assertTrue(usage.check_pitcher(ace, self.games[0]).legal)
+
+    def test_a_relief_appearance_at_the_start_of_the_window_opens_the_pen(self):
+        # The card season is all starts. One appearance with no outs, two seasons back, is enough.
+        ace = create_pitcher("Ace", ip=180, g=30, gs=30, start_minusip=180)
+        _pitch_line(ace, CARD_SEASON - 2, g=1, gs=0, ip="0.0", relief_minusip=0)
+        caps = usage.card_caps(ace, ULMG_SEASON)
+        self.assertEqual(caps["innings_cap_outs"], 540)
+        self.assertTrue(usage.check_pitcher(ace, self.games[0], starting=True).legal)
+        self.assertTrue(usage.check_pitcher(ace, self.games[0]).legal)
+
+    def test_relief_innings_in_the_middle_of_the_window_open_the_pen(self):
+        # Games equal starts that year, but Relief-IP is on the line. He pitched in relief.
+        ace = create_pitcher("Ace", ip=180, g=30, gs=30, start_minusip=180)
+        _pitch_line(ace, CARD_SEASON - 1, g=20, gs=20, ip="70.0", start_minusip="60.0", relief_minusip="10.0")
+        self.assertEqual(usage.card_caps(ace, ULMG_SEASON)["innings_cap_outs"], 540)
+        self.assertTrue(usage.check_pitcher(ace, self.games[0]).legal)
+
+    def test_a_relief_appearance_before_the_window_does_not_open_the_pen(self):
+        ace = create_pitcher("Ace", ip=180, g=30, gs=30, start_minusip=180)
+        _pitch_line(ace, CARD_SEASON - 3, g=40, gs=0, ip="40.0", relief_minusip="40.0")
+        self.assertIsNone(usage.card_caps(ace, ULMG_SEASON)["innings_cap_outs"])
+        relief = usage.check_pitcher(ace, self.games[0])
+        self.assertFalse(relief.legal)
+        self.assertIn("only start", relief.reason)
+        self.assertTrue(usage.check_pitcher(ace, self.games[0], starting=True).legal)
+
+    def test_a_minor_league_or_career_line_does_not_open_the_pen(self):
+        # The window is the same rows position qualification reads: 1-mlb, not a career total.
+        ace = create_pitcher("Ace", ip=180, g=30, gs=30, start_minusip=180)
+        models.PlayerStatSeason.objects.create(
+            player=ace,
+            season=CARD_SEASON - 1,
+            classification="2-milb",
+            pitch_stats={"g": 40, "gs": 0, "ip": "40.0", "relief_minusip": "40.0"},
+        )
+        models.PlayerStatSeason.objects.create(
+            player=ace,
+            season=CARD_SEASON - 1,
+            classification="1-mlb",
+            is_career=True,
+            pitch_stats={"g": 400, "gs": 0, "ip": "400.0", "relief_minusip": "400.0"},
+        )
+        self.assertIsNone(usage.card_caps(ace, ULMG_SEASON)["innings_cap_outs"])
+        self.assertFalse(usage.check_pitcher(ace, self.games[0]).legal)
 
         with self.assertRaises(usage.UsageViolation):
             strikeout(self.games[0], self.hitter, ace)
@@ -551,6 +614,12 @@ class StarterReliefEligibilityTestCase(TestCase):
         self.assertEqual(caps["innings_cap_outs"], 240)
         self.assertEqual(caps["confined_innings_cap_outs"], 360)
         self.assertTrue(usage.check_pitcher(arm, self.games[1]).legal)
+
+        # Off, a prior year's relief appearance does not put a cap on a pure starter.
+        earlier = create_pitcher("Earlier", ip=180, g=30, gs=30, start_minusip=180)
+        _pitch_line(earlier, CARD_SEASON - 1, g=10, gs=0, ip="10.0", relief_minusip="10.0")
+        self.assertIsNone(usage.card_caps(earlier, ULMG_SEASON)["innings_cap_outs"])
+        self.assertTrue(usage.check_pitcher(earlier, self.games[2]).legal)
 
     def test_another_mlb_season_keeps_the_old_innings_rules(self):
         row = league.load()

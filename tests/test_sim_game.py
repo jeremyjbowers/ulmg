@@ -595,17 +595,39 @@ class PlayingTestCase(SimGameTestCase):
         for starter in self.home.starters[:4]:
             self.assertNotIn(starter.id, offered)
 
-    def test_a_starter_who_did_not_pitch_in_relief_cannot_relieve(self):
+    def test_a_starter_who_did_not_pitch_in_relief_is_not_listed_in_the_bullpen(self):
+        spare = self.home.starters[4]
+        self.home.file(rotation=self.home.starters[:4])
+        log = self.open(user=self.tester, seats=(AWAY, HOME))
+        offered = {option.player.id for option in self.play(log).relief_choices(HOME)}
+        self.assertNotIn(spare.id, offered)
+        for starter in self.home.starters[:4]:
+            self.assertNotIn(starter.id, offered)
+
+    def test_one_relief_appearance_in_the_window_lists_him_in_the_bullpen(self):
+        spare = self.home.starters[4]
+        models.PlayerStatSeason.objects.create(
+            player=spare,
+            season=gf.CARD_SEASON - 2,
+            classification="1-mlb",
+            pitch_stats={"g": 1, "gs": 0, "ip": "0.0", "relief_minusip": 0},
+        )
+        self.home.file(rotation=self.home.starters[:4])
+        log = self.open(user=self.tester, seats=(AWAY, HOME))
+        offered = {option.player.id: option for option in self.play(log).relief_choices(HOME)}
+        self.assertTrue(offered[spare.id].legal)
+        for starter in self.home.starters[:4]:
+            self.assertNotIn(starter.id, offered)
+
+    def test_with_the_rule_off_a_starter_left_off_the_rotation_can_relieve(self):
+        row = league.load()
+        row.starter_relief_rule = False
+        row.save()
         spare = self.home.starters[4]
         self.home.file(rotation=self.home.starters[:4])
         log = self.open(user=self.tester, seats=(AWAY, HOME))
         offered = {option.player.id: option for option in self.play(log).relief_choices(HOME)}
-        self.assertIn(spare.id, offered)
-        self.assertFalse(offered[spare.id].legal)
-        self.assertIn(str(league.relief_eligibility_season()), offered[spare.id].problem)
-        self.assertIn("only start", offered[spare.id].problem)
-        for starter in self.home.starters[:4]:
-            self.assertNotIn(starter.id, offered)
+        self.assertTrue(offered[spare.id].legal)
 
     def test_a_swingman_in_the_rotation_appears_only_when_designated_a_reliever(self):
         swingman = self.home.swingman

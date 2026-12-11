@@ -150,6 +150,14 @@ def default_plan(team, season):
         )
 
     bullpen = [p for p in pitchers if p not in rotation]
+    blocked = usage.starts_only_ids(bullpen, season - 1)
+    for player in bullpen:
+        if player.id in blocked:
+            problems.append(
+                f"{player.name} has not pitched in relief in the last {usage.QUALIFYING_YEARS} years, "
+                "so he cannot be in the bullpen."
+            )
+    bullpen = [p for p in bullpen if p.id not in blocked]
     by_saves = sorted(
         bullpen,
         key=lambda p: (-_count(pitch_stats[p.id], "sv"), -_count(pitch_stats[p.id], "hld"), p.name, p.id),

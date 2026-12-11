@@ -298,6 +298,9 @@ def _annotate_start_usage(cards, team, season, on_grid=(), lock_spent=True):
 def _built_cards(players, season, kind):
     stats, cards = decision_cards.load(players, season)
     flags = _designation_flags(players, season) if kind == "p" else {}
+    relieved = None
+    if kind == "p" and usage._relief_rule_on(season - 1):
+        relieved = usage.relieved_by_player(players, season - 1)
     built = {}
     for player in players:
         hit, pitch = stats.get(player.id, ({}, {}))
@@ -310,6 +313,7 @@ def _built_cards(players, season, kind):
                 card,
                 designation=decision_cards.shown_designation(pitch, confined),
                 card_season=season - 1,
+                relieved=None if relieved is None else relieved.get(player.id, False),
             )
         else:
             built[player.id] = decision_cards.hitter_card(player, hit, card)
@@ -851,8 +855,10 @@ def _bullpen_context(request, team, half, season, state, errors, rotation_ids=()
     context["playing_time"] = _playing_time(team, season, "bullpen", spot_errors)
     roster = _roster(team, season, half)
     # Starters already in this half's rotation are not bullpen arms.
+    # A starter with no relief appearance in the qualifying window is not listed.
     taken = set(rotation_ids)
-    available = [player for player in roster["pitchers"] if player.id not in taken]
+    blocked = usage.starts_only_ids(roster["pitchers"], season - 1)
+    available = [player for player in roster["pitchers"] if player.id not in taken and player.id not in blocked]
     cards = _built_cards(available, season, "p")
     labels = dict(models.HalfPlan.BULLPEN_LOGIC_CHOICES)
     logic = state["bullpen_logic"] or models.HalfPlan.TRADITIONAL_PEN

@@ -703,9 +703,17 @@ class Play:
     def relief_choices(self, side):
         """
         Pitchers a manager may bring in from the pen. Someone in the active
-        rotation is left out unless he is designated a reliever.
+        rotation is left out unless he is designated a reliever. While the
+        starter relief rule is on, a starter with no relief appearance in
+        the qualifying window is left out.
         """
-        return [option for option in self.pitcher_options(side) if self.may_relieve(side, option.player)]
+        pitchers = [player for player in self.roster_players(side) if plans.can_pitch(player)]
+        blocked = usage.starts_only_ids(pitchers, self.season - 1)
+        return [
+            option
+            for option in self.pitcher_options(side)
+            if self.may_relieve(side, option.player) and option.player.id not in blocked
+        ]
 
     def may_relieve(self, side, player):
         """Whether a manager may bring him in. A rotation starter may not, unless designated a reliever."""
