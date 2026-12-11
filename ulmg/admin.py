@@ -88,6 +88,10 @@ class LeagueSettingsAdmin(admin.ModelAdmin):
             "Roster sizes",
             {"fields": ("mlb_roster_size", "protect_roster_size")},
         ),
+        (
+            "Usage",
+            {"fields": ("relief_eligibility_season", "starter_relief_rule")},
+        ),
         ("Record", {"fields": ("last_modified",)}),
     )
     readonly_fields = ("last_modified",)

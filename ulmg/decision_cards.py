@@ -97,17 +97,18 @@ def hitter_card(player, hit, card):
     }
 
 
-def pitcher_card(player, pitch, card, designation=None):
+def pitcher_card(player, pitch, card, designation=None, card_season=None):
     """
     What a pitcher's card shows. A reliever's innings max is 1.25x at 60
     innings and 1.5x at 70, the same table the usage ledger enforces.
     designation is rotation or bullpen. With none, the card season's role
-    stands in until a counter exists.
+    stands in until a counter exists. card_season is the MLB year of pitch,
+    which the starter relief rule reads.
     """
     pitch = pitch or {}
     if designation not in usage.DESIGNATIONS:
         designation = shown_designation(pitch, None)
-    caps = usage.caps_from_stats({}, pitch)
+    caps = usage.caps_from_stats({}, pitch, card_season=card_season)
     return {
         "player": player,
         "kind": "p",

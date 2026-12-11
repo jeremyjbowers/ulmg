@@ -25,6 +25,8 @@ class LeagueSettingsTestCase(TestCase):
         self.assertFalse(league.wishlist_tab())
         self.assertEqual(league.mlb_roster_size(), 30)
         self.assertEqual(league.protect_roster_size(), 40)
+        self.assertEqual(league.relief_eligibility_season(), 2026)
+        self.assertTrue(league.starter_relief_rule())
         # Offseason stat pages stay on the card year, one behind the ULMG year.
         self.assertEqual(utils.get_current_season(), 2026)
         self.assertEqual(plans.current_half(), 1)
@@ -64,6 +66,8 @@ class LeagueSettingsTestCase(TestCase):
         row.wishlist_tab = True
         row.mlb_roster_size = 28
         row.protect_roster_size = 42
+        row.relief_eligibility_season = 2024
+        row.starter_relief_rule = False
         row.save()
 
         self.assertEqual(league.current_season(), 2028)
@@ -75,6 +79,8 @@ class LeagueSettingsTestCase(TestCase):
         self.assertTrue(plans.is_open(2))
         self.assertEqual(league.mlb_roster_size(), 28)
         self.assertEqual(league.protect_roster_size(), 42)
+        self.assertEqual(league.relief_eligibility_season(), 2024)
+        self.assertFalse(league.starter_relief_rule())
 
         request = RequestFactory().get("/")
         request.user = AnonymousUser()
@@ -144,6 +150,8 @@ class LeagueSettingsAdminTestCase(TestCase):
         self.assertContains(page, "Set protections")
         self.assertContains(page, "Set rosters")
         self.assertContains(page, "Half")
+        self.assertContains(page, "Starter relief rule")
+        self.assertContains(page, "Relief eligibility season")
 
         response = client.post(
             url,
@@ -158,6 +166,8 @@ class LeagueSettingsAdminTestCase(TestCase):
                 "roster_staff_only": "on",
                 "mlb_roster_size": "30",
                 "protect_roster_size": "40",
+                "starter_relief_rule": "on",
+                "relief_eligibility_season": "2025",
                 "_save": "Save",
             },
             follow=True,
@@ -171,3 +181,5 @@ class LeagueSettingsAdminTestCase(TestCase):
         self.assertTrue(row.protect_tab)
         self.assertTrue(row.roster_tab)
         self.assertFalse(row.live_tab)
+        self.assertTrue(row.starter_relief_rule)
+        self.assertEqual(row.relief_eligibility_season, 2025)

@@ -1576,7 +1576,7 @@ def start_usage(team, season, players):
             made = counter.starts
         else:
             hit, pitch = stats.get(player.id, ({}, {}))
-            cap = usage.caps_from_stats(hit, pitch)["starts_cap"]
+            cap = usage.caps_from_stats(hit, pitch, card_season=season - 1)["starts_cap"]
             made = 0
         days = scheduled_days[player.id]
         rows[player.id] = {
