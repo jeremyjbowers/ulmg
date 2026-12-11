@@ -2576,6 +2576,9 @@ class HalfPlan(BaseModel):
     The bullpen is a closer,
     single-inning relief (sirp) and multi-inning relief (mirp), and
     bullpen_logic is which usage the computer follows (ulmg.computer_manager).
+    starter_mirp is one starter who has not pitched in relief in the last
+    three seasons. He may relieve in that half, and he can still start.
+    The same player is not the MIRP in both halves.
     Advanced usage stores its own rules in bullpen_rules: when the closer
     comes in, which group pitches the high-leverage innings he doesn't, and
     how close the game has to be. A shortcut leaves bullpen_rules empty.
@@ -2637,6 +2640,18 @@ class HalfPlan(BaseModel):
     )
     sirp = ArrayField(models.IntegerField(), default=list, blank=True)
     mirp = ArrayField(models.IntegerField(), default=list, blank=True)
+    starter_mirp = models.ForeignKey(
+        Player,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="Starter MIRP",
+        help_text=(
+            "One starter who has not pitched in relief in the last three seasons. "
+            "He may relieve this half. A player can be the MIRP for one half only."
+        ),
+    )
     bench = ArrayField(models.IntegerField(), default=list, blank=True)
     pinch_vs_rhp = ArrayField(models.IntegerField(), default=list, blank=True)
     pinch_vs_lhp = ArrayField(models.IntegerField(), default=list, blank=True)

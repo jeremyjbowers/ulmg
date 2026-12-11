@@ -121,6 +121,18 @@ class DefaultPlanTestCase(TestCase):
         self.assertIn(sixth, fields["sirp"] + fields["mirp"])
         self.assertEqual(problems, [])
 
+    def test_fill_season_plans_leaves_the_starter_mirp_empty(self):
+        pure = create_pitcher(self.atl, "ATL Pure", stats={"g": 28, "gs": 28, "ip": "160.0", "start_minusip": "160.0"})
+        plan = plans.plan_for(self.atl, SEASON, 1)
+        plan.starter_mirp = pure
+        plan.save(update_fields=["starter_mirp"])
+        sim_setup.fill_season_plans(SEASON, [1])
+        self.assertFalse(models.HalfPlan.objects.filter(season=SEASON, starter_mirp__isnull=False).exists())
+        fields, _ = sim_setup.default_plan(self.atl, SEASON)
+        pen = [fields["closer"], *fields["sirp"], *fields["mirp"]]
+        self.assertNotIn(pure, pen)
+        self.assertNotIn("starter_mirp", fields)
+
     def test_a_starter_who_has_not_relieved_is_left_out_of_the_bullpen(self):
         pure = create_pitcher(self.atl, "ATL Pure", stats={"g": 28, "gs": 28, "ip": "160.0", "start_minusip": "160.0"})
         fields, problems = sim_setup.default_plan(self.atl, SEASON)

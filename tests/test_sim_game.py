@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from tests import game_fixtures as gf
-from tests.plan_fixtures import create_hitter
+from tests.plan_fixtures import create_hitter, create_pitcher
 from ulmg import autoplay, box_score, cards, depth, league, models, plans, roster_moves, sim_game, usage
 
 Event = models.GameEvent
@@ -618,6 +618,33 @@ class PlayingTestCase(SimGameTestCase):
         self.assertTrue(offered[spare.id].legal)
         for starter in self.home.starters[:4]:
             self.assertNotIn(starter.id, offered)
+
+    def test_the_designated_starter_mirp_can_relieve_and_other_pure_starters_cannot(self):
+        pure = {"g": 28, "gs": 28, "ip": "160.0", "start_minusip": "160.0"}
+        named = create_pitcher(self.home.team, "Named Mirp", stats=pure)
+        other = create_pitcher(self.home.team, "Other Pure", stats=pure)
+        for player in (named, other):
+            models.Card.objects.filter(player=player).update(fatigue=gf.STARTER_FATIGUE)
+        plan = plans.find_plan(self.home.team, gf.SEASON, 1)
+        plans.save_bullpen(
+            plan,
+            closer=plan.closer,
+            sirp=list(models.Player.objects.filter(pk__in=plan.sirp)),
+            mirp=list(models.Player.objects.filter(pk__in=plan.mirp)),
+            starter_mirp=named,
+        )
+        log = self.open(user=self.tester, seats=(AWAY, HOME))
+        offered = {option.player.id: option for option in self.play(log).relief_choices(HOME)}
+        self.assertIn(named.id, offered)
+        self.assertTrue(offered[named.id].legal)
+        self.assertNotIn(other.id, offered)
+        for starter in self.home.starters:
+            self.assertNotIn(starter.id, offered)
+        play = self.step_until(
+            log, lambda p: p.fold.first_pitch and sim_game.fielding_side(p.state) == HOME, user=self.tester
+        )
+        sim_game.change_pitcher(log, self.tester, HOME, named, play.sequence, seeds=self.next_seed)
+        self.assertEqual(self.play(log).state[HOME]["pitcher_slot"], str(named.id))
 
     def test_with_the_rule_off_a_starter_left_off_the_rotation_can_relieve(self):
         row = league.load()

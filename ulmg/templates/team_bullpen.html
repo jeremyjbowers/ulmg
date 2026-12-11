@@ -1,4 +1,4 @@
-{# ABOUTME: The closer, single-inning relief and multi-inning relief. #}
+{# ABOUTME: The closer, single-inning relief, multi-inning relief, and one starter MIRP. #}
 {# ABOUTME: Anyone can read it. The owner and the commissioner drag pitchers into the roles, save, and plan each reliever's innings. Usage is on the Computer page. #}
 {% extends "base.html" %}
 
@@ -30,6 +30,25 @@
             {% else %}
             <p class="text-sm">Bullpen usage is on the Computer page.</p>
             {% endif %}
+            <div class="border border-dashed border-gray-300 p-2">
+                <h3 class="font-bold border-b border-gray-300 mb-1">Starter MIRP</h3>
+                <p class="text-xs text-gray-600 mb-2">One starter who has not pitched in relief in the last 3 years. He can relieve this half, and he can still start. Clear him before naming another.</p>
+                {% if can_edit %}
+                <select name="starter_mirp" class="border border-gray-300 bg-white px-1 py-1 w-full max-w-md">
+                    <option value="">None</option>
+                    {% for player in starter_mirp_choices %}
+                    <option value="{{ player.id }}"{% if player.id == starter_mirp_id %} selected{% endif %}>{{ player.name }}</option>
+                    {% endfor %}
+                </select>
+                {% elif starter_mirp %}
+                <p>{{ starter_mirp.name }}</p>
+                {% else %}
+                <p>None</p>
+                {% endif %}
+                {% for note in starter_mirp_notes %}
+                <p class="text-xs text-gray-600 mt-1">{{ note }}</p>
+                {% endfor %}
+            </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {% for group in bullpen_groups %}
                 <div data-bullpen-group="{{ group.name }}">
