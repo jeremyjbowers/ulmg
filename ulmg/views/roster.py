@@ -7,7 +7,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
-from ulmg import decision_cards, league, models, plans, roster_moves, schedule, utils
+from ulmg import decision_cards, league, models, plans, roster_moves, schedule, usage, utils
 from ulmg.season_paths import bounce
 from ulmg.views.plan import by_last_name
 
@@ -113,6 +113,8 @@ def _reasons(team, players, side, season):
 def _cards(players, season):
     """Decision cards for the roster board. A two-way player gets a hitter card and a pitcher card."""
     stats, stored = decision_cards.load(players, season)
+    pitchers = [player for player in players if plans.can_pitch(player)]
+    relieved = usage.relieved_by_player(pitchers, season - 1) if usage._relief_rule_on(season - 1) else None
     built = {}
     for player in players:
         hit, pitch = stats.get(player.id, ({}, {}))
@@ -121,7 +123,11 @@ def _cards(players, season):
             built[(player.id, "h")] = decision_cards.hitter_card(player, hit, card)
         if plans.can_pitch(player):
             built[(player.id, "p")] = decision_cards.pitcher_card(
-                player, pitch, card, card_season=season - 1
+                player,
+                pitch,
+                card,
+                card_season=season - 1,
+                relieved=None if relieved is None else relieved.get(player.id, False),
             )
     return built
 

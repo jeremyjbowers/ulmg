@@ -7,7 +7,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 
-from ulmg import cards, models, plans, roster_moves, schedule, sim_setup
+from ulmg import cards, league, models, plans, roster_moves, schedule, sim_setup
 from tests.plan_fixtures import CARD_SEASON, RELIEVER_STATS, SEASON, Roster, create_hitter, create_pitcher
 from tests.schedule_fixtures import create_league_teams
 
@@ -119,6 +119,26 @@ class DefaultPlanTestCase(TestCase):
         s = self.roster.starters
         self.assertEqual(fields["rotation"], [s[2], s[0], s[1], s[3], s[4]])
         self.assertIn(sixth, fields["sirp"] + fields["mirp"])
+        self.assertEqual(problems, [])
+
+    def test_a_starter_who_has_not_relieved_is_left_out_of_the_bullpen(self):
+        pure = create_pitcher(self.atl, "ATL Pure", stats={"g": 28, "gs": 28, "ip": "160.0", "start_minusip": "160.0"})
+        fields, problems = sim_setup.default_plan(self.atl, SEASON)
+        pen = [fields["closer"], *fields["sirp"], *fields["mirp"]]
+        self.assertNotIn(pure, fields["rotation"])
+        self.assertNotIn(pure, pen)
+        self.assertIn(
+            "ATL Pure has not pitched in relief in the last 3 years, so he cannot be in the bullpen.",
+            problems,
+        )
+
+    def test_with_the_rule_off_a_starter_stays_in_the_bullpen(self):
+        row = league.load()
+        row.starter_relief_rule = False
+        row.save()
+        pure = create_pitcher(self.atl, "ATL Pure", stats={"g": 28, "gs": 28, "ip": "160.0", "start_minusip": "160.0"})
+        fields, problems = sim_setup.default_plan(self.atl, SEASON)
+        self.assertIn(pure, [fields["closer"], *fields["sirp"], *fields["mirp"]])
         self.assertEqual(problems, [])
 
     def test_closer_by_saves_then_single_inning_by_holds_and_the_rest_multi_inning(self):

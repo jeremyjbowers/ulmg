@@ -7,7 +7,7 @@ from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.test import Client, TestCase, override_settings
 
-from ulmg import computer_manager, decision_cards, models, plans, schedule, usage, utils
+from ulmg import computer_manager, decision_cards, league, models, plans, schedule, usage, utils
 from ulmg.views.plan import by_last_name
 from tests.plan_fixtures import HITTER_RATES, SEASON, Roster, create_hitter, create_pitcher, create_season
 from tests.test_decision_cards import _greenness, assert_vs_r_is_on_the_card
@@ -952,12 +952,63 @@ class EditPlanTestCase(PlanViewsTestCase):
 
     def test_a_rotation_starter_kept_in_a_bullpen_role_stays_in_that_role(self):
         starter = self.roster.starters[0]
+        stats = models.PlayerStatSeason.objects.get(player=starter, season=SEASON - 1, classification="1-mlb")
+        # One relief appearance with no outs, so the starter relief rule lets him in the pen.
+        stats.pitch_stats = {**stats.pitch_stats, "g": stats.pitch_stats["g"] + 1}
+        stats.save()
         self.roster.file(closer=starter)
         body = self.as_user(self.owner).get(BULLPEN_URL).content.decode()
         self.assertNotIn(f'data-player="{starter.id}"', stack_html(body))
         role = body.split('data-bullpen-group="closer"', 1)[1].split('data-bullpen-group="sirp"', 1)[0]
         self.assertIn(starter.name, role)
         self.assertIn(f'data-player="{starter.id}"', role)
+
+    def test_a_starter_who_has_not_relieved_is_not_listed_in_the_bullpen(self):
+        self.roster.file()
+        spare = create_pitcher(
+            self.atl, "ATL Pure Starter", stats={"g": 28, "gs": 28, "ip": "160.0", "start_minusip": "160.0"}
+        )
+        client = self.as_user(self.owner)
+        body = client.get(BULLPEN_URL).content.decode()
+        self.assertNotIn(f'data-player="{spare.id}"', stack_html(body))
+        self.assertIn(f'data-player="{spare.id}"', stack_html(client.get(ROTATION_URL).content.decode()))
+
+        refused = client.post(
+            BULLPEN_URL,
+            {
+                "closer": spare.id,
+                "sirp": [self.roster.relievers[1].id],
+                "mirp": [self.roster.swingman.id],
+                "bullpen_logic": "traditional",
+            },
+        )
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("has not pitched in relief in the last 3 years", refused.content.decode())
+        self.assertIn("cannot be in the bullpen", refused.content.decode())
+        plan = self.saved_plan()
+        self.assertNotEqual(plan.closer_id, spare.id)
+
+    def test_with_the_rule_off_a_starter_can_be_listed_in_the_bullpen(self):
+        row = league.load()
+        row.starter_relief_rule = False
+        row.save()
+        self.roster.file()
+        spare = create_pitcher(
+            self.atl, "ATL Pure Starter", stats={"g": 28, "gs": 28, "ip": "160.0", "start_minusip": "160.0"}
+        )
+        client = self.as_user(self.owner)
+        self.assertIn(f'data-player="{spare.id}"', stack_html(client.get(BULLPEN_URL).content.decode()))
+        response = client.post(
+            BULLPEN_URL,
+            {
+                "closer": spare.id,
+                "sirp": [self.roster.relievers[1].id],
+                "mirp": [self.roster.swingman.id],
+                "bullpen_logic": "traditional",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.saved_plan().closer_id, spare.id)
 
     def test_editor_shows_the_saved_plan(self):
         self.roster.file()

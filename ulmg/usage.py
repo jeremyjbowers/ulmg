@@ -13,6 +13,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from ulmg import models
+from ulmg.cards import QUALIFYING_YEARS
 
 logger = logging.getLogger(__name__)
 
@@ -179,25 +180,119 @@ def _relief_rule_on(card_season):
     return on and card_season == year
 
 
+def _relief_appearance(pitch):
+    """
+    A relief appearance, including one that recorded no outs.
+    Relief-IP counts when the games line does not show the appearance on its own.
+    """
+    pitch = pitch or {}
+    starts = _count(pitch, "gs")
+    if _count(pitch, "g") > starts:
+        return True
+    return innings_to_outs(pitch.get("relief_minusip")) > 0
+
+
+def _window_rows(players, card_season):
+    """
+    1-mlb season lines in the QUALIFYING_YEARS MLB seasons ending at card_season.
+    The same rows hitter position qualification reads. Career totals are not a season.
+    """
+    ids = []
+    for player in players:
+        pid = player if isinstance(player, int) else getattr(player, "id", None)
+        if pid:
+            ids.append(pid)
+    if not ids or card_season is None:
+        return {}
+    start = card_season - QUALIFYING_YEARS + 1
+    grouped = {}
+    rows = models.PlayerStatSeason.objects.filter(
+        player_id__in=ids,
+        classification=CARD_CLASSIFICATION,
+        is_career=False,
+        season__gte=start,
+        season__lte=card_season,
+    )
+    for row in rows:
+        grouped.setdefault(row.player_id, []).append(row)
+    return grouped
+
+
+def _relieved(rows):
+    return any(_relief_appearance(row.pitch_stats) for row in rows)
+
+
+def relieved_in_window(player, card_season):
+    """Whether he has a relief appearance in the qualifying window ending at card_season."""
+    return _relieved(_window_rows([player], card_season).get(player.id, []))
+
+
+def relieved_by_player(players, card_season):
+    """{player id: bool} for a relief appearance in the qualifying window."""
+    grouped = _window_rows(players, card_season)
+    return {player.id: _relieved(grouped.get(player.id, [])) for player in players if getattr(player, "id", None)}
+
+
+def _card_line(rows, card_season):
+    """The card season's (hit_stats, pitch_stats) from window rows already loaded."""
+    for row in rows:
+        if row.season == card_season:
+            return row.hit_stats or {}, row.pitch_stats or {}
+    return {}, {}
+
+
+def _card_pitch(rows, card_season):
+    return _card_line(rows, card_season)[1]
+
+
+def starts_only_ids(players, card_season):
+    """
+    Starters with no relief appearance in the qualifying window, while the
+    starter relief rule is on for card_season. Anyone else is not in the set.
+    """
+    if not _relief_rule_on(card_season):
+        return set()
+    grouped = _window_rows(players, card_season)
+    blocked = set()
+    for player in players:
+        rows = grouped.get(player.id, [])
+        if _count(_card_pitch(rows, card_season), "gs") > 0 and not _relieved(rows):
+            blocked.add(player.id)
+    return blocked
+
+
 def _started_without_relief(counter):
-    """He started in the card season and Relief-IP is zero. A scoreless relief appearance does not count."""
-    pitch = card_stats(counter.player, counter.season)[1]
-    return _count(pitch, "gs") > 0 and innings_to_outs(pitch.get("relief_minusip")) == 0
+    """He started in the card season and has no relief appearance in the qualifying window."""
+    card_season = counter.season - 1
+    rows = _window_rows([counter.player], card_season).get(counter.player.id, [])
+    return _count(_card_pitch(rows, card_season), "gs") > 0 and not _relieved(rows)
 
 
 def card_caps(player, season):
     """The UsageCounter cap fields for a player's ULMG season, from his card season."""
-    return caps_from_stats(*card_stats(player, season), card_season=season - 1)
+    card_season = season - 1
+    on = _relief_rule_on(card_season)
+    if on:
+        # One read of the window. The card season's line is in it, so this
+        # stands in for the single-season read the caps used to make.
+        rows = _window_rows([player], card_season).get(player.id, [])
+        hit, pitch = _card_line(rows, card_season)
+        relieved = _relieved(rows)
+    else:
+        hit, pitch = card_stats(player, season)
+        relieved = None
+    return caps_from_stats(hit, pitch, card_season=card_season, relief_rule=on, relieved=relieved)
 
 
-def caps_from_stats(hit, pitch, *, card_season=None, relief_rule=None):
+def caps_from_stats(hit, pitch, *, card_season=None, relief_rule=None, relieved=None):
     """The UsageCounter cap fields from a card season's (hit_stats, pitch_stats)."""
 
     outs = innings_to_outs(pitch.get("ip"))
     starts = _count(pitch, "gs")
     relief_appearances = max(_count(pitch, "g") - starts, 0)
-    # FanGraphs Relief-IP, stored as relief_minusip. A relief appearance
-    # that recorded no outs is not pitching in relief.
+    # FanGraphs Relief-IP, stored as relief_minusip. The outing limit uses
+    # the outs he recorded in relief. Eligibility counts the appearance
+    # even when those outs are zero.
     relief_outs = innings_to_outs(pitch.get("relief_minusip"))
 
     start_limit = game_limit_outs(
@@ -217,15 +312,22 @@ def caps_from_stats(hit, pitch, *, card_season=None, relief_rule=None):
         )
 
     # While the starter relief rule is on for this card season, no relief
-    # innings means he may only start. Otherwise a starter with no relief
-    # appearances has no innings cap and may still relieve. A starter who did
-    # both is capped at his combined innings, and at the reliever table while
-    # confined to relief before any start. A pitcher who did not start keeps
-    # the reliever table.
+    # appearance in the qualifying window means he may only start. A caller
+    # that has the player passes relieved from that window; a lone line counts
+    # a relief appearance on that line, including one with no outs. Otherwise
+    # a starter with no relief appearances has no innings cap and may still
+    # relieve. A starter who did both is capped at his combined innings, and
+    # at the reliever table while confined to relief before any start. A
+    # pitcher who did not start keeps the reliever table.
     confined_cap = None
     if relief_rule is None:
         relief_rule = card_season is not None and _relief_rule_on(card_season)
-    no_relief = relief_outs == 0 if relief_rule else not relief_appearances
+    if relief_rule:
+        if relieved is None:
+            relieved = _relief_appearance(pitch)
+        no_relief = not relieved
+    else:
+        no_relief = not relief_appearances
     if starts and no_relief:
         innings_cap = None
     elif starts:
@@ -428,7 +530,18 @@ class LedgerReads:
                 for c in models.UsageCounter.objects.filter(player__in=list(batch), season=self.season)
             }
             missing = [p for pid, p in batch.items() if pid not in found]
-            stats = card_stats_by_player(missing, self.season) if missing else {}
+            rule_on = self.starter_relief_rule()
+            relieved = {}
+            if missing and rule_on:
+                # The window read also carries the card season's line.
+                grouped = _window_rows(missing, self.season - 1)
+                stats = {}
+                for missing_player in missing:
+                    rows = grouped.get(missing_player.id, [])
+                    stats[missing_player.id] = _card_line(rows, self.season - 1)
+                    relieved[missing_player.id] = _relieved(rows)
+            else:
+                stats = card_stats_by_player(missing, self.season) if missing else {}
             for pid, p in batch.items():
                 counter = found.get(pid)
                 if counter is None:
@@ -438,7 +551,8 @@ class LedgerReads:
                         **caps_from_stats(
                             *stats[pid],
                             card_season=self.season - 1,
-                            relief_rule=self.starter_relief_rule(),
+                            relief_rule=rule_on,
+                            relieved=relieved.get(pid) if rule_on else None,
                         ),
                     )
                 else:
@@ -620,13 +734,10 @@ def _pitcher_check(
         if starter_relief_rule is None:
             starter_relief_rule = _relief_rule_on(counter.season - 1)
         if starter_relief_rule and _started_without_relief(counter):
-            from ulmg import league
-
-            _, year = league.starter_relief()
             problems.append(
                 (
                     STARTS_ONLY,
-                    f"{name} did not pitch in relief in {year}, so he can only start.",
+                    f"{name} has not pitched in relief in the last {QUALIFYING_YEARS} years, so he can only start.",
                 )
             )
         rest = reliever_rest_problem(counter.player, game, series_appearances)

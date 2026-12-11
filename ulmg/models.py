@@ -150,14 +150,17 @@ class LeagueSettings(BaseModel):
     relief_eligibility_season = models.PositiveIntegerField(
         default=2026,
         verbose_name="Relief eligibility season",
-        help_text="MLB season whose starts and relief innings decide whether a starter may relieve.",
+        help_text=(
+            "The card season the starter relief rule applies to. "
+            "The rule reads the three MLB seasons ending then, the same window as position qualification."
+        ),
     )
     starter_relief_rule = models.BooleanField(
         default=True,
         verbose_name="Starter relief rule",
         help_text=(
-            "On, a starter with no relief innings in that season can only start. "
-            "Off, any starter may relieve under the usual innings rules."
+            "On, a starter with no relief appearance in those three seasons can only start "
+            "and is left out of the bullpen. Off, any starter may relieve under the usual innings rules."
         ),
     )
 

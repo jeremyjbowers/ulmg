@@ -1029,7 +1029,8 @@ class BullpenSaveTestCase(PlanTestCase):
 class PlanSaveQueryCountTestCase(PlanTestCase):
     # Auto-fill shares one read of the usage ledger across the half's days instead of reading
     # each candidate's counter and starts again for every day: 437 queries to file this plan before, 195 after.
-    SAVE_QUERY_LIMIT = 210
+    # The bullpen check reads the starter relief setting and the qualifying window: 215 to file this plan.
+    SAVE_QUERY_LIMIT = 230
 
     def test_filing_a_plan_stays_within_its_query_budget(self):
         with CaptureQueriesContext(connection) as queries:
