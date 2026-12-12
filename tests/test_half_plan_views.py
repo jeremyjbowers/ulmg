@@ -1150,7 +1150,8 @@ class EditPlanTestCase(PlanViewsTestCase):
     def test_a_pitcher_who_never_started_shows_as_a_reliever(self):
         client = self.as_user(self.owner)
         body = client.get(ROTATION_URL).content.decode()
-        reliever = articles(body, self.roster.relievers[0].id)[0]
+        pen = client.get(BULLPEN_URL).content.decode()
+        reliever = articles(stack_html(pen), self.roster.relievers[0].id)[0]
         starter = articles(body, self.roster.starters[0].id)[0]
         swingman = articles(body, self.roster.swingman.id)[0]
         self.assertIn('data-designation="bullpen"', reliever)

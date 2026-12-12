@@ -7,7 +7,7 @@ from django.test import Client, TestCase, override_settings
 
 from tests.plan_fixtures import CARD_SEASON, SEASON, Roster, create_pitcher, create_season
 from tests.schedule_fixtures import create_league_teams
-from tests.test_half_plan_views import articles, create_owner, stack_html
+from tests.test_half_plan_views import articles, create_owner, slot_html, stack_html
 from ulmg import league, models, plans, usage
 
 
@@ -152,7 +152,7 @@ class RoleBadgePagesTestCase(TestCase):
         schedule = self.client.get(SCHEDULE_URL).content.decode()
 
         self.assert_badge(self.cards(rotation, starter)[0], "s", starter.name)
-        self.assert_badge(self.cards(rotation, self.roster.relievers[0])[0], "r", self.roster.relievers[0].name)
+        self.assertNotIn(f'data-player="{self.roster.relievers[0].id}"', stack_html(rotation))
         self.assert_badge(self.cards(rotation, self.roster.swingman)[0], "sr", self.roster.swingman.name)
         self.assert_badge(self.cards(rotation, mirp)[0], "sr", mirp.name)
         self.assert_badge(self.cards(rotation, spare)[0], "s", spare.name)
@@ -170,13 +170,39 @@ class RoleBadgePagesTestCase(TestCase):
         grid = schedule.split(f'id="day-{day}"', 1)[1].split('id="day-', 1)[0]
         self.assert_badge(self.cards(grid, starter)[0], "s", starter.name)
 
+    def test_a_reliever_is_absent_from_the_rotation_picker(self):
+        plan = self.roster.file()
+        mirp = self.roster.starters[0]
+        starter = self.roster.starters[1]
+        plan.starter_mirp = mirp
+        plan.save(update_fields=["starter_mirp"])
+        reliever = self.roster.relievers[0]
+        swingman = self.roster.swingman
+
+        page = self.client.get(ROTATION_URL).content.decode()
+        picker = stack_html(page)
+
+        self.assertNotIn(f'data-player="{reliever.id}"', picker)
+        self.assert_badge(self.cards(picker, starter)[0], "s", starter.name)
+        self.assert_badge(self.cards(picker, swingman)[0], "sr", swingman.name)
+        self.assert_badge(self.cards(picker, mirp)[0], "sr", mirp.name)
+
+        pen = stack_html(self.client.get(BULLPEN_URL).content.decode())
+        self.assertIn(f'data-player="{reliever.id}"', pen)
+
+        plan.rotation = [reliever.id, *plan.rotation]
+        plan.save(update_fields=["rotation"])
+        filed = self.client.get(ROTATION_URL).content.decode()
+        self.assertNotIn(f'data-player="{reliever.id}"', stack_html(filed))
+        self.assertIn(f'data-player="{reliever.id}"', slot_html(filed, 1))
+
     def test_with_the_rule_off_the_rotation_has_no_s(self):
         enable_rule(on=False)
         self.roster.file()
         body = self.client.get(ROTATION_URL).content.decode()
         starter = self.roster.starters[0]
         self.assert_badge(self.cards(body, starter)[0], "sr", starter.name)
-        self.assert_badge(self.cards(body, self.roster.relievers[0])[0], "r", self.roster.relievers[0].name)
+        self.assertNotIn(f'data-player="{self.roster.relievers[0].id}"', stack_html(body))
         self.assertIsNone(role_mark_exact_s(body))
 
 
