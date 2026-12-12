@@ -643,6 +643,30 @@ fn spend(game: &mut Game, side: Side) {
 }
 
 #[test]
+fn a_held_steal_does_not_count_as_a_batter_past_the_line() {
+    let mut game = game(false);
+    for batter in &mut game.away.lineup {
+        batter.rates = two_hundred();
+    }
+    let starter = game.home.pitcher_slot.clone().unwrap();
+    spend(&mut game, Side::Home);
+    let mut held = baseball_engine::harness::pitches_only(0);
+    held.outcome = PlateOutcome::HeldSteal;
+    held.batter_completed = false;
+    held.pitches.clear();
+    held.held_for_second_steal = true;
+    game.apply_plate_appearance(held).unwrap();
+    assert_eq!(game.home.fatigue[&starter].batters_past_warning, 0);
+    let next = game
+        .plate_appearance_input(baseball_engine::PrePaCalls::default())
+        .unwrap();
+    assert!(
+        (next.rates.single - 0.30).abs() < 1e-9,
+        "the at-bat after a stolen second is still the first batter past the line"
+    );
+}
+
+#[test]
 fn a_pitcher_left_in_past_the_line_boosts_the_next_two_batters_and_stays() {
     let mut game = game(false);
     let reliever = game.home.available[0].clone();

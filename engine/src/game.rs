@@ -425,7 +425,8 @@ impl Game {
             state.pitches += pitches;
             state.outs_recorded += u32::from(result.change.outs_added);
             state.runs_allowed += u32::from(result.change.runs_scored);
-            if already_spent {
+            // A stolen second that is waiting on third has not faced a batter. The continuation is that same plate appearance.
+            if already_spent && !result.held_for_second_steal {
                 state.batters_past_warning = state.batters_past_warning.saturating_add(1);
             }
         }
