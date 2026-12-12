@@ -5,9 +5,20 @@ from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 
-from ulmg import models, plans, schedule, utils
+from ulmg import models, plans, schedule, usage, utils
 from ulmg.season_paths import bounce, season_url
 from ulmg.views.plan import _annotate_start_usage, _built_cards, _int_or_none
+
+
+def _with_role(card, roles):
+    """A copy of the card wearing this half's badge. The stack and a game can differ."""
+    if card is None:
+        return None
+    shown = dict(card)
+    role = roles.get(card["player"].id) if roles else None
+    if role:
+        shown["role"] = role
+    return shown
 
 
 def _team_result(game, is_home):
@@ -255,8 +266,28 @@ def team_schedule(request, abbreviation, season=None):
     if pitcher_cards:
         on_grid = {row["game"].day for row in rows if row["editable"]}
         _annotate_start_usage(pitcher_cards, team, season, on_grid)
+        halves = plans.visible_halves()
+        badges = usage.role_badges(
+            [card["player"] for card in pitcher_cards.values()],
+            season - 1,
+            season=season,
+            halves=halves,
+        )
+        stack_half = plans.current_half()
+        if stack_half not in badges:
+            stack_half = halves[0]
+        for row in rows:
+            card = row["starter_card"]
+            if card:
+                row["starter_card"] = _with_role(card, badges[row["game"].series.slot.half])
+        context["pitcher_cards"] = [
+            _with_role(pitcher_cards[player.id], badges[stack_half])
+            for player in starters
+            if player.id in pitcher_cards
+        ]
+    else:
+        context["pitcher_cards"] = []
     context["rows"] = rows
-    context["pitcher_cards"] = [pitcher_cards[player.id] for player in starters if player.id in pitcher_cards]
     context["rotation_url"] = season_url(
         "teams",
         team.abbreviation.lower(),

@@ -4,7 +4,7 @@
     <div class="flex items-baseline gap-1">
         <div class="min-w-0 flex-1">
             <span class="font-bold">
-                <a href="/players/{{ card.player.id }}/" class="underline" draggable="false">{{ card.player.name }}</a>
+                <a href="/players/{{ card.player.id }}/" class="underline" draggable="false">{{ card.player.name }}</a>{% if card.role %}<span class="role-badge ml-1 inline-block align-baseline border border-gray-800 bg-gray-800 px-1 text-white leading-none" title="{% if card.role == 'sr' %}Can start and relieve{% elif card.role == 's' %}Starter only{% else %}Reliever{% endif %}">{{ card.role }}</span>{% endif %}
                 {% if card.kind == "p" and card.player.throws %}({{ card.player.throws }}){% endif %}
                 {% if card.kind == "h" and card.player.bats %}{{ card.player.bats }}{% endif %}
             </span>
