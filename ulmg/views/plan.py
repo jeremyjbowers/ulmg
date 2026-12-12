@@ -295,7 +295,7 @@ def _annotate_start_usage(cards, team, season, on_grid=(), lock_spent=True):
         card["can_schedule"] = row["remaining"] > 0 if lock_spent else True
 
 
-def _built_cards(players, season, kind):
+def _built_cards(players, season, kind, *, half=None, extra_mirp_id=None):
     stats, cards = decision_cards.load(players, season)
     flags = _designation_flags(players, season) if kind == "p" else {}
     relieved = None
@@ -317,15 +317,26 @@ def _built_cards(players, season, kind):
             )
         else:
             built[player.id] = decision_cards.hitter_card(player, hit, card)
+    if kind == "p" and half is not None:
+        roles = usage.role_badges(
+            players,
+            season - 1,
+            season=season,
+            halves=(half,),
+            extra_mirp_id=extra_mirp_id,
+            extra_half=half,
+        )[half]
+        for player_id, role in roles.items():
+            built[player_id]["role"] = role
     return built
 
 
-def _with_missing(cards, ids, season, kind):
+def _with_missing(cards, ids, season, kind, *, half=None, extra_mirp_id=None):
     missing = [player_id for player_id in ids if player_id and player_id not in cards]
     if not missing:
         return cards
     extra = list(models.Player.objects.filter(id__in=missing))
-    return {**cards, **_built_cards(extra, season, kind)}
+    return {**cards, **_built_cards(extra, season, kind, half=half, extra_mirp_id=extra_mirp_id)}
 
 
 def _slots(rows, cards, season, kind):
@@ -346,12 +357,12 @@ def _slots(rows, cards, season, kind):
     return slots
 
 
-def _padded_slots(ids, cards, season, count, kind="p"):
+def _padded_slots(ids, cards, season, count, kind="p", *, half=None, extra_mirp_id=None):
     """Slots for an ordered list: at least count of them, and one for every player already named."""
     ids = [player_id for player_id in ids if player_id]
     width = max(count, len(ids))
     ids = ids + [None] * (width - len(ids))
-    cards = _with_missing(cards, ids, season, kind)
+    cards = _with_missing(cards, ids, season, kind, half=half, extra_mirp_id=extra_mirp_id)
     return [{"player_id": player_id or "", "card": cards.get(player_id)} for player_id in ids]
 
 
@@ -389,8 +400,8 @@ def _annotate_hooks(slots, hooks, key_for):
     return slots
 
 
-def _rotation_slots(ids, cards, season, hooks=None):
-    slots = _padded_slots(list(ids)[:ROTATION_SLOTS], cards, season, ROTATION_SLOTS)
+def _rotation_slots(ids, cards, season, hooks=None, *, half=None):
+    slots = _padded_slots(list(ids)[:ROTATION_SLOTS], cards, season, ROTATION_SLOTS, half=half)
     return _annotate_hooks(slots, hooks, lambda index: index)
 
 
@@ -841,14 +852,14 @@ def team_plan_rotation(request, abbreviation, half, season=None):
 
     context = _common(request, team, half, season)
     roster = _roster(team, season, half)
-    cards = _built_cards(roster["pitchers"], season, "p")
+    cards = _built_cards(roster["pitchers"], season, "p", half=half)
     # The rotation is an order, not a place to add starts, so a spent arm stays draggable.
     _annotate_start_usage(cards, team, season, lock_spent=False)
     context.update(
         {
             "errors": errors,
             "pitcher_cards": list(cards.values()),
-            "rotation_slots": _rotation_slots(ids, cards, season, hooks),
+            "rotation_slots": _rotation_slots(ids, cards, season, hooks, half=half),
             "starter_hooks": _pitcher_hook_choices(),
             "schedule_url": _schedule_url(team, season),
             "playing_time": _playing_time(team, season, "rotation", spot_errors),
@@ -883,7 +894,7 @@ def _bullpen_context(
         if starter_mirp_id:
             blocked.discard(starter_mirp_id)
     available = [player for player in roster["pitchers"] if player.id not in taken and player.id not in blocked]
-    cards = _built_cards(available, season, "p")
+    cards = _built_cards(available, season, "p", half=half, extra_mirp_id=starter_mirp_id)
     labels = dict(models.HalfPlan.BULLPEN_LOGIC_CHOICES)
     logic = state["bullpen_logic"] or models.HalfPlan.TRADITIONAL_PEN
     if state.get("adv_values"):
@@ -902,7 +913,9 @@ def _bullpen_context(
                     "label": label,
                     "note": note,
                     "slots": _annotate_hooks(
-                        _padded_slots(state[name], cards, season, count),
+                        _padded_slots(
+                            state[name], cards, season, count, half=half, extra_mirp_id=starter_mirp_id
+                        ),
                         hooks,
                         lambda index, group=name: f"{group}_{index}",
                     ),

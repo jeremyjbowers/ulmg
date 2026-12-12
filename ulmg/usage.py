@@ -284,6 +284,41 @@ def starts_only_ids(players, card_season):
     return pure_starter_ids(players, card_season)
 
 
+def role_badges(players, card_season, *, season, halves, extra_mirp_id=None, extra_half=None):
+    """
+    half → {player id: s, r, or sr}.
+
+    s may only start. r did not start. sr started and may also relieve.
+    The block is the one the bullpen uses: starts_only_ids, except that
+    half's starter MIRP. extra_mirp_id is a MIRP the bullpen page is
+    showing before the save, and it counts only for extra_half.
+    With the rule off, or for another card year, no one is s.
+    """
+    players = [player for player in players if getattr(player, "id", None)]
+    blocked = starts_only_ids(players, card_season)
+    grouped = _window_rows(players, card_season)
+    starts = {
+        player.id: _count(_card_pitch(grouped.get(player.id, []), card_season), "gs")
+        for player in players
+    }
+    badges = {}
+    for half in halves:
+        excused = set(starter_mirp_ids(season, half)) if blocked else set()
+        if blocked and extra_mirp_id and half == extra_half:
+            excused.add(extra_mirp_id)
+        held = blocked - excused
+        half_badges = {}
+        for player in players:
+            if starts[player.id] <= 0:
+                half_badges[player.id] = "r"
+            elif player.id in held:
+                half_badges[player.id] = "s"
+            else:
+                half_badges[player.id] = "sr"
+        badges[half] = half_badges
+    return badges
+
+
 def starter_mirp_ids(season, half):
     """Player ids named as a half's starter MIRP, on any team's saved plan."""
     if not season or half is None:
