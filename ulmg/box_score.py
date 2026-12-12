@@ -12,7 +12,7 @@ SIDES = (AWAY, HOME)
 
 HITS = {"single", "double", "triple", "home_run", "bunt_single"}
 WALKS = {"walk", "intentional_walk"}
-NOT_AT_BATS = {"walk", "hit_by_pitch", "intentional_walk", "bunt_sacrifice", "sacrifice_fly", "caught_stealing"}
+NOT_AT_BATS = {"walk", "hit_by_pitch", "intentional_walk", "bunt_sacrifice", "sacrifice_fly", "caught_stealing", "picked_off"}
 BATTER_OUTS = {
     "strikeout",
     "bip_out",
@@ -503,6 +503,14 @@ def box_score(log, events=None, *, season=None):
         change = result["change"]
         completed = result["batter_completed"]
         index = len(appearances)
+        if result.get("held_for_second_steal"):
+            # The steal of second counts. The plate appearance is the continuation, so the decision indexes do not move.
+            for running in result["baserunning"]:
+                kind, runner, body = _runner(running)
+                if kind == "StolenBase":
+                    batting[bats][runner].sb += 1
+                    _mark("SB", batting[bats][runner].player, f"{_base_word(body)} base off {pitcher.player.name}")
+            continue
 
         key = (before["inning"], before["half"])
         if key != half:

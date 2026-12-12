@@ -133,6 +133,29 @@ class RunnerRatingsTestCase(SimpleTestCase):
         stats = processed(FG_HITTER_ROW, **{"1B": 0, "BB": 0, "HBP": 0})
         self.assertIsNone(cards.steal_attempt_rate(stats))
 
+    def test_the_selective_attempt_rate_is_11_percent_and_the_default_is_higher(self):
+        self.assertEqual(cards.SELECTIVE_STEAL_ATTEMPT_RATE, 0.11)
+        self.assertEqual(cards.DEFAULT_SEASON_STEAL_ATTEMPT_RATE, 0.25)
+        self.assertGreater(cards.DEFAULT_SEASON_STEAL_ATTEMPT_RATE, cards.SELECTIVE_STEAL_ATTEMPT_RATE)
+
+    def test_a_season_with_no_times_on_first_uses_the_default_attempt_rate(self):
+        self.assertEqual(cards.season_attempt_rate([]), cards.DEFAULT_SEASON_STEAL_ATTEMPT_RATE)
+        self.assertEqual(cards.season_attempt_rate([{"sb": 4, "cs": 1}]), cards.DEFAULT_SEASON_STEAL_ATTEMPT_RATE)
+
+    def test_a_season_attempt_rate_is_attempts_per_time_reaching_first(self):
+        rows = [{"sb": 11, "cs": 0, "1b": 80, "bb": 20}, {"sb": 4, "cs": 1, "1b": 0, "bb": 0, "hbp": 0}]
+        self.assertAlmostEqual(cards.season_attempt_rate(rows), 16 / 100)
+
+    def test_catcher_cs_rate_shrinks_a_small_sample_toward_the_league(self):
+        league = cards.LEAGUE_CATCHER_CS_RATE
+        self.assertAlmostEqual(cards.catcher_cs_rate({"C": {"sb": 10, "cs": 40}}), (40 + 10 * league) / 60)
+
+    def test_catcher_cs_rate_without_throwing_numbers_is_none(self):
+        self.assertIsNone(cards.catcher_cs_rate(None))
+        self.assertIsNone(cards.catcher_cs_rate({}))
+        self.assertIsNone(cards.catcher_cs_rate({"C": {"inn": 900}}))
+        self.assertIsNone(cards.catcher_cs_rate({"SS": {"sb": 5, "cs": 5}}))
+
     def test_speed_is_fangraphs_spd_without_a_sprint_speed(self):
         self.assertEqual(cards.speed(self.stats), 6.2)
 

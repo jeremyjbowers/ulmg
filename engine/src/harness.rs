@@ -140,6 +140,7 @@ pub fn holding_out(bases: &Bases) -> crate::model::PaResult {
         },
         call_note: None,
         dice: None,
+        held_for_second_steal: false,
     }
 }
 
@@ -174,6 +175,7 @@ pub fn solo_home_run() -> crate::model::PaResult {
         },
         call_note: None,
         dice: None,
+        held_for_second_steal: false,
     }
 }
 
@@ -210,5 +212,6 @@ pub fn pitches_only(count: usize) -> crate::model::PaResult {
         },
         call_note: None,
         dice: None,
+        held_for_second_steal: false,
     }
 }

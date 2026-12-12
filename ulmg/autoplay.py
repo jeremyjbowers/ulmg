@@ -144,8 +144,13 @@ def autoplay_game(game, user, expected=None, seeds=engine_client.new_seed):
             if need is not None:
                 # settle() leaves a need open only for a person's seat, and autoplay holds none.
                 raise sim_game.GameRefused(need.reason)
-            call = sim_game.computer_steal(play, sim_game.batting_side(play.state))
-            sim_game.play_plate_appearance(play, call, computer=True)
+            batting = sim_game.batting_side(play.state)
+            if sim_game.pending_second_steal(play) is not None:
+                sent = sim_game.computer_second_steal(play, batting)
+                sim_game.play_plate_appearance(play, "steal" if sent else None, computer=True)
+            else:
+                call = sim_game.computer_steal(play, batting)
+                sim_game.play_plate_appearance(play, call, computer=True)
             played += 1
             sim_game.settle(play)
         play.save_state()

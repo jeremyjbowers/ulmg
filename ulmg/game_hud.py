@@ -423,6 +423,8 @@ def controls(play, user, need, can_step, teams):
         blocked = need.reason
     elif sim_game.lineup_pending(fold, user):
         blocked = sim_game.PROCEED
+    elif sim_game.pending_second_steal(play) is not None:
+        blocked = sim_game.SECOND_STEAL_WHY if fold.holds(user, batting) else sim_game.SECOND_STEAL_THEIRS
 
     def button(label, key=None, call=None, tab=None, ok=True, live=False):
         return {"label": label, "key": key, "call": call, "tab": tab, "enabled": ok, "live": live and ok}
@@ -536,6 +538,30 @@ def confirmation(play, user, call):
     if call == "intentional_walk":
         return _confirm(call, f"Walk {batter.name} intentionally?", "Walk him")
     return _confirm(call, f"Pitch around {batter.name}?", "Pitch around")
+
+
+def second_steal_prompt(play, user):
+    """The one question after a stolen second: send him to third, or hold him. The rate is the raw card."""
+    from ulmg import sim_game
+
+    if sim_game.pending_second_steal(play) is None:
+        return None
+    state, fold = play.state, play.fold
+    if not fold.holds(user, sim_game.batting_side(state)):
+        return None
+    runner_id = state["bases"].get("second")
+    if not runner_id:
+        return None
+    player = play.player(runner_id)
+    rate = _steal_pct(play, player)
+    return {
+        "call": sim_game.STEAL_THIRD,
+        "label": "Steal",
+        "text": f"{player.name} stole second. He steals third {rate} of the time. Send him?",
+        "yes": "Send him",
+        "no": sim_game.HOLD_RUNNER,
+        "no_label": "Hold him",
+    }
 
 
 def _confirm(call, text, yes):

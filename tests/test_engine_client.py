@@ -255,19 +255,26 @@ class EngineClientTestCase(SimpleTestCase):
     def test_a_step_carries_runner_ratings(self):
         state, runner = self.runner_on_first()
         outcomes = [
-            (1.0, {"StolenBase": {"runner": runner, "to": "Second"}}),
-            (0.0, {"CaughtStealing": {"runner": runner, "at": "Second"}}),
+            (1.0, "StolenBase", {"runner": runner, "to": "Second"}),
+            (0.0, "CaughtStealing", {"runner": runner, "at": "Second"}),
         ]
-        for steal_success, event in outcomes:
+        for steal_success, kind, body in outcomes:
             with self.subTest(steal_success=steal_success):
-                stepped = engine_client.step(
-                    state,
-                    seed=5,
-                    call="steal",
-                    runners={"first": {"id": runner, "steal_success": steal_success, "spd": 7.5}},
-                    league_spd=4.5,
-                )
-                self.assertIn(event, stepped["result"]["baserunning"])
+                found = None
+                for seed in range(40):
+                    stepped = engine_client.step(
+                        state,
+                        seed=seed,
+                        call="steal",
+                        runners={"first": {"id": runner, "steal_success": steal_success, "spd": 7.5}},
+                        league_spd=4.5,
+                    )
+                    events = stepped["result"]["baserunning"]
+                    if {kind: body} in events:
+                        found = events
+                        break
+                    self.assertTrue(any("PickedOff" in event for event in events))
+                self.assertIsNotNone(found)
 
     def test_a_step_without_runner_ratings_sends_none(self):
         state, _ = self.runner_on_first()

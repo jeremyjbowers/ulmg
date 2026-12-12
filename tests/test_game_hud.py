@@ -4,11 +4,12 @@
 import json
 import re
 
+from django.contrib.auth.models import Group
 from django.db import transaction
 from django.test import TestCase
 
 from tests import game_fixtures as gf
-from ulmg import cards, dice_card, engine_client, game_field, game_hud, models, sim_game
+from ulmg import cards, dice_card, engine_client, game_field, game_hud, models, sim_game, utils
 
 Event = models.GameEvent
 AWAY, HOME = sim_game.AWAY, sim_game.HOME
@@ -717,33 +718,203 @@ class CallTextTest(GameHudTestCase):
     def _book(self, html):
         return self.section(html, 'class="game-play-by-play', "</ol>")
 
-    def test_a_steal_and_a_single_names_the_stolen_base(self):
+    def _season_attempts(self, stolen, chances):
+        models.PlayerStatSeason.objects.create(
+            player=self.road.hitters[-1],
+            season=gf.SEASON,
+            classification=models.PlayerStatSeason.ULMG,
+            hit_stats={"sb": stolen, "cs": 0, "1b": chances, "bb": 0, "hbp": 0},
+        )
+
+    def _until(self, call, predicate):
+        """Replay one plate appearance across seeds until predicate(event) holds. A pickoff is skipped."""
+        log = self.log()
+        for seed in range(80):
+            mark = transaction.savepoint()
+            sim_game.step(
+                gf.refresh(log),
+                self.tester,
+                sim_game.Play(gf.refresh(log)).sequence,
+                call=call,
+                seeds=lambda s=seed: s,
+            )
+            event = gf.events(gf.refresh(log), Event.PLATE_APPEARANCE)[-1]
+            if predicate(event):
+                return event
+            transaction.savepoint_rollback(mark)
+        self.fail(f"{call} never produced the plate appearance this test needs")
+
+    def test_a_successful_steal_of_second_waits_and_the_card_rate_is_unchanged(self):
         runner = self.road.hitters[0]
         batter = self.road.hitters[1]
         models.Card.objects.filter(player=runner).update(steal_success=1.0)
+        # Well above 11%. The draw is haircut; the question still quotes the card.
+        self._season_attempts(40, 100)
+        self._open_and_single()
+        gf.set_rates([batter], gf.STRIKEOUT_RATES)
+        self._until("steal", lambda event: event.payload["result"].get("held_for_second_steal"))
+        html = self.page()
+        dialog = self.section(html, 'class="hud-confirm"', "</form>")
+        self.assertIn(f"{runner.name} stole second. He steals third 100% of the time. Send him?", dialog)
+        self.assertIn('name="call" value="steal_third"', dialog)
+        self.assertIn('name="call" value="hold"', dialog)
+        self.assertIn(">Send him<", dialog)
+        self.assertIn(">Hold him<", dialog)
+        self.assertNotIn("Never mind", dialog)
+        self.assertIn('id="hud-play" disabled', html)
+        self.assertIn(sim_game.SECOND_STEAL_WHY, html)
+        self.assertEqual(self.last_play(html)["banner"], "STOLEN BASE")
+        self.assertIn(f"{runner.name} stole second.", self._play(html))
+        self.assertNotIn("struck out", self._play(html))
+        self.assertIn('data-base="second"', html)
+        self.assertNotIn('data-base="first"', html)
+        self.assertNotIn('data-base="third"', html)
+        play = sim_game.Play(self.log())
+        self.assertEqual(play.state["bases"]["second"], str(runner.id))
+        self.assertEqual(play.state[AWAY]["batter_index"], 1)
+        held = gf.events(self.log(), Event.PLATE_APPEARANCE)[-1]
+        self.assertAlmostEqual(held.payload["inputs"]["steal_attempt_rate"], 0.40)
+        self.assertTrue(held.payload["inputs"]["hold_second_steal"])
+
+    def test_declining_third_leaves_him_on_second_and_the_at_bat_continues(self):
+        runner = self.road.hitters[0]
+        batter = self.road.hitters[1]
+        models.Card.objects.filter(player=runner).update(steal_success=1.0)
+        self._season_attempts(11, 100)
+        self._open_and_single()
+        gf.set_rates([batter], gf.STRIKEOUT_RATES)
+        self._until("steal", lambda event: event.payload["result"].get("held_for_second_steal"))
+        html = self.post("step", expected=self.expected(), call="hold").content.decode()
+        self.assertIn(f"{self.road.team.abbreviation} holds him at second.", self._book(html))
+        self.assertIn(f"{batter.name} struck out.", self._play(html))
+        self.assertNotIn("He steals third", html)
+        self.assertNotIn("stole third", self._book(html))
+        state = sim_game.Play(self.log()).state
+        self.assertEqual(state["bases"]["second"], str(runner.id))
+        self.assertIsNone(state["bases"].get("third"))
+        self.assertEqual(state["outs"], 1)
+
+    def test_sending_him_names_the_stolen_base_before_the_single(self):
+        runner = self.road.hitters[0]
+        batter = self.road.hitters[1]
+        models.Card.objects.filter(player=runner).update(steal_success=1.0)
+        self._season_attempts(11, 100)
         self._open_and_single()
         gf.set_rates([batter], SINGLE)
-        html = self.post("step", expected=self.expected(), call="steal").content.decode()
-        text = self._play(html)
+        self._until("steal", lambda event: event.payload["result"].get("held_for_second_steal"))
+        html = self.post("step", expected=self.expected(), call="steal_third").content.decode()
+        book = self._book(html)
         stole = f"{runner.name} stole second."
         singled = f"{batter.name} singled."
-        self.assertIn(stole, text)
-        self.assertIn(singled, text)
-        self.assertLess(text.find(stole), text.find(singled))
-        self.assertIn(stole, self._book(html))
+        self.assertIn(stole, book)
+        self.assertIn(singled, book)
+        texts = [event.text for event in gf.events(self.log(), Event.PLATE_APPEARANCE)]
+        self.assertLess(
+            next(i for i, text in enumerate(texts) if stole in text),
+            next(i for i, text in enumerate(texts) if singled in text),
+        )
+        self.assertIn(f"{self.road.team.abbreviation} sends him to third.", book)
+        self.assertNotIn("He steals third", html)
 
-    def test_a_caught_stealing_names_the_runner(self):
+    def test_a_caught_stealing_does_not_offer_third(self):
         runner = self.road.hitters[0]
         batter = self.road.hitters[1]
         models.Card.objects.filter(player=runner).update(steal_success=0.0)
         self._open_and_single()
         gf.set_rates([batter], gf.STRIKEOUT_RATES)
-        html = self.post("step", expected=self.expected(), call="steal").content.decode()
+        self._until("steal", lambda event: "was caught stealing" in event.text)
+        html = self.page()
         text = self._play(html)
         self.assertIn(f"{runner.name} was caught stealing.", text)
         self.assertIn(f"{batter.name} struck out.", text)
         self.assertNotIn(f"{batter.name} was caught stealing", text)
         self.assertIn(f"{runner.name} was caught stealing.", self._book(html))
+        self.assertNotIn("He steals third", html)
+        self.assertNotIn('class="hud-confirm"', html)
+
+    def test_play_does_not_answer_the_second_steal(self):
+        runner = self.road.hitters[0]
+        models.Card.objects.filter(player=runner).update(steal_success=1.0)
+        self._season_attempts(11, 100)
+        self._open_and_single()
+        self._until("steal", lambda event: event.payload["result"].get("held_for_second_steal"))
+        html = self.post("step", expected=self.expected()).content.decode()
+        self.assertIn(sim_game.SECOND_STEAL_WHY, html)
+        self.assertEqual(sim_game.Play(self.log()).state["bases"]["second"], str(runner.id))
+        self.assertIn("He steals third", html)
+
+    def test_the_other_seat_cannot_send_him(self):
+        runner = self.road.hitters[0]
+        models.Card.objects.filter(player=runner).update(steal_success=1.0)
+        self._season_attempts(11, 100)
+        self.post("open", seats="away")
+        gf.set_rates([runner], SINGLE)
+        self.post("step", expected=self.expected())
+        fielder = Group.objects.get(name=utils.SIM_TESTERS_GROUP)
+        other = self.other_manager
+        other.groups.add(fielder)
+        self.post("take", user=other, side="home", expected=self.expected())
+        self._until("steal", lambda event: event.payload["result"].get("held_for_second_steal"))
+        html = self.post("step", user=other, expected=self.expected(), call="steal_third").content.decode()
+        self.assertIn("He stole second. That is the batting manager", html)
+        self.assertIn("He steals third", self.page())
+
+    def test_the_computer_resolves_third_without_a_prompt(self):
+        runner = self.road.hitters[0]
+        batter = self.road.hitters[1]
+        models.Card.objects.filter(player=runner).update(steal_success=1.0)
+        self._season_attempts(11, 100)
+        gf.set_rates([runner], SINGLE)
+        gf.set_rates([batter], SINGLE)
+        self.post("open", seats="home")
+        self.post("step", expected=self.expected())
+        log = self.log()
+        for seed in range(300):
+            mark = transaction.savepoint()
+            sim_game.step(
+                gf.refresh(log),
+                self.tester,
+                sim_game.Play(gf.refresh(log)).sequence,
+                seeds=lambda s=seed: s,
+            )
+            events = gf.events(gf.refresh(log), Event.PLATE_APPEARANCE)
+            if (
+                len(events) >= 2
+                and events[-2].payload["result"].get("held_for_second_steal")
+                and events[-1].payload["result"]["batter_completed"]
+            ):
+                break
+            transaction.savepoint_rollback(mark)
+        else:
+            self.fail("the computer should steal second and then finish the at-bat")
+        html = self.page()
+        self.assertNotIn("He steals third", html)
+        self.assertNotIn('class="hud-confirm"', html)
+        decision = gf.events(self.log(), Event.DECISION)[-1]
+        self.assertEqual(decision.payload["need"], "steal_third")
+        self.assertTrue(decision.computer)
+        self.assertIn(f"{batter.name} singled.", self._book(html))
+
+    def test_the_draw_uses_the_catcher_arm_and_the_season_attempt_rate(self):
+        catcher = models.PlayerStatSeason.objects.get(
+            player=self.home.catcher, season=gf.CARD_SEASON, classification="1-mlb"
+        )
+        catcher.fielding_stats = {"C": {"sb": 10, "cs": 40, "inn": 900}}
+        catcher.save(update_fields=["fielding_stats"])
+        self._season_attempts(40, 100)
+        self.post("open", seats="away,home")
+        self.post("step", expected=self.expected())
+        inputs = gf.events(self.log(), Event.PLATE_APPEARANCE)[-1].payload["inputs"]
+        self.assertAlmostEqual(inputs["catcher_cs"], cards.catcher_cs_rate(catcher.fielding_stats))
+        self.assertAlmostEqual(inputs["steal_attempt_rate"], 0.40)
+        self.assertTrue(inputs["hold_second_steal"])
+
+    def test_no_season_sample_uses_the_default_attempt_rate(self):
+        self.post("open", seats="away,home")
+        self.post("step", expected=self.expected())
+        inputs = gf.events(self.log(), Event.PLATE_APPEARANCE)[-1].payload["inputs"]
+        self.assertIsNone(inputs["catcher_cs"])
+        self.assertAlmostEqual(inputs["steal_attempt_rate"], cards.DEFAULT_SEASON_STEAL_ATTEMPT_RATE)
 
     def test_a_steal_with_the_bases_loaded_says_the_runner_held(self):
         self.post("open", seats="away,home")

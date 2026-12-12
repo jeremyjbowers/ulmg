@@ -93,7 +93,7 @@ fn stub_hitter_rated_300_lands_near_300() {
                 hits += 1.0;
                 at_bats += 1.0;
             }
-            PlateOutcome::CaughtStealing => {}
+            PlateOutcome::CaughtStealing | PlateOutcome::PickedOff | PlateOutcome::HeldSteal => {}
             _ => at_bats += 1.0,
         }
     }

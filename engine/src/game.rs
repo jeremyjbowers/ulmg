@@ -425,7 +425,8 @@ impl Game {
             state.pitches += pitches;
             state.outs_recorded += u32::from(result.change.outs_added);
             state.runs_allowed += u32::from(result.change.runs_scored);
-            if already_spent {
+            // A stolen second that is waiting on third has not faced a batter. The continuation is that same plate appearance.
+            if already_spent && !result.held_for_second_steal {
                 state.batters_past_warning = state.batters_past_warning.saturating_add(1);
             }
         }
@@ -446,16 +447,21 @@ impl Game {
         } else {
             format!("{} {action}. ", batter.name)
         };
-        self.log.push(LogEntry {
-            inning,
-            half,
-            text: format!(
+        let text = if result.held_for_second_steal {
+            format!("{} {}, 0-0: {}", half.name(), inning, before.trim())
+        } else {
+            format!(
                 "{} {}, {count}: {before}{batter_sentence}{after}{} pitch{}.",
                 half.name(),
                 inning,
                 pitches,
                 if pitches == 1 { "" } else { "es" }
-            ),
+            )
+        };
+        self.log.push(LogEntry {
+            inning,
+            half,
+            text,
         });
 
         if result.batter_completed {
@@ -915,6 +921,12 @@ impl Game {
                 BaserunningEvent::CaughtStealing { runner, .. } => {
                     before.push_str(&format!(
                         "{} was caught stealing. ",
+                        self.player_name(runner)
+                    ));
+                }
+                BaserunningEvent::PickedOff { runner, .. } => {
+                    before.push_str(&format!(
+                        "{} was picked off. ",
                         self.player_name(runner)
                     ));
                 }

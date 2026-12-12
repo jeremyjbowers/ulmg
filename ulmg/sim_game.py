@@ -33,8 +33,14 @@ CALL_LABELS = {
 # The engine's call for a plate appearance a human plays with no call.
 NO_CALL = "none"
 
-# Outcomes that are not at-bats. A caught stealing that ends a plate appearance has no batter.
-NOT_AT_BATS = {"walk", "hit_by_pitch", "intentional_walk", "bunt_sacrifice", "sacrifice_fly", "caught_stealing"}
+# Outcomes that are not at-bats. A caught stealing or a pickoff that ends a plate appearance has no batter.
+NOT_AT_BATS = {"walk", "hit_by_pitch", "intentional_walk", "bunt_sacrifice", "sacrifice_fly", "caught_stealing", "picked_off"}
+
+# The batting manager's answer after a successful steal of second, when third is open.
+STEAL_THIRD = "steal_third"
+HOLD_RUNNER = "hold"
+SECOND_STEAL_WHY = "He stole second. Send him to third, or hold him."
+SECOND_STEAL_THEIRS = "He stole second. That is the batting manager's call."
 
 # Pitcher cards have no defense yet (#160); the engine takes 0 at P.
 PITCHER_DEFENSE = {"rating": 0.0, "measured_at": "P"}
@@ -346,6 +352,9 @@ def apply_engine_event(state, event):
             runners=inputs["runners"],
             league_spd=inputs["league_spd"],
             manager=inputs.get("manager"),
+            catcher_cs=inputs.get("catcher_cs"),
+            steal_attempt_rate=inputs.get("steal_attempt_rate"),
+            hold_second_steal=bool(inputs.get("hold_second_steal")),
         )["state"]
     if event.kind == Event.PITCHING_CHANGE:
         return engine_client.bring_in_pitcher(state, payload["card"], event.seed)
@@ -382,6 +391,8 @@ class Fold:
         self.seats = {AWAY: None, HOME: None}
         self.sheet = None
         self.league_spd = None
+        # Steal attempts per time reaching first, frozen when the game opened.
+        self.steal_attempt_rate = None
         # The card season's platoon baselines, frozen when the game opened. Logs opened
         # before games froze them leave platoon_frozen False and the Play reads them instead.
         self.platoon = None
@@ -400,6 +411,8 @@ class Fold:
         if event.kind == Event.OPEN:
             self.sheet = event.payload["sheet"]
             self.league_spd = event.payload.get("league_spd")
+            if "steal_attempt_rate" in event.payload:
+                self.steal_attempt_rate = event.payload["steal_attempt_rate"]
             if "platoon" in event.payload:
                 self.platoon = event.payload["platoon"]
                 self.platoon_frozen = True
@@ -479,6 +492,7 @@ class Play:
         self._relief_plans = {}
         self._rotations = {}
         self._designated_relievers = {}
+        self._season_attempt_rate = None
 
     @property
     def sequence(self):
@@ -570,6 +584,13 @@ class Play:
 
     def sheet_side(self, side):
         return self.fold.sheet[SHEET_KEYS[side]]
+
+    def season_attempt_rate(self):
+        """This season's steal attempts per time reaching first, frozen when the game opened."""
+        if self._season_attempt_rate is None:
+            frozen = self.fold.steal_attempt_rate
+            self._season_attempt_rate = season_steal_attempt_rate(self.season) if frozen is None else frozen
+        return self._season_attempt_rate
 
     # Legality
 
@@ -1670,6 +1691,9 @@ def start_log(game, user, seats, seeds=engine_client.new_seed, autoplay=False, o
             "card_season": card_season,
             "league_spd": models.Card.league_spd(card_season),
             "platoon": models.LeaguePlatoonLine.baselines(card_season),
+            # Attempts per time reaching first in the 6-ulmg lines as the game opens.
+            # A game played in one sitting keeps that rate; 0.25 when nobody has reached first yet.
+            "steal_attempt_rate": season_steal_attempt_rate(play.season),
         },
         text=f"{game}: opened.",
     )
@@ -2116,6 +2140,53 @@ def rolled_for_this_stay(events, runner_id):
     return False
 
 
+def season_steal_attempt_rate(season):
+    """
+    Steal attempts per time reaching first in this season's 6-ulmg lines.
+    When those lines have no times reaching first, cards.DEFAULT_SEASON_STEAL_ATTEMPT_RATE (0.25).
+    """
+    rows = models.PlayerStatSeason.objects.filter(
+        season=season,
+        classification=models.PlayerStatSeason.ULMG,
+        is_career=False,
+    ).values_list("hit_stats", flat=True)
+    return cards.season_attempt_rate(rows)
+
+
+def catcher_throwing(play):
+    """The fielding catcher's shrunk caught-stealing rate, or None when his card-season line has no throwing numbers."""
+    fielding = fielding_side(play.state)
+    catcher_id = next(
+        (entry["id"] for entry in play.state[fielding]["lineup"] if entry.get("position") == CATCHER),
+        None,
+    )
+    if catcher_id is None:
+        return None
+    catcher = play.player(catcher_id)
+    play.card(catcher)
+    loaded, stats = cards.card_fielding(catcher, play.season - 1)
+    if not loaded:
+        stats = models.PlayerStatSeason.objects.filter(
+            player=catcher,
+            season=play.season - 1,
+            classification="1-mlb",
+            is_career=False,
+        ).values_list("fielding_stats", flat=True).first()
+    return cards.catcher_cs_rate(stats)
+
+
+def pending_second_steal(play):
+    """The plate appearance that stole second and is waiting on whether to try for third."""
+    for event in reversed(play.events):
+        if event.kind != Event.PLATE_APPEARANCE:
+            continue
+        result = event.payload.get("result") or {}
+        if result.get("held_for_second_steal"):
+            return event
+        return None
+    return None
+
+
 def computer_steal(play, side):
     """
     The computer's steal call for its batting side: with a runner on first,
@@ -2161,6 +2232,72 @@ def computer_steal(play, side):
     return "steal"
 
 
+def computer_second_steal(play, side):
+    """
+    After a stolen second, the computer sends him to third with the same club
+    rate as the first try. A fresh draw, not the once-per-stay roll.
+    Returns True when he is sent.
+    """
+    state = play.state
+    if not state["bases"].get("second") or state["bases"].get("third"):
+        return False
+    runner = play.player(state["bases"]["second"])
+    settings = computer_manager.manager_settings(play.sheet_side(side))
+    rate = settings["steal_attempt_rate"]
+    setting = settings["steal_rate"]
+    seed = play.seeds()
+    draw = random.Random(seed).random()
+    called = computer_manager.calls_steal(rate, draw)
+    label = side_label(play.game, side)
+    play.append(
+        Event.DECISION,
+        side=side,
+        computer=True,
+        seed=seed,
+        payload={
+            "need": "steal_third",
+            "runner": runner.id,
+            "rate": rate,
+            "setting": setting,
+            "draw": draw,
+            "called": called,
+        },
+        text=f"{label} computer: {runner.name}, on second with a {rate:.3f} steal attempt rate ({setting}), "
+        + ("is sent." if called else "holds."),
+    )
+    if not called:
+        return False
+    play.append(Event.CALL, side=side, computer=True, payload={"call": "steal"}, text=f"{label} calls steal.")
+    return True
+
+
+def answer_second_steal(play, user, call):
+    """The batting manager's send-or-hold. Returns the call the engine should play. Raises GameRefused otherwise."""
+    batting = batting_side(play.state)
+    if not play.fold.holds(user, batting):
+        raise GameRefused(SECOND_STEAL_THEIRS)
+    if call not in (STEAL_THIRD, HOLD_RUNNER):
+        raise GameRefused(SECOND_STEAL_WHY)
+    label = side_label(play.game, batting)
+    if call == STEAL_THIRD:
+        play.append(
+            Event.CALL,
+            side=batting,
+            user=user,
+            payload={"call": STEAL_THIRD},
+            text=f"{label} sends him to third.",
+        )
+        return "steal"
+    play.append(
+        Event.CALL,
+        side=batting,
+        user=user,
+        payload={"call": HOLD_RUNNER},
+        text=f"{label} holds him at second.",
+    )
+    return HOLD_RUNNER
+
+
 def plate_appearance_inputs(play, call):
     """The batter, pitcher and everything the engine's step is given for the next plate appearance."""
     state = play.state
@@ -2175,7 +2312,7 @@ def plate_appearance_inputs(play, call):
         hitter_rates = pitch_around(hitter_rates)
     if call in OFFENSE_CALLS or call == "intentional_walk":
         engine_call = call
-    elif play.fold.is_human(batting):
+    elif call == HOLD_RUNNER or play.fold.is_human(batting):
         engine_call = NO_CALL
     else:
         engine_call = None
@@ -2193,6 +2330,11 @@ def plate_appearance_inputs(play, call):
             AWAY: computer_manager.manager_settings(play.sheet_side(AWAY)),
             HOME: computer_manager.manager_settings(play.sheet_side(HOME)),
         },
+        # Stop after a stolen second so the manager can send him to third. The catcher's
+        # arm and this season's attempt rate move the success draw, not the printed card.
+        "hold_second_steal": True,
+        "catcher_cs": catcher_throwing(play),
+        "steal_attempt_rate": play.season_attempt_rate(),
     }
 
 
@@ -2214,6 +2356,12 @@ def step(log, user, expected, call=None, seeds=engine_client.new_seed):
             raise GameRefused(need.reason)
         if lineup_pending(play.fold, user):
             raise GameRefused(PROCEED)
+        if pending_second_steal(play) is not None:
+            engine_call = answer_second_steal(play, user, call)
+            play_plate_appearance(play, engine_call, user=user)
+            settle(play)
+            play.save_state()
+            return
         batting, fielding = batting_side(play.state), fielding_side(play.state)
         if call is not None:
             if call in OFFENSE_CALLS:
@@ -2262,22 +2410,27 @@ def play_plate_appearance(play, call, *, user=None, computer=False):
         runners=inputs["runners"],
         league_spd=inputs["league_spd"],
         manager=inputs.get("manager"),
+        catcher_cs=inputs.get("catcher_cs"),
+        steal_attempt_rate=inputs.get("steal_attempt_rate"),
+        hold_second_steal=bool(inputs.get("hold_second_steal")),
     )
     result = stepped["result"]
     completed = result["batter_completed"]
-    try:
-        usage.record_plate_appearance(
-            play.game,
-            batter if completed else None,
-            pitcher,
-            at_bat=completed and result["outcome"] not in NOT_AT_BATS,
-            outs=result["change"]["outs_added"],
-            pitches=len(result["pitches"]),
-            pitcher_starting=play.is_starter(fielding, pitcher),
-            single_inning_finish=play.single_inning_finish(fielding, pitcher),
-        )
-    except usage.UsageViolation as violation:
-        raise GameRefused(violation.check.reason)
+    held = bool(result.get("held_for_second_steal"))
+    if not held:
+        try:
+            usage.record_plate_appearance(
+                play.game,
+                batter if completed else None,
+                pitcher,
+                at_bat=completed and result["outcome"] not in NOT_AT_BATS,
+                outs=result["change"]["outs_added"],
+                pitches=len(result["pitches"]),
+                pitcher_starting=play.is_starter(fielding, pitcher),
+                single_inning_finish=play.single_inning_finish(fielding, pitcher),
+            )
+        except usage.UsageViolation as violation:
+            raise GameRefused(violation.check.reason)
     play.append(
         Event.PLATE_APPEARANCE,
         side=batting,
@@ -2295,6 +2448,10 @@ def play_plate_appearance(play, call, *, user=None, computer=False):
         text=new_log_text(play.state, stepped["state"]),
     )
     play.state = stepped["state"]
+    # The computer answers the second steal in this same plate appearance. A person decides on the next step.
+    if held and not play.fold.is_human(batting):
+        sent = computer_second_steal(play, batting)
+        play_plate_appearance(play, "steal" if sent else None, user=user, computer=computer)
 
 
 # Reading the game for its page
@@ -2453,12 +2610,14 @@ def page(log, user, confirm=None):
     pitcher = play.player(pitcher_id) if pitcher_id else None
     need = None if fold.final else play.need()
     teams = {AWAY: team_for(game, AWAY), HOME: team_for(game, HOME)}
+    waiting_on_third = pending_second_steal(play) is not None
     can_step = (
         not fold.final
         and bool(context["user_sides"])
         and need is None
         and fold.pause is None
         and not lineup_pending(fold, user)
+        and not waiting_on_third
     )
     odds = [] if fold.final or need is not None or pitcher is None else matchup_odds(play)
     choices = {} if fold.final else substitution_choices(play, user, need)
@@ -2488,7 +2647,8 @@ def page(log, user, confirm=None):
             "batter": game_hud.batter_card(play, context["box"], teams, odds if fold.holds(user, batting) else []),
             "pitcher": game_hud.pitcher_card(play, context["box"], teams, [] if fold.holds(user, batting) else odds),
             "controls": game_hud.controls(play, user, need, can_step, teams),
-            "confirmation": game_hud.confirmation(play, user, confirm) if confirm else None,
+            "confirmation": game_hud.second_steal_prompt(play, user)
+            or (game_hud.confirmation(play, user, confirm) if confirm else None),
             "field": game_hud.field(play, teams),
             "recent_plays": game_hud.recent_plays(play.events, Event.PLATE_APPEARANCE),
             "last_play": last_play,

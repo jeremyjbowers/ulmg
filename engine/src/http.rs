@@ -59,6 +59,15 @@ struct StepRequest {
     runners: BaseRunners,
     #[serde(default)]
     league_spd: Option<f64>,
+    /// Shrunk caught-stealing rate of the catcher. Omitted, the league rate, which leaves the card rate.
+    #[serde(default)]
+    catcher_cs: Option<f64>,
+    /// Season steal attempts per time reaching first. Omitted, the card rate is not haircut.
+    #[serde(default)]
+    steal_attempt_rate: Option<f64>,
+    /// Stop after a successful steal of second when third is open, before the batter.
+    #[serde(default)]
+    hold_second_steal: bool,
 }
 
 #[derive(Deserialize)]
@@ -110,6 +119,9 @@ async fn step(body: Bytes) -> Result<Json<Stepped>, HttpError> {
     let running = Running {
         runners: request.runners,
         league_spd: request.league_spd,
+        catcher_cs: request.catcher_cs,
+        steal_attempt_rate: request.steal_attempt_rate,
+        hold_second_steal: request.hold_second_steal,
     };
     service::step(request.state, call, request.seed, &running)
         .map(Json)
@@ -461,10 +473,11 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{body}");
         let events = body["result"]["baserunning"].as_array().unwrap();
         assert!(
-            events
-                .iter()
-                .any(|event| event.get("StolenBase").is_some()
-                    || event.get("CaughtStealing").is_some()),
+            events.iter().any(|event| {
+                event.get("StolenBase").is_some()
+                    || event.get("CaughtStealing").is_some()
+                    || event.get("PickedOff").is_some()
+            }),
             "no steal was tried: {events:?}"
         );
     }
@@ -484,7 +497,8 @@ mod tests {
     async fn a_step_carries_the_ratings_of_the_runner_on_base() {
         let (state, runner) = runner_on_first().await;
         for (steal_success, event) in [(1.0, "StolenBase"), (0.0, "CaughtStealing")] {
-            for seed in 0..20u64 {
+            let mut saw = false;
+            for seed in 0..40u64 {
                 let (status, body) = post(
                     "/step",
                     json!({
@@ -497,13 +511,20 @@ mod tests {
                 )
                 .await;
                 assert_eq!(status, StatusCode::OK, "{body}");
+                let events = baserunning(&body);
+                if events.iter().any(|e| e.get("PickedOff").is_some()) {
+                    continue;
+                }
                 assert!(
-                    baserunning(&body)
+                    events
                         .iter()
                         .any(|e| e.get(event).is_some_and(|e| e["runner"] == runner.as_str())),
                     "steal_success {steal_success} with seed {seed}: {body}"
                 );
+                saw = true;
+                break;
             }
+            assert!(saw, "steal_success {steal_success} was always a pickoff");
         }
     }
 
