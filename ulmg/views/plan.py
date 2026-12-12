@@ -855,10 +855,12 @@ def team_plan_rotation(request, abbreviation, half, season=None):
     cards = _built_cards(roster["pitchers"], season, "p", half=half)
     # The rotation is an order, not a place to add starts, so a spent arm stays draggable.
     _annotate_start_usage(cards, team, season, lock_spent=False)
+    # The picker offers pitchers who can start. role r did not start.
+    # s and sr stay, including this half's MIRP. A slot that already holds an r pitcher still shows him.
     context.update(
         {
             "errors": errors,
-            "pitcher_cards": list(cards.values()),
+            "pitcher_cards": [card for card in cards.values() if card.get("role") != "r"],
             "rotation_slots": _rotation_slots(ids, cards, season, hooks, half=half),
             "starter_hooks": _pitcher_hook_choices(),
             "schedule_url": _schedule_url(team, season),
