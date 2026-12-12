@@ -35,7 +35,7 @@ def start(fixture, seed):
     return _post("/start", {"fixture": fixture, "seed": seed})["state"]
 
 
-def step(state, seed, call=None, runners=None, league_spd=None, manager=None):
+def step(state, seed, call=None, runners=None, league_spd=None, manager=None, catcher_cs=None, steal_attempt_rate=None, hold_second_steal=False):
     """Resolve one plate appearance. Returns {"result": ..., "state": ...}.
 
     `call` is None for a normal plate appearance (the computer manager decides), "none" for
@@ -52,6 +52,11 @@ def step(state, seed, call=None, runners=None, league_spd=None, manager=None):
     computer_manager.manager_settings(). The steal call is already decided from the batting
     club's steal rate. Pinch-hitting, defensive substitutions and taking an extra base are
     passed so the engine can read them; it does not change a result from them yet.
+
+    `catcher_cs` is the catcher's shrunk caught-stealing rate. None leaves the league rate,
+    which does not move the card. `steal_attempt_rate` is this season's attempts per time
+    reaching first. None leaves the card rate; a rate above 11% haircuts it. `hold_second_steal`
+    stops after a successful steal of second, before the batter, when third is open.
     """
     payload = {"state": state, "call": call, "seed": seed}
     if runners is not None:
@@ -60,6 +65,12 @@ def step(state, seed, call=None, runners=None, league_spd=None, manager=None):
         payload["league_spd"] = league_spd
     if manager is not None:
         payload["manager"] = manager
+    if catcher_cs is not None:
+        payload["catcher_cs"] = catcher_cs
+    if steal_attempt_rate is not None:
+        payload["steal_attempt_rate"] = steal_attempt_rate
+    if hold_second_steal:
+        payload["hold_second_steal"] = True
     return _post("/step", payload)
 
 

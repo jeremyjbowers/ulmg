@@ -47,9 +47,14 @@
         <form method="post" action="/games/{{ game.id }}/step/">
             {% csrf_token %}
             <input type="hidden" name="expected" value="{{ expected }}">
+            {% if confirmation.no %}
+            <button type="submit" name="call" value="{{ confirmation.call }}" class="hud-btn live">{{ confirmation.yes }}</button>
+            <button type="submit" name="call" value="{{ confirmation.no }}" class="hud-btn">{{ confirmation.no_label }}</button>
+            {% else %}
             <input type="hidden" name="call" value="{{ confirmation.call }}">
             <button type="submit" class="hud-btn live">{{ confirmation.yes }}</button>
             <a class="hud-btn" href="?" data-cancel>Never mind</a>
+            {% endif %}
         </form>
     </div>
     {% endif %}

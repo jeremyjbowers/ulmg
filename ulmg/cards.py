@@ -8,6 +8,19 @@ from ulmg import league
 STEAL_PRIOR_ATTEMPTS = 10
 STEAL_PRIOR_SUCCESS_RATE = 0.72
 
+# MLB managers attempt a steal on about this share of times reaching first.
+# At or under it, the engine keeps the card's steal success. Above it, the extra
+# attempts are worth half the card rate. The same 11% is SELECTIVE_STEAL_ATTEMPT_RATE in the engine.
+SELECTIVE_STEAL_ATTEMPT_RATE = 0.11
+
+# Used only when this season's 6-ulmg lines have no times reaching first.
+# It sits above SELECTIVE_STEAL_ATTEMPT_RATE, so the engine haircuts steal success until a sample exists.
+DEFAULT_SEASON_STEAL_ATTEMPT_RATE = 0.25
+
+# Caught stealing against a league catcher, 2024 MLB: 961 / (3,617 + 961).
+# The same totals as computer_manager's league steal rate, and LEAGUE_CATCHER_CS_RATE in the engine.
+LEAGUE_CATCHER_CS_RATE = 961 / (3617 + 961)
+
 # Bunt and hit-and-run letters are a manager's read of who is built for the play.
 # The engine does not use them. Every bunt is the same roll (BUNT_HIT_RATE and
 # BUNT_SAC_RATE in engine/src/sim.rs), and a hit-and-run only keeps half the
@@ -211,6 +224,40 @@ def steal_attempt_rate(hit_stats):
     if times_on_first <= 0:
         return None
     return (_number(hit_stats, "sb") + _number(hit_stats, "cs")) / times_on_first
+
+
+def season_attempt_rate(hit_rows):
+    """
+    Steal attempts per time reaching first across a season's lines.
+    DEFAULT_SEASON_STEAL_ATTEMPT_RATE when those lines never put a runner on first.
+    """
+    stolen = caught = singles = walks = hit_by_pitch = 0.0
+    for stats in hit_rows:
+        if not stats:
+            continue
+        stolen += _number(stats, "sb")
+        caught += _number(stats, "cs")
+        singles += _number(stats, "1b")
+        walks += _number(stats, "bb")
+        hit_by_pitch += _number(stats, "hbp")
+    chances = singles + walks + hit_by_pitch
+    if chances <= 0:
+        return DEFAULT_SEASON_STEAL_ATTEMPT_RATE
+    return (stolen + caught) / chances
+
+
+def catcher_cs_rate(fielding_stats):
+    """
+    Shrunk caught-stealing rate against this catcher: (CS + prior * league rate) / (SB + CS + prior).
+    None when there is no catcher row, or the row has neither sb nor cs. The engine treats None
+    as the league rate, which leaves the runner's card steal rate unchanged.
+    """
+    row = (fielding_stats or {}).get("C")
+    if not isinstance(row, dict) or ("sb" not in row and "cs" not in row):
+        return None
+    stolen = _number(row, "sb")
+    caught = _number(row, "cs")
+    return (caught + STEAL_PRIOR_ATTEMPTS * LEAGUE_CATCHER_CS_RATE) / (stolen + caught + STEAL_PRIOR_ATTEMPTS)
 
 
 def _optional_float(stats, key):
@@ -679,6 +726,22 @@ def _remember_played(player, card_season, played):
     return True
 
 
+def _remember_fielding(player, card_season, fielding_stats):
+    try:
+        player._card_fielding = (card_season, fielding_stats)
+    except (AttributeError, TypeError):
+        return False
+    return True
+
+
+def card_fielding(player, card_season):
+    """(True, fielding_stats) once load_played_positions has remembered this card season. The stats may be None."""
+    cached = getattr(player, "_card_fielding", None)
+    if cached is None or cached[0] != card_season:
+        return False, None
+    return True, cached[1]
+
+
 def load_played_positions(players, card_season):
     """
     Remember played positions for these players in one query.
@@ -707,12 +770,15 @@ def load_played_positions(players, card_season):
         is_career=False,
         season__gte=start,
         season__lte=card_season,
-    ).values_list("player_id", "fielding_stats")
-    for player_id, stats in rows:
-        grouped.setdefault(player_id, []).append(stats)
+    ).values_list("player_id", "season", "fielding_stats")
+    for player_id, season, stats in rows:
+        grouped.setdefault(player_id, []).append((season, stats))
     for player in pending:
-        loaded = [row for row in grouped.get(player.pk, []) if row]
+        seasons = grouped.get(player.pk, [])
+        loaded = [stats for _season, stats in seasons if stats]
         _remember_played(player, card_season, positions_from_fielding(*loaded) if loaded else None)
+        card_row = next((stats for season, stats in seasons if season == card_season), None)
+        _remember_fielding(player, card_season, card_row)
 
 
 def played_positions(player, card_season):

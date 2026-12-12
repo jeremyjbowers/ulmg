@@ -52,6 +52,19 @@ pub const BUNT_HIT_RATE: f64 = 0.15;
 pub const BUNT_SAC_RATE: f64 = 0.60;
 /// Steal success for a runner without a steal-success rating.
 pub const STEAL_SUCCESS_RATE: f64 = 0.75;
+/// Caught-stealing rate of a league-average catcher, 2024 MLB: 961 / (3617 + 961).
+/// A catcher with no throwing line is this rate, so the runner's card rate is unchanged.
+pub const LEAGUE_CATCHER_CS_RATE: f64 = 961.0 / (3617.0 + 961.0);
+/// MLB managers try a steal on about this share of the times a runner reaches first.
+/// An attempt rate at or under it leaves the card's steal success. Above it, the
+/// extra tries are the ones a selective manager would have held.
+pub const SELECTIVE_STEAL_ATTEMPT_RATE: f64 = 0.11;
+/// How much of the catcher-adjusted card rate an attempt above the selective rate is worth.
+/// factor = (0.11 / rate) + (1 - 0.11 / rate) * MARGINAL_STEAL_SUCCESS.
+pub const MARGINAL_STEAL_SUCCESS: f64 = 0.5;
+/// Chance a runner who is going is picked off, before the steal itself is decided.
+/// A runner who is not going is not picked off. A steal is still usually the steal, not this.
+pub const PICKOFF_ON_STEAL: f64 = 0.04;
 pub const HIT_AND_RUN_K_KEEP: f64 = 0.5;
 
 /// Ground out, runner on first, fewer than two outs: chance of a double play.
@@ -551,6 +564,33 @@ pub fn steal_success_rate(rating: Option<f64>) -> f64 {
     rating.unwrap_or(STEAL_SUCCESS_RATE)
 }
 
+/// 1 at or under `SELECTIVE_STEAL_ATTEMPT_RATE`. Above it, the extra attempts are worth
+/// `MARGINAL_STEAL_SUCCESS` of the card rate and the selective share keeps the card rate.
+pub fn attempt_success_factor(attempt_rate: Option<f64>) -> f64 {
+    let Some(rate) = attempt_rate else {
+        return 1.0;
+    };
+    if !rate.is_finite() || rate <= SELECTIVE_STEAL_ATTEMPT_RATE {
+        return 1.0;
+    }
+    let selective_share = SELECTIVE_STEAL_ATTEMPT_RATE / rate;
+    selective_share + (1.0 - selective_share) * MARGINAL_STEAL_SUCCESS
+}
+
+/// Card rate, moved by the catcher's caught-stealing rate, then by the attempt-rate factor.
+/// No catcher rate is the league rate, which leaves the card rate. Outs scale by
+/// catcher_cs / league_cs, and the result is clamped to 0–1.
+pub fn adjusted_steal_success(
+    rating: Option<f64>,
+    catcher_cs: Option<f64>,
+    attempt_rate: Option<f64>,
+) -> f64 {
+    let base = steal_success_rate(rating);
+    let cs = catcher_cs.unwrap_or(LEAGUE_CATCHER_CS_RATE);
+    let outs = ((1.0 - base) * (cs / LEAGUE_CATCHER_CS_RATE)).clamp(0.0, 1.0);
+    ((1.0 - outs) * attempt_success_factor(attempt_rate)).clamp(0.0, 1.0)
+}
+
 /// `EXTRA_BASE_RATE * runner Spd / league Spd`, clamped to `EXTRA_BASE_MIN..=EXTRA_BASE_MAX`.
 /// Without both speeds this is `EXTRA_BASE_RATE`.
 pub fn extra_base_chance(runner_spd: Option<f64>, league_spd: Option<f64>) -> f64 {
@@ -570,12 +610,7 @@ fn steal_runner(bases: &Bases, target: StealTarget) -> Option<&PlayerId> {
 }
 
 pub fn apply_steal(bases: &Bases, target: StealTarget, success: bool) -> (Bases, BaserunningEvent) {
-    let mut next = bases.clone();
-    let (runner, to) = match target {
-        StealTarget::Second => (next.first.take(), Base::Second),
-        StealTarget::Third => (next.second.take(), Base::Third),
-    };
-    let runner = runner.unwrap_or_else(|| "runner".to_string());
+    let (mut next, runner, to) = take_runner(bases, target);
     if success {
         match to {
             Base::Second => next.second = Some(runner.clone()),
@@ -586,6 +621,21 @@ pub fn apply_steal(bases: &Bases, target: StealTarget, success: bool) -> (Bases,
     } else {
         (next, BaserunningEvent::CaughtStealing { runner, at: to })
     }
+}
+
+fn apply_pickoff(bases: &Bases, target: StealTarget) -> (Bases, BaserunningEvent) {
+    let (next, runner, at) = take_runner(bases, target);
+    (next, BaserunningEvent::PickedOff { runner, at })
+}
+
+fn take_runner(bases: &Bases, target: StealTarget) -> (Bases, PlayerId, Base) {
+    let mut next = bases.clone();
+    let (runner, to) = match target {
+        StealTarget::Second => (next.first.take(), Base::Second),
+        StealTarget::Third => (next.second.take(), Base::Third),
+    };
+    let runner = runner.unwrap_or_else(|| "runner".to_string());
+    (next, runner, to)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -623,10 +673,19 @@ pub fn advance(
     let mut next = Bases::empty();
 
     let (outs_added, batter_completed) = match outcome {
-        PlateOutcome::CaughtStealing => {
+        PlateOutcome::CaughtStealing | PlateOutcome::PickedOff => {
             return Advancement {
                 bases: bases.clone(),
                 outs_added: 1,
+                runs_scored: 0,
+                events,
+                batter_completed: false,
+            };
+        }
+        PlateOutcome::HeldSteal => {
+            return Advancement {
+                bases: bases.clone(),
+                outs_added: 0,
                 runs_scored: 0,
                 events,
                 batter_completed: false,
@@ -885,17 +944,17 @@ impl Sim {
                 let rating = steal_runner(&bases, target)
                     .and_then(|runner| input.running.runners.for_runner(runner))
                     .and_then(|rating| rating.steal_success);
-                let success = self.rng.gen::<f64>() < steal_success_rate(rating);
-                let (next, event) = apply_steal(&bases, target, success);
-                bases = next;
-                let caught = !success;
-                events.push(event);
-                if caught {
+                // A runner who is going can be picked off before he goes. One who is not going cannot.
+                let picked_off = self.rng.gen::<f64>() < PICKOFF_ON_STEAL;
+                if picked_off {
+                    let (next, event) = apply_pickoff(&bases, target);
+                    bases = next;
+                    events.push(event);
                     outs_from_running = 1;
                     if input.situation.outs + outs_from_running >= 3 {
                         return self.package(
                             input,
-                            PlateOutcome::CaughtStealing,
+                            PlateOutcome::PickedOff,
                             Advancement {
                                 bases,
                                 outs_added: outs_from_running,
@@ -905,6 +964,54 @@ impl Sim {
                             },
                             None,
                         );
+                    }
+                } else {
+                    let success = self.rng.gen::<f64>()
+                        < adjusted_steal_success(
+                            rating,
+                            input.running.catcher_cs,
+                            input.running.steal_attempt_rate,
+                        );
+                    let (next, event) = apply_steal(&bases, target, success);
+                    bases = next;
+                    events.push(event);
+                    if !success {
+                        outs_from_running = 1;
+                        if input.situation.outs + outs_from_running >= 3 {
+                            return self.package(
+                                input,
+                                PlateOutcome::CaughtStealing,
+                                Advancement {
+                                    bases,
+                                    outs_added: outs_from_running,
+                                    runs_scored: 0,
+                                    events,
+                                    batter_completed: false,
+                                },
+                                None,
+                            );
+                        }
+                    } else if input.running.hold_second_steal
+                        && matches!(target, StealTarget::Second)
+                        && bases.third.is_none()
+                        && input.situation.outs < 3
+                    {
+                        let mut held = self.package(
+                            input,
+                            PlateOutcome::HeldSteal,
+                            Advancement {
+                                bases,
+                                outs_added: 0,
+                                runs_scored: 0,
+                                events,
+                                batter_completed: false,
+                            },
+                            None,
+                        );
+                        held.held_for_second_steal = true;
+                        held.pitches.clear();
+                        held.count = Count::default();
+                        return held;
                     }
                 }
             } else {
@@ -1178,6 +1285,7 @@ impl Sim {
             },
             call_note,
             dice: None,
+            held_for_second_steal: false,
         }
     }
 
@@ -1197,7 +1305,7 @@ impl Sim {
                 let strikes = self.pick_weighted(&BIP_STRIKES);
                 self.sequence(balls, strikes, true, PitchKind::HitByPitch)
             }
-            PlateOutcome::CaughtStealing => {
+            PlateOutcome::CaughtStealing | PlateOutcome::PickedOff => {
                 let kind = if self.rng.gen_bool(0.5) {
                     PitchKind::Ball
                 } else {
@@ -1205,6 +1313,7 @@ impl Sim {
                 };
                 self.sequence(0, 0, false, kind)
             }
+            PlateOutcome::HeldSteal => (Vec::new(), Count::default()),
             _ => {
                 let balls = self.pick_weighted(&BIP_BALLS);
                 let strikes = self.pick_weighted(&BIP_STRIKES);
@@ -2013,6 +2122,7 @@ mod tests {
                 ..BaseRunners::default()
             },
             league_spd,
+            ..Running::default()
         };
         input
     }
@@ -2044,21 +2154,48 @@ mod tests {
         f64::from(taken) / f64::from(chances)
     }
 
-    /// Share of steal calls with a runner on first that ended in a stolen base.
-    fn steal_share(input: &PaInput, seed: u64) -> f64 {
+    /// Stolen bases, caught stealings, and pickoffs over 4,000 steal calls.
+    fn steal_tallies(input: &PaInput, seed: u64) -> (u32, u32, u32) {
         let mut called = input.clone();
         called.calls.steal = true;
         let mut sim = Sim::from_seed(seed);
-        let tries = 4_000;
-        let stolen = (0..tries)
-            .filter(|_| {
-                sim.resolve(&called)
-                    .baserunning
-                    .iter()
-                    .any(|event| matches!(event, BaserunningEvent::StolenBase { .. }))
-            })
-            .count();
-        stolen as f64 / tries as f64
+        let mut stolen = 0u32;
+        let mut caught = 0u32;
+        let mut picked = 0u32;
+        for _ in 0..4_000 {
+            let result = sim.resolve(&called);
+            if result
+                .baserunning
+                .iter()
+                .any(|event| matches!(event, BaserunningEvent::PickedOff { .. }))
+            {
+                picked += 1;
+            } else if result
+                .baserunning
+                .iter()
+                .any(|event| matches!(event, BaserunningEvent::StolenBase { .. }))
+            {
+                stolen += 1;
+            } else if result
+                .baserunning
+                .iter()
+                .any(|event| matches!(event, BaserunningEvent::CaughtStealing { .. }))
+            {
+                caught += 1;
+            }
+        }
+        (stolen, caught, picked)
+    }
+
+    /// Share of steal calls that were not pickoffs and ended in a stolen base.
+    fn steal_share(input: &PaInput, seed: u64) -> f64 {
+        let (stolen, caught, _) = steal_tallies(input, seed);
+        stolen as f64 / (stolen + caught) as f64
+    }
+
+    fn pickoff_share(input: &PaInput, seed: u64) -> f64 {
+        let (stolen, caught, picked) = steal_tallies(input, seed);
+        picked as f64 / (stolen + caught + picked) as f64
     }
 
     #[test]
@@ -2101,6 +2238,142 @@ mod tests {
     fn steal_success_is_the_runner_rating_or_the_constant() {
         assert_eq!(steal_success_rate(Some(0.9)), 0.9);
         assert_eq!(steal_success_rate(None), STEAL_SUCCESS_RATE);
+    }
+
+    #[test]
+    fn no_catcher_data_and_a_selective_attempt_rate_leave_the_card_rate() {
+        assert_eq!(adjusted_steal_success(Some(0.9), None, None), 0.9);
+        assert_eq!(adjusted_steal_success(Some(0.9), None, Some(0.11)), 0.9);
+        assert_eq!(
+            adjusted_steal_success(None, None, Some(SELECTIVE_STEAL_ATTEMPT_RATE)),
+            STEAL_SUCCESS_RATE
+        );
+        assert_eq!(SELECTIVE_STEAL_ATTEMPT_RATE, 0.11);
+    }
+
+    #[test]
+    fn a_high_cs_catcher_throws_out_more_runners_than_a_low_cs_catcher() {
+        let mut high = runner_on_first(Some(rated("r1", Some(0.75), None)), None);
+        high.running.catcher_cs = Some(0.40);
+        high.running.steal_attempt_rate = Some(SELECTIVE_STEAL_ATTEMPT_RATE);
+        let mut low = high.clone();
+        low.running.catcher_cs = Some(0.05);
+        let mut none = high.clone();
+        none.running.catcher_cs = None;
+        let high_share = steal_share(&high, 41);
+        let low_share = steal_share(&low, 41);
+        let none_share = steal_share(&none, 41);
+        assert!(high_share < none_share, "high {high_share} none {none_share}");
+        assert!(low_share > none_share, "low {low_share} none {none_share}");
+        assert!(
+            (none_share - 0.75).abs() < 0.03,
+            "no catcher data {none_share}"
+        );
+    }
+
+    #[test]
+    fn an_attempt_rate_well_above_11_percent_succeeds_less_often() {
+        let mut selective = runner_on_first(Some(rated("r1", Some(0.75), None)), None);
+        selective.running.steal_attempt_rate = Some(SELECTIVE_STEAL_ATTEMPT_RATE);
+        let mut wild = selective.clone();
+        wild.running.steal_attempt_rate = Some(0.40);
+        let selective_share = steal_share(&selective, 44);
+        let wild_share = steal_share(&wild, 44);
+        assert!(
+            (selective_share - 0.75).abs() < 0.03,
+            "near 11% {selective_share}"
+        );
+        assert!(
+            wild_share < selective_share - 0.10,
+            "wild {wild_share} selective {selective_share}"
+        );
+        let expected = adjusted_steal_success(Some(0.75), None, Some(0.40));
+        assert!((wild_share - expected).abs() < 0.03, "wild {wild_share} expected {expected}");
+    }
+
+    #[test]
+    fn a_steal_try_is_picked_off_more_often_than_a_runner_who_stays() {
+        let going = runner_on_first(Some(rated("r1", Some(0.75), None)), None);
+        let mut staying = going.clone();
+        staying.calls.steal = false;
+        let going_share = pickoff_share(&going, 45);
+        let (_, _, stayed) = {
+            let mut sim = Sim::from_seed(45);
+            let mut picked = 0u32;
+            for _ in 0..4_000 {
+                if sim
+                    .resolve(&staying)
+                    .baserunning
+                    .iter()
+                    .any(|event| matches!(event, BaserunningEvent::PickedOff { .. }))
+                {
+                    picked += 1;
+                }
+            }
+            (0, 0, picked)
+        };
+        assert!(
+            (going_share - PICKOFF_ON_STEAL).abs() < 0.02,
+            "going {going_share}"
+        );
+        assert_eq!(stayed, 0, "a runner who is not going is not picked off");
+        assert!(going_share > 0.0);
+    }
+
+    #[test]
+    fn a_successful_steal_of_second_can_wait_before_the_batter() {
+        let mut input = runner_on_first(Some(rated("r1", Some(1.0), None)), None);
+        input.calls.steal = true;
+        input.running.hold_second_steal = true;
+        let mut waited = false;
+        for seed in 0..40 {
+            let result = Sim::from_seed(seed).resolve(&input);
+            if result
+                .baserunning
+                .iter()
+                .any(|event| matches!(event, BaserunningEvent::PickedOff { .. }))
+            {
+                assert!(!result.held_for_second_steal);
+                continue;
+            }
+            assert!(result.held_for_second_steal);
+            assert!(!result.batter_completed);
+            assert!(result.pitches.is_empty());
+            assert_eq!(result.change.bases.second.as_deref(), Some("r1"));
+            assert!(result.change.bases.third.is_none());
+            assert_eq!(result.change.outs_added, 0);
+            waited = true;
+            break;
+        }
+        assert!(waited, "a certain steal should hold for third");
+    }
+
+    #[test]
+    fn a_caught_steal_does_not_wait_for_third() {
+        let mut input = runner_on_first(Some(rated("r1", Some(0.0), None)), None);
+        input.calls.steal = true;
+        input.running.hold_second_steal = true;
+        input.rates = certain("k");
+        let mut caught = false;
+        for seed in 0..40 {
+            let result = Sim::from_seed(seed).resolve(&input);
+            if result
+                .baserunning
+                .iter()
+                .any(|event| matches!(event, BaserunningEvent::PickedOff { .. }))
+            {
+                assert!(!result.held_for_second_steal);
+                continue;
+            }
+            assert!(!result.held_for_second_steal);
+            assert!(result.batter_completed);
+            assert_eq!(result.outcome, PlateOutcome::Strikeout);
+            assert!(result.change.bases.first.is_none());
+            assert!(result.change.bases.second.is_none());
+            caught = true;
+            break;
+        }
+        assert!(caught, "a failed steal should finish the plate appearance");
     }
 
     #[test]
@@ -2160,14 +2433,24 @@ mod tests {
         input.running.runners.second = Some(rated("r2", Some(1.0), None));
         input.calls.steal = true;
         let mut sim = Sim::from_seed(43);
-        for _ in 0..50 {
+        let mut stolen = 0;
+        for _ in 0..80 {
             let result = sim.resolve(&input);
+            assert_eq!(result.call_note, None);
+            if result
+                .baserunning
+                .iter()
+                .any(|event| matches!(event, BaserunningEvent::PickedOff { runner, .. } if runner == "r2"))
+            {
+                continue;
+            }
             assert!(result.baserunning.contains(&BaserunningEvent::StolenBase {
                 runner: "r2".into(),
                 to: Base::Third,
             }));
-            assert_eq!(result.call_note, None);
+            stolen += 1;
         }
+        assert!(stolen > 0, "the runner on second steals third");
     }
 
     fn certain(which: &str) -> HitterRates {
@@ -2193,12 +2476,25 @@ mod tests {
     fn a_certain_steal_is_a_stolen_base_and_not_a_call_note() {
         let mut input = runner_on_first(Some(rated("r1", Some(1.0), None)), None);
         input.calls.steal = true;
-        let result = Sim::from_seed(1).resolve(&input);
-        assert!(result.baserunning.iter().any(|event| matches!(
-            event,
-            BaserunningEvent::StolenBase { runner, to: Base::Second } if runner == "r1"
-        )));
-        assert_eq!(result.call_note, None);
+        let mut stolen = false;
+        for seed in 0..40 {
+            let result = Sim::from_seed(seed).resolve(&input);
+            if result
+                .baserunning
+                .iter()
+                .any(|event| matches!(event, BaserunningEvent::PickedOff { .. }))
+            {
+                continue;
+            }
+            assert!(result.baserunning.iter().any(|event| matches!(
+                event,
+                BaserunningEvent::StolenBase { runner, to: Base::Second } if runner == "r1"
+            )));
+            assert_eq!(result.call_note, None);
+            stolen = true;
+            break;
+        }
+        assert!(stolen);
     }
 
     #[test]
@@ -2206,14 +2502,24 @@ mod tests {
         let mut input = runner_on_first(Some(rated("r1", Some(0.0), None)), None);
         input.calls.steal = true;
         input.situation.outs = 2;
-        let result = Sim::from_seed(1).resolve(&input);
-        assert_eq!(result.outcome, PlateOutcome::CaughtStealing);
-        assert!(!result.batter_completed);
-        assert!(result.baserunning.iter().any(|event| matches!(
-            event,
-            BaserunningEvent::CaughtStealing { runner, at: Base::Second } if runner == "r1"
-        )));
-        assert_eq!(result.call_note, None);
+        let mut ended = false;
+        for seed in 0..40 {
+            let result = Sim::from_seed(seed).resolve(&input);
+            if result.outcome == PlateOutcome::PickedOff {
+                assert!(!result.batter_completed);
+                continue;
+            }
+            assert_eq!(result.outcome, PlateOutcome::CaughtStealing);
+            assert!(!result.batter_completed);
+            assert!(result.baserunning.iter().any(|event| matches!(
+                event,
+                BaserunningEvent::CaughtStealing { runner, at: Base::Second } if runner == "r1"
+            )));
+            assert_eq!(result.call_note, None);
+            ended = true;
+            break;
+        }
+        assert!(ended);
     }
 
     #[test]
@@ -2224,7 +2530,9 @@ mod tests {
         let result = Sim::from_seed(1).resolve(&input);
         assert!(result.baserunning.iter().all(|event| !matches!(
             event,
-            BaserunningEvent::StolenBase { .. } | BaserunningEvent::CaughtStealing { .. }
+            BaserunningEvent::StolenBase { .. }
+                | BaserunningEvent::CaughtStealing { .. }
+                | BaserunningEvent::PickedOff { .. }
         )));
         assert_eq!(result.call_note, Some(CallNote::StealHeld));
     }
@@ -2326,8 +2634,11 @@ mod tests {
                 assert_eq!(last.kind, PitchKind::HitByPitch);
                 assert!(last.balls <= 3 && last.strikes <= 2);
             }
-            PlateOutcome::CaughtStealing => {
+            PlateOutcome::CaughtStealing | PlateOutcome::PickedOff => {
                 assert_eq!(result.pitches.len(), 1);
+            }
+            PlateOutcome::HeldSteal => {
+                assert!(result.pitches.is_empty());
             }
             _ => {
                 assert_eq!(last.kind, PitchKind::InPlay);

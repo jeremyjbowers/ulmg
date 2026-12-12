@@ -191,6 +191,8 @@ BANNERS = {
     "bunt_single": "BUNT HIT",
     "bunt_out": "BUNT OUT",
     "caught_stealing": "CAUGHT STEALING",
+    "picked_off": "PICKED OFF",
+    "held_steal": "STOLEN BASE",
     "bip_out": "IN PLAY",
     "reached_on_error": "ERROR",
 }

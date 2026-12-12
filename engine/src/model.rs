@@ -345,6 +345,16 @@ pub struct Running {
     /// Plate-appearance-weighted league Spd for the card season.
     #[serde(default)]
     pub league_spd: Option<f64>,
+    /// Shrunk caught-stealing rate of the catcher. None is the league rate, which leaves the card rate.
+    #[serde(default)]
+    pub catcher_cs: Option<f64>,
+    /// Season steal attempts per time reaching first. None leaves the card rate.
+    /// Above the selective rate, the draw lowers success.
+    #[serde(default)]
+    pub steal_attempt_rate: Option<f64>,
+    /// A successful steal of second, with third open, stops before the batter.
+    #[serde(default)]
+    pub hold_second_steal: bool,
 }
 
 impl Running {
@@ -381,6 +391,16 @@ impl Running {
         if let Some(league) = self.league_spd {
             if !league.is_finite() || league <= 0.0 {
                 return Err("league_spd must be a number above 0".to_string());
+            }
+        }
+        if let Some(cs) = self.catcher_cs {
+            if !(0.0..=1.0).contains(&cs) {
+                return Err("catcher_cs must be 0 to 1".to_string());
+            }
+        }
+        if let Some(rate) = self.steal_attempt_rate {
+            if !rate.is_finite() || rate < 0.0 {
+                return Err("steal_attempt_rate must be a number of at least 0".to_string());
             }
         }
         Ok(())
@@ -473,6 +493,10 @@ pub enum PlateOutcome {
     BuntSingle,
     BuntOut,
     CaughtStealing,
+    /// A runner going on a steal was picked off. An out, like a caught stealing.
+    PickedOff,
+    /// The steal of second succeeded and third is open. The batter has not hit yet.
+    HeldSteal,
     /// The batter reaches and a fielder is charged. An at-bat, and not a hit.
     ReachedOnError,
 }
@@ -498,6 +522,8 @@ impl PlateOutcome {
             Self::BuntSingle => "bunted for a hit",
             Self::BuntOut => "bunted into an out",
             Self::CaughtStealing => "was caught stealing",
+            Self::PickedOff => "was picked off",
+            Self::HeldSteal => "stole",
             Self::ReachedOnError => "reached on an error",
         }
     }
@@ -517,6 +543,7 @@ impl PlateOutcome {
                 | Self::IntentionalWalk
                 | Self::BuntSacrifice
                 | Self::SacrificeFly
+                | Self::HeldSteal
         )
     }
 }
@@ -534,6 +561,7 @@ pub enum BaserunningEvent {
     TookExtraBase { runner: PlayerId, to: Base },
     StolenBase { runner: PlayerId, to: Base },
     CaughtStealing { runner: PlayerId, at: Base },
+    PickedOff { runner: PlayerId, at: Base },
 }
 
 /// A fielder charged with a reached-on-error.
@@ -554,7 +582,7 @@ pub struct Fielder {
 }
 
 /// What a called steal or hit-and-run did, when the baserunning events do not already say.
-/// A steal that was tried is a `StolenBase` or `CaughtStealing`. The log names that event.
+/// A steal that was tried is a `StolenBase`, a `CaughtStealing`, or a `PickedOff`. The log names that event.
 /// One of these is set when the steal was not tried, or when a hit-and-run was called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -599,6 +627,9 @@ pub struct PaResult {
     /// The roll that drew the outcome and the table it was read against. Absent when no table was read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dice: Option<Dice>,
+    /// The steal of second is in, third is open, and the batter has not been resolved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held_for_second_steal: bool,
 }
 
 /// One read of the outcome table, reported for display. The draw is the same with or without it.
