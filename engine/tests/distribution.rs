@@ -648,7 +648,7 @@ fn league_average_games_land_in_the_run_and_double_play_bands() {
             if result.outcome == PlateOutcome::ReachedOnError {
                 errors += 1;
                 assert!(result.fielding.error.is_some());
-                // A spent pitcher is pulled after the plate appearance, so the error line is not always last.
+                // The plate appearance is the log line that counts the pitches.
                 let line = game
                     .log
                     .iter()

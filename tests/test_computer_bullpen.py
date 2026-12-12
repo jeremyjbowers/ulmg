@@ -444,8 +444,10 @@ class StarterHookTestCase(ComputerGameTestCase):
         fatigue = self.play(log).state[HOME]["fatigue"][str(self.home.starters[0].id)]
         self.assertGreaterEqual(fatigue["effort"], fatigue["ceiling"])
         decision = decision_before(log, change)
-        self.assertEqual(decision.payload["need"], sim_game.PITCHER_NEED)
-        self.assertIn("mound is empty", decision.text)
+        # The slow hook pulls at the whole ceiling, so he stays on the mound until that line.
+        self.assertEqual(decision.payload["need"], "hook")
+        self.assertEqual(decision.payload["hook"], "slow")
+        self.assertIn("fatigue ceiling", decision.text)
 
     def test_the_per_game_limit_comes_first_under_any_hook(self):
         self.file_hook("slow")
@@ -529,8 +531,10 @@ class StarterHookTestCase(ComputerGameTestCase):
         fatigue = self.play(log).state[HOME]["fatigue"][str(self.home.starters[0].id)]
         self.assertGreaterEqual(fatigue["effort"], fatigue["ceiling"])
         decision = decision_before(log, change)
-        self.assertEqual(decision.payload["need"], sim_game.PITCHER_NEED)
-        self.assertIn("mound is empty", decision.text)
+        # A blowout keeps the advanced hook quiet. The fatigue line brings in a reliever while he can still stay.
+        self.assertEqual(decision.payload["need"], "fatigue")
+        self.assertIn("fatigue line", decision.text)
+        self.assertNotIn("mound is empty", decision.text)
 
     def reset_game(self):
         models.GameLog.objects.all().delete()

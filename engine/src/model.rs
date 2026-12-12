@@ -642,6 +642,10 @@ pub struct FatigueState {
     pub pitches: u32,
     pub outs_recorded: u32,
     pub runs_allowed: u32,
+    /// Plate appearances already started after effort reached the ceiling.
+    /// The next one is the first at one and a half, and every one after that is doubled, until he leaves.
+    #[serde(default)]
+    pub batters_past_warning: u32,
 }
 
 pub fn load_json<T: for<'de> Deserialize<'de>>(path: &str) -> Result<T, String> {

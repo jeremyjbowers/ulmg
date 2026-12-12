@@ -34,6 +34,10 @@
         <p class="need-reason">{{ need.reason }}</p>
         {% if panel.open %}<a class="hud-btn small" href="#sub-{{ panel.open }}">Choose</a>{% endif %}
     </div>
+    {% elif coach %}
+    <div class="hud-alert game-need" role="status">
+        <p class="coach-line"><span class="coach-who">Pitching coach:</span> “{{ coach }}”</p>
+    </div>
     {% endif %}
 
     {% if confirmation %}

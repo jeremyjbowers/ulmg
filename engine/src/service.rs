@@ -104,7 +104,8 @@ pub fn set_positions(
 
 /// The probabilities a normal plate appearance (no call) would draw from next.
 ///
-/// When the mound is empty or spent, this names the pitcher who will enter, as `step` does.
+/// When the mound is empty, or the pitcher is spent and another arm can enter, this names
+/// the pitcher who will enter, as `step` does.
 /// That pitcher's fatigue line is drawn on a copy and thrown away; it does not change these numbers.
 pub fn matchup(game: &Game) -> Result<Matchup, GameError> {
     if game.is_final() {

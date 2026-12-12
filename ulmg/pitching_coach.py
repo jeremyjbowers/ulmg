@@ -4,6 +4,9 @@
 import zlib
 
 # A bench of lines, some straight and some from the movies, for the coach on the mound.
+# Said as itself when the pitcher has reached his fatigue line and can still stay in.
+FATIGUE_WARNING = "he's got nothing left, I'd pull him."
+
 SAYINGS = (
     "He says he's having trouble breathing out of his eyelids.",
     "Don't think, Meat. His arm is doing the thinking, and it says he's done.",

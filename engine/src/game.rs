@@ -1,7 +1,8 @@
 //! The game on the field.
 //!
 //! Illegal transitions are rejected. The sim does not own inning end, game end,
-//! the three buckets, or the fatigue pull. Those happen here, between plate appearances.
+//! or the three buckets. Those happen here, between plate appearances. A pitcher
+//! past his fatigue line stays until someone brings in another arm.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -40,7 +41,6 @@ const FIELD_POSITIONS: [Position; 8] = [
 pub enum GameError {
     FourOuts { outs: u8, added: u8 },
     Reentry { player: PlayerId },
-    LeftInPastFatigue { player: PlayerId },
     PitcherRequired,
     NoPitcherAvailable { team: Side },
     PitcherDoesNotHit { player: PlayerId },
@@ -59,9 +59,6 @@ impl fmt::Display for GameError {
                 write!(f, "four outs rejected: {outs} outs with {added} more")
             }
             Self::Reentry { player } => write!(f, "{player} cannot re-enter"),
-            Self::LeftInPastFatigue { player } => {
-                write!(f, "{player} is past the fatigue line and cannot stay in")
-            }
             Self::PitcherRequired => write!(f, "the mound is empty"),
             Self::NoPitcherAvailable { team } => {
                 write!(f, "no pitcher available for {team:?}")
@@ -290,10 +287,21 @@ impl Game {
             .fatigue
             .get(&pitcher_id)
             .ok_or(GameError::PitcherRequired)?;
+        let spent = fatigue.effort >= fatigue.ceiling;
+        let batters_past = fatigue.batters_past_warning;
+        let effort = fatigue.effort;
+        let ceiling = fatigue.ceiling;
+        // The first plate appearance past the line is one and a half. Every one after that is doubled.
+        let rates = if spent {
+            let factor = if batters_past == 0 { 1.5 } else { 2.0 };
+            crate::sim::scale_offensive_rates(&batter.rates, factor)
+        } else {
+            batter.rates
+        };
         Ok(PaInput {
             hitter_id: batter.id,
             hitter_name: batter.name,
-            rates: batter.rates,
+            rates,
             wrc_plus: batter.wrc_plus,
             pitcher_id: pitcher.id.clone(),
             pitcher_name: pitcher.name,
@@ -309,8 +317,8 @@ impl Game {
                 bases: self.bases.clone(),
                 away_score: self.score.away,
                 home_score: self.score.home,
-                pitcher_fatigue: fatigue.effort,
-                pitcher_ceiling: fatigue.ceiling,
+                pitcher_fatigue: effort,
+                pitcher_ceiling: ceiling,
                 postseason: self.postseason,
             },
             park: self.home_park()?.clone(),
@@ -372,13 +380,8 @@ impl Game {
         }
         let fielding = self.fielding_side();
         let batting = self.batting_side();
-        let pitcher_id = self
-            .club(fielding)
-            .pitcher_slot
-            .clone()
-            .ok_or(GameError::PitcherRequired)?;
-        if self.pitcher_is_spent(fielding, &pitcher_id) {
-            return Err(GameError::LeftInPastFatigue { player: pitcher_id });
+        if self.club(fielding).pitcher_slot.is_none() {
+            return Err(GameError::PitcherRequired);
         }
         if let Some(player) = self.club(fielding).pending.first() {
             return Err(GameError::PositionRequired {
@@ -408,6 +411,7 @@ impl Game {
         let fielding = self.fielding_side();
         let batter = self.club(batting).lineup[self.club(batting).batter_index].clone();
         let pitcher_id = self.club(fielding).pitcher_slot.clone().unwrap();
+        let already_spent = self.pitcher_is_spent(fielding, &pitcher_id);
         let cost = effort_per_pitch(self.leverage(), batter.wrc_plus);
         let pitches = result.pitches.len() as u32;
         let inning = self.inning;
@@ -421,6 +425,9 @@ impl Game {
             state.pitches += pitches;
             state.outs_recorded += u32::from(result.change.outs_added);
             state.runs_allowed += u32::from(result.change.runs_scored);
+            if already_spent {
+                state.batters_past_warning = state.batters_past_warning.saturating_add(1);
+            }
         }
 
         let count = format!("{}-{}", result.count.balls, result.count.strikes);
@@ -461,7 +468,6 @@ impl Game {
         kept.dice = None;
         self.results.push(kept);
         self.last_result = Some(result);
-        self.pull_if_spent(fielding);
 
         if self.walkoff() {
             self.status = Status::Final;
@@ -479,7 +485,8 @@ impl Game {
         Ok(())
     }
 
-    /// Put `player` on the mound for the fielding club. A spent or already used pitcher is rejected.
+    /// Put `player` on the mound for the fielding club. A pitcher already used in this game is rejected.
+    /// The man already on the mound may stay, including past his fatigue line.
     pub(crate) fn seat_pitcher(
         &mut self,
         player: &str,
@@ -502,11 +509,6 @@ impl Game {
             });
         }
         if self.club(side).pitcher_slot.as_deref() == Some(player) {
-            if self.pitcher_is_spent(side, player) {
-                return Err(GameError::LeftInPastFatigue {
-                    player: player.to_string(),
-                });
-            }
             return Ok(());
         }
         if self.club(side).fatigue.contains_key(player) {
@@ -550,6 +552,7 @@ impl Game {
                 pitches: 0,
                 outs_recorded: 0,
                 runs_allowed: 0,
+                batters_past_warning: 0,
             },
         );
         self.log.push(LogEntry {
@@ -962,26 +965,6 @@ impl Game {
         }
     }
 
-    fn pull_if_spent(&mut self, side: Side) {
-        let spent = self
-            .club(side)
-            .pitcher_slot
-            .as_ref()
-            .map(|id| self.pitcher_is_spent(side, id))
-            .unwrap_or(false);
-        if !spent {
-            return;
-        }
-        let pitcher_id = self.club(side).pitcher_slot.clone().unwrap();
-        let name = self.pitcher_name(side, &pitcher_id);
-        self.leave_the_mound(side, &pitcher_id);
-        self.log.push(LogEntry {
-            inning: self.inning,
-            half: self.half,
-            text: format!("{name} is pulled. The mound is empty."),
-        });
-    }
-
     fn leave_the_mound(&mut self, side: Side, player: &str) {
         // A designated hitter who also pitched stays in the batting order.
         if self
@@ -1113,6 +1096,7 @@ fn seat_club(team: TeamFixture, rng: &mut impl Rng) -> Club {
                     pitches: 0,
                     outs_recorded: 0,
                     runs_allowed: 0,
+                    batters_past_warning: 0,
                 },
             );
         } else {

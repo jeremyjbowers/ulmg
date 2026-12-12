@@ -130,6 +130,54 @@ pub fn card_batting_average(rates: &HitterRates) -> f64 {
     }
 }
 
+/// Multiply every offensive rate by `factor` when a pitcher stays past his fatigue line.
+///
+/// A rate that would pass 1 is capped at 1. Balls in play are whatever is left,
+/// so the eight rates still sum to 1. When the capped rates already sum past 1,
+/// they are scaled back until they sum to 1 and the out rate is 0: the bump
+/// does not create a negative out.
+pub fn scale_offensive_rates(rates: &HitterRates, factor: f64) -> HitterRates {
+    let cap = |rate: f64| (rate * factor).clamp(0.0, 1.0);
+    let mut k = cap(rates.k);
+    let mut bb = cap(rates.bb);
+    let mut hbp = cap(rates.hbp);
+    let mut single = cap(rates.single);
+    let mut double = cap(rates.double);
+    let mut triple = cap(rates.triple);
+    let mut hr = cap(rates.hr);
+    let summed = k + bb + hbp + single + double + triple + hr;
+    if summed > 1.0 {
+        let scale = 1.0 / summed;
+        k *= scale;
+        bb *= scale;
+        hbp *= scale;
+        single *= scale;
+        double *= scale;
+        triple *= scale;
+        hr *= scale;
+        return HitterRates {
+            k,
+            bb,
+            hbp,
+            single,
+            double,
+            triple,
+            hr,
+            bip_out: 0.0,
+        };
+    }
+    HitterRates {
+        k,
+        bb,
+        hbp,
+        single,
+        double,
+        triple,
+        hr,
+        bip_out: 1.0 - summed,
+    }
+}
+
 fn odds(rate: f64) -> f64 {
     if rate <= 0.0 {
         return 0.0;
@@ -2550,5 +2598,50 @@ mod tests {
         let mut sim = Sim::from_seed(11);
         let dice = sim.resolve(&input).dice.unwrap();
         assert_eq!(dice.neutral_park, dice.probabilities);
+    }
+
+    #[test]
+    fn stay_in_rates_scale_walks_and_cap_a_doubled_rate_without_a_negative_out() {
+        let walked = HitterRates {
+            k: 0.20,
+            bb: 0.08,
+            hbp: 0.01,
+            single: 0.14,
+            double: 0.04,
+            triple: 0.005,
+            hr: 0.03,
+            bip_out: 0.495,
+        };
+        let scaled = scale_offensive_rates(&walked, 1.5);
+        assert!((scaled.bb - 0.12).abs() < 1e-12);
+        assert!((scaled.k - 0.30).abs() < 1e-12);
+        assert!((scaled.hr - 0.045).abs() < 1e-12);
+        assert!((scaled.sum() - 1.0).abs() < 1e-9);
+        assert!(scaled.bip_out > 0.0);
+
+        let heavy = HitterRates {
+            k: 0.60,
+            bb: 0.20,
+            hbp: 0.05,
+            single: 0.10,
+            double: 0.02,
+            triple: 0.0,
+            hr: 0.02,
+            bip_out: 0.01,
+        };
+        let doubled = scale_offensive_rates(&heavy, 2.0);
+        assert!(
+            doubled.k <= 1.0,
+            "a doubled rate that would pass 1 is capped"
+        );
+        assert!(
+            doubled.bip_out >= 0.0,
+            "the bump does not create a negative out"
+        );
+        assert!((doubled.sum() - 1.0).abs() < 1e-9);
+        assert!(
+            doubled.k < 1.0,
+            "the outs are reconciled by scaling the capped rates back"
+        );
     }
 }

@@ -196,17 +196,29 @@ def scoreboard(play, box, teams):
 
 
 def pitching_coach_line(play, user, need):
-    """What the pitching coach says when a human must pull his pitcher, or None."""
+    """What the pitching coach says when a human must pull his pitcher, or when the man on the mound is at his fatigue line."""
     from ulmg import pitching_coach, sim_game
 
     if (
-        need is None
-        or need.kind != sim_game.PITCHER_NEED
-        or need.player is None
-        or not play.fold.holds(user, need.side)
+        need is not None
+        and need.kind == sim_game.PITCHER_NEED
+        and need.player is not None
+        and play.fold.holds(user, need.side)
     ):
+        return pitching_coach.saying(play.game.id, need.player.id, need.reason)
+    state = play.state
+    if state is None:
         return None
-    return pitching_coach.saying(play.game.id, need.player.id, need.reason)
+    side = sim_game.fielding_side(state)
+    if not play.fold.holds(user, side):
+        return None
+    pitcher_id = sim_game.current_pitcher_id(state)
+    if not pitcher_id:
+        return None
+    fatigue = (state[side].get("fatigue") or {}).get(str(pitcher_id)) or {}
+    if not sim_game.pitcher_is_spent(fatigue):
+        return None
+    return pitching_coach.FATIGUE_WARNING
 
 
 # The cards
