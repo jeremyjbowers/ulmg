@@ -66,7 +66,7 @@ fn a_used_pitcher_cannot_reenter() {
 }
 
 #[test]
-fn fatigue_pulls_between_plate_appearances_and_blocks_the_spent_pitcher() {
+fn crossing_the_fatigue_line_finishes_the_plate_appearance_and_leaves_him_in() {
     let mut game = game(false);
     let starter = game.home.pitcher_slot.clone().unwrap();
     {
@@ -79,46 +79,25 @@ fn fatigue_pulls_between_plate_appearances_and_blocks_the_spent_pitcher() {
         .unwrap();
     assert!(game.log.len() > log_before);
     assert!(game.last_result.is_some(), "the plate appearance finished");
-    assert!(
-        game.home.pitcher_slot.is_none(),
-        "the mound is empty after the pull"
-    );
-    assert!(game.home.unavailable.contains(&starter));
-    let pull_at = game
-        .log
-        .iter()
-        .position(|entry| entry.text.contains("is pulled"))
-        .expect("pull is logged");
-    let pa_at = game
-        .log
-        .iter()
-        .position(|entry| entry.text.contains("walked"))
-        .expect("the plate appearance is logged");
-    assert!(pa_at < pull_at, "the plate appearance is not interrupted");
-
-    let err = game
-        .apply_plate_appearance(baseball_engine::harness::pitches_only(1))
-        .unwrap_err();
-    assert_eq!(err, GameError::PitcherRequired);
-
-    let mut manager = ComputerManager::from_seed(2);
-    let err = manager.choose(&mut game, &starter).unwrap_err();
     assert_eq!(
-        err,
-        GameError::Reentry {
-            player: starter.clone()
-        }
+        game.home.pitcher_slot.as_deref(),
+        Some(starter.as_str()),
+        "reaching the line does not take him off the mound"
     );
-
-    manager.assign_next(&mut game).unwrap();
-    assert!(game.home.pitcher_slot.is_some());
-    assert_ne!(game.home.pitcher_slot.as_deref(), Some(starter.as_str()));
-    game.apply_plate_appearance(baseball_engine::harness::holding_out(&game.bases))
+    assert!(!game.home.unavailable.contains(&starter));
+    assert!(
+        game.log
+            .iter()
+            .all(|entry| !entry.text.contains("is pulled")),
+        "the line is a warning, not a pull"
+    );
+    game.apply_plate_appearance(baseball_engine::harness::pitches_only(1))
         .unwrap();
+    assert_eq!(game.home.pitcher_slot.as_deref(), Some(starter.as_str()));
 }
 
 #[test]
-fn a_pitcher_left_in_past_the_fatigue_line_is_rejected() {
+fn a_pitcher_left_in_past_the_fatigue_line_keeps_pitching() {
     let mut game = game(false);
     let starter = game.home.pitcher_slot.clone().unwrap();
     {
@@ -126,24 +105,16 @@ fn a_pitcher_left_in_past_the_fatigue_line_is_rejected() {
         state.effort = 40.0;
         state.ceiling = 40.0;
     }
-    let outs = game.outs;
-    let log = game.log.len();
-    let err = game
-        .apply_plate_appearance(baseball_engine::harness::pitches_only(1))
-        .unwrap_err();
-    assert_eq!(
-        err,
-        GameError::LeftInPastFatigue {
-            player: starter.clone()
-        }
-    );
-    assert_eq!(game.outs, outs);
-    assert_eq!(game.log.len(), log);
+    game.apply_plate_appearance(baseball_engine::harness::pitches_only(1))
+        .unwrap();
     assert_eq!(game.home.pitcher_slot.as_deref(), Some(starter.as_str()));
+    assert!(!game.home.unavailable.contains(&starter));
+    assert_eq!(game.home.fatigue[&starter].batters_past_warning, 1);
 
-    let mut manager = ComputerManager::from_seed(3);
-    let err = manager.choose(&mut game, &starter).unwrap_err();
-    assert_eq!(err, GameError::LeftInPastFatigue { player: starter });
+    ComputerManager::from_seed(3)
+        .choose(&mut game, &starter)
+        .unwrap();
+    assert_eq!(game.home.pitcher_slot.as_deref(), Some(starter.as_str()));
 }
 
 #[test]
@@ -301,12 +272,18 @@ fn a_two_way_pitcher_stays_in_the_order_when_he_leaves_the_mound() {
     }
     game.apply_plate_appearance(baseball_engine::harness::pitches_only(4))
         .unwrap();
-    assert!(game.home.pitcher_slot.is_none());
+    assert_eq!(
+        game.home.pitcher_slot.as_deref(),
+        Some(two_way.as_str()),
+        "the fatigue line does not pull him"
+    );
+    let next = game.home.available[0].clone();
+    let mut manager = ComputerManager::from_seed(2);
+    manager.choose(&mut game, &next).unwrap();
     assert_eq!(game.home.lineup[dh_index(&game, Side::Home)].id, two_way);
     assert!(game.home.in_game.contains(&two_way));
     assert!(!game.home.unavailable.contains(&two_way));
 
-    let mut manager = ComputerManager::from_seed(2);
     let err = manager.choose(&mut game, &two_way).unwrap_err();
     assert_eq!(
         err,
@@ -314,7 +291,6 @@ fn a_two_way_pitcher_stays_in_the_order_when_he_leaves_the_mound() {
             player: two_way.clone()
         }
     );
-    manager.assign_next(&mut game).unwrap();
     assert_ne!(game.home.pitcher_slot.as_deref(), Some(two_way.as_str()));
 }
 
@@ -645,4 +621,111 @@ fn a_hit_and_run_is_named_after_the_batter() {
         .expect(&text);
     let walked = text.find("walked").expect(&text);
     assert!(skipped < walked, "{text}");
+}
+
+fn two_hundred() -> baseball_engine::HitterRates {
+    baseball_engine::HitterRates {
+        k: 0.20,
+        bb: 0.0,
+        hbp: 0.0,
+        single: 0.20,
+        double: 0.0,
+        triple: 0.0,
+        hr: 0.0,
+        bip_out: 0.60,
+    }
+}
+
+fn spend(game: &mut Game, side: Side) {
+    let id = game.club(side).pitcher_slot.clone().unwrap();
+    let state = game.club_mut(side).fatigue.get_mut(&id).unwrap();
+    state.effort = state.ceiling;
+}
+
+#[test]
+fn a_pitcher_left_in_past_the_line_boosts_the_next_two_batters_and_stays() {
+    let mut game = game(false);
+    let reliever = game.home.available[0].clone();
+    game.home.available.clear();
+    for batter in &mut game.away.lineup {
+        batter.rates = two_hundred();
+    }
+    let starter = game.home.pitcher_slot.clone().unwrap();
+    spend(&mut game, Side::Home);
+
+    let first = game
+        .plate_appearance_input(baseball_engine::PrePaCalls::default())
+        .unwrap();
+    assert!(
+        (first.rates.single - 0.30).abs() < 1e-9,
+        "the first batter past the line is a .300 hitter"
+    );
+    assert!((first.rates.k - 0.30).abs() < 1e-9);
+    assert!((first.rates.bip_out - 0.40).abs() < 1e-9);
+    assert!((baseball_engine::card_batting_average(&first.rates) - 0.30).abs() < 1e-9);
+
+    game.apply_plate_appearance(baseball_engine::harness::pitches_only(1))
+        .unwrap();
+    assert_eq!(game.home.pitcher_slot.as_deref(), Some(starter.as_str()));
+    assert!(
+        !game.home.unavailable.contains(&starter),
+        "staying past the line does not take him out of the game"
+    );
+    assert_eq!(game.home.fatigue[&starter].batters_past_warning, 1);
+
+    let second = game
+        .plate_appearance_input(baseball_engine::PrePaCalls::default())
+        .unwrap();
+    assert!(
+        (second.rates.single - 0.40).abs() < 1e-9,
+        "the batter after that is a .400 hitter"
+    );
+    assert!((second.rates.k - 0.40).abs() < 1e-9);
+    assert!((second.rates.bip_out - 0.20).abs() < 1e-9);
+    assert!((baseball_engine::card_batting_average(&second.rates) - 0.40).abs() < 1e-9);
+
+    game.home.available.push(reliever.clone());
+    ComputerManager::from_seed(4)
+        .choose(&mut game, &reliever)
+        .unwrap();
+    let cleared = game
+        .plate_appearance_input(baseball_engine::PrePaCalls::default())
+        .unwrap();
+    assert!(
+        (cleared.rates.single - 0.20).abs() < 1e-9,
+        "a new pitcher clears the bump"
+    );
+    assert_eq!(game.home.fatigue[&reliever].batters_past_warning, 0);
+
+    spend(&mut game, Side::Home);
+    let relief = game
+        .plate_appearance_input(baseball_engine::PrePaCalls::default())
+        .unwrap();
+    assert!(
+        (relief.rates.single - 0.30).abs() < 1e-9,
+        "a reliever past his own line is the same bump"
+    );
+    assert_eq!(game.home.pitcher_slot.as_deref(), Some(reliever.as_str()));
+    assert!(!game.home.unavailable.contains(&reliever));
+}
+
+#[test]
+fn the_computer_still_pulls_a_spent_pitcher_when_someone_can_pitch() {
+    let mut game = game(false);
+    let starter = game.home.pitcher_slot.clone().unwrap();
+    let reliever = game.home.available[0].clone();
+    spend(&mut game, Side::Home);
+    let mut manager = ComputerManager::from_seed(5);
+    let mut sim = Sim::from_seed(5);
+    baseball_engine::runner::step_plate_appearance(
+        &mut game,
+        &mut sim,
+        &mut manager,
+        &Governance::new(),
+        None,
+        &baseball_engine::Running::default(),
+    )
+    .unwrap();
+    assert_eq!(game.home.pitcher_slot.as_deref(), Some(reliever.as_str()));
+    assert_ne!(game.home.pitcher_slot.as_deref(), Some(starter.as_str()));
 }

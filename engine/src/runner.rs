@@ -41,13 +41,23 @@ pub fn step_plate_appearance(
     Ok(())
 }
 
-/// True when the mound is empty or its pitcher is spent, so a pitcher enters before the next plate appearance.
+/// True when the mound is empty, or its pitcher is past his fatigue line and another arm can enter.
+///
+/// A spent pitcher with nobody available stays on the mound. That plate appearance
+/// carries the stay-in penalty instead of a forced pitching change.
 pub fn needs_pitcher(game: &Game) -> bool {
     let side = game.fielding_side();
     match game.club(side).pitcher_slot.as_deref() {
         None => true,
-        Some(id) => game.pitcher_is_spent(side, id),
+        Some(id) => game.pitcher_is_spent(side, id) && relief_available(game, side),
     }
+}
+
+fn relief_available(game: &Game, side: crate::model::Side) -> bool {
+    let club = game.club(side);
+    club.available
+        .iter()
+        .any(|id| club.pitchers.iter().any(|card| card.id == *id))
 }
 
 pub fn play_game(

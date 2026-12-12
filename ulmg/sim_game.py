@@ -157,6 +157,18 @@ def can_play(user, game):
 # Engine cards
 
 
+def pitcher_is_spent(fatigue):
+    """The engine's fatigue line: effort has reached the ceiling drawn for this outing."""
+    if not fatigue:
+        return False
+    try:
+        ceiling = float(fatigue.get("ceiling") or 0)
+        effort = float(fatigue.get("effort") or 0)
+    except (TypeError, ValueError):
+        return False
+    return ceiling > 0 and effort >= ceiling
+
+
 def fatigue_problem(fatigue):
     if not fatigue:
         return "no fatigue profile"
@@ -1110,10 +1122,41 @@ def _apply_hook(play, side, pitcher, hook, role, groups, problem):
     return True
 
 
+def _pull_at_fatigue_line(play, side, pitcher, role, groups, problem):
+    """
+    The engine's fatigue line, for the computer. A reliever comes in when one
+    is available. With no one available he stays, and the plate appearances
+    past the line carry the stay-in penalty. Returns whether a reliever entered.
+    """
+    pid = current_pitcher_id(play.state)
+    fatigue = play.state[side].get("fatigue", {}).get(str(pid), {})
+    if not pitcher_is_spent(fatigue):
+        return False
+    text = f"{pitcher.name} has reached his fatigue line."
+    choice = planned_reliever(play, side, computer_manager.reliever, role, groups, problem)
+    payload = {"need": "fatigue", "pitcher": pitcher.id, "fatigue": dict(fatigue)}
+    if choice.player is None:
+        stayed = any(
+            e.kind == Event.DECISION and e.payload.get("need") == "fatigue" and e.payload.get("pitcher") == pitcher.id
+            for e in play.events
+        )
+        if not stayed:
+            decision(
+                play,
+                side,
+                f"{side_label(play.game, side)} computer: {text} No reliever is available, so {pitcher.name} "
+                f"stays in. {skipped_text(choice.skipped)}",
+                dict(payload, role=role, chose=None, skipped=[[p.id, r] for p, r in choice.skipped]),
+            )
+        return False
+    bring_in_reliever(play, side, role, choice, text, payload)
+    return True
+
+
 def computer_pitching_change(play):
     """
     A change the computer makes when nothing forces one: the pitcher's hook,
-    or a reliever giving way. Starters and relievers use the same hooks.
+    the fatigue line, or a reliever giving way. Starters and relievers use the same hooks.
     At the start of a half inning, a reliever whose
     role no longer applies gives way to an available arm of the role that
     does. A multi-inning reliever finishes his own outing instead, until the
@@ -1135,6 +1178,8 @@ def computer_pitching_change(play):
     changed = _apply_hook(play, side, pitcher, _mound_hook(play, side, pitcher), role, groups, problem)
     if changed is not None:
         return changed
+    if _pull_at_fatigue_line(play, side, pitcher, role, groups, problem):
+        return True
     if play.is_starter(side, pitcher):
         return False
 
