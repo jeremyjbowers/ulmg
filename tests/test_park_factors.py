@@ -120,6 +120,136 @@ class ParkFactorLoadTest(TestCase):
         return path
 
 
+class SutterHealthParkTest(TestCase):
+    def test_the_highlanders_play_at_sutter_health_park(self):
+        import importlib
+
+        from django.apps import apps
+
+        migration = importlib.import_module("ulmg.migrations.0131_sutter_health_park")
+        from ulmg.park_factors import SUTTER_HEALTH_PARK, venue_defaults
+
+        # The page also lists xwOBAcon, xBACON and HardHit. Venue has no columns for those.
+        defaults = venue_defaults(SUTTER_HEALTH_PARK)
+        self.assertEqual(defaults["pf_years"], "2025-2026")
+        self.assertEqual(defaults["pf_wobacon"], 111)
+        self.assertEqual(defaults["pf_bacon"], 109)
+        self.assertEqual(SUTTER_HEALTH_PARK["index_xwobacon"], "101")
+        self.assertEqual(SUTTER_HEALTH_PARK["index_xbacon"], "101")
+        self.assertEqual(SUTTER_HEALTH_PARK["index_hardhit"], "97")
+        self.assertNotIn("pf_xwobacon", defaults)
+        self.assertNotIn("pf_hardhit", defaults)
+
+        nyh = models.Team.objects.create(city="New York", abbreviation="NYH", nickname="Highlanders")
+        other = models.Team.objects.create(city="Boston", abbreviation="BOS", nickname="Beans")
+        previous = models.Venue.objects.create(
+            name="Yankee Stadium",
+            mlb_team="Yankees",
+            mlb_venue_id="3313",
+            mlb_venue_url="https://example.test/3313",
+            park_factor=102,
+            pf_hr=108,
+            team=nyh,
+        )
+        nyh.home_field = previous
+        nyh.save()
+        fenway = models.Venue.objects.create(
+            name="Fenway Park",
+            mlb_team="Red Sox",
+            mlb_venue_id="3",
+            mlb_venue_url="https://example.test/3",
+            park_factor=103,
+            pf_hr=97,
+            team=other,
+        )
+        other.home_field = fenway
+        other.save()
+        sutter = models.Venue.objects.create(
+            name="Sutter Health Park",
+            mlb_team="Athletics",
+            mlb_venue_id="2529",
+            mlb_venue_url="https://example.test/old",
+            park_factor=100,
+            rules={"roof": "open"},
+            sprites={"plate_svg": "<g></g>"},
+        )
+        highlander_colors = ["#003087", "#E4002C", "#0C2340", "#C4CED3", "#FFFFFF"]
+        other_colors = ["#0C2340", "#BD3039"]
+        for team, codes in ((nyh, highlander_colors), (other, other_colors)):
+            for slot, code in enumerate(codes, start=1):
+                models.TeamColor.objects.create(team=team, name=f"Slot {slot}", hex=code, sort_order=slot)
+
+        migration.give_nyh_sutter_health_park(apps, None)
+        migration.give_nyh_sutter_health_park(apps, None)
+
+        sutter.refresh_from_db()
+        nyh.refresh_from_db()
+        other.refresh_from_db()
+        previous.refresh_from_db()
+        fenway.refresh_from_db()
+
+        self.assertEqual(models.Venue.objects.filter(mlb_venue_id="2529").count(), 1)
+        self.assertEqual(sutter.name, "Sutter Health Park")
+        self.assertEqual(sutter.mlb_team, "Athletics")
+        self.assertEqual(sutter.park_factor, 111)
+        self.assertEqual(sutter.pf_wobacon, 111)
+        self.assertEqual(sutter.pf_bacon, 109)
+        self.assertEqual(sutter.pf_runs, 123)
+        self.assertEqual(sutter.pf_obp, 109)
+        self.assertEqual(sutter.pf_h, 110)
+        self.assertEqual(sutter.pf_1b, 105)
+        self.assertEqual(sutter.pf_2b, 120)
+        self.assertEqual(sutter.pf_3b, 76)
+        self.assertEqual(sutter.pf_hr, 124)
+        self.assertEqual(sutter.pf_bb, 107)
+        self.assertEqual(sutter.pf_so, 94)
+        self.assertEqual(sutter.pf_pa, 36371)
+        self.assertEqual(sutter.pf_years, "2025-2026")
+        self.assertIn("venueId=2529", sutter.mlb_venue_url)
+        self.assertEqual(sutter.rules, {"roof": "open"})
+        self.assertEqual(sutter.sprites, {"plate_svg": "<g></g>"})
+        self.assertEqual(nyh.home_field_id, sutter.id)
+        self.assertEqual(sutter.team_id, nyh.id)
+        self.assertEqual(previous.park_factor, 102)
+        self.assertEqual(previous.pf_hr, 108)
+        self.assertEqual(other.home_field_id, fenway.id)
+        self.assertEqual(fenway.park_factor, 103)
+        self.assertEqual(fenway.pf_hr, 97)
+        self.assertEqual(fenway.team_id, other.id)
+        self.assertEqual(
+            list(models.TeamColor.objects.filter(team=nyh).order_by("sort_order").values_list("hex", flat=True)),
+            highlander_colors,
+        )
+        self.assertEqual(
+            list(models.TeamColor.objects.filter(team=other).order_by("sort_order").values_list("hex", flat=True)),
+            other_colors,
+        )
+        self.assertEqual(
+            migration.Migration.dependencies,
+            [("ulmg", "0130_halfplan_starter_mirp")],
+        )
+
+    def test_a_league_without_the_highlanders_is_left_alone(self):
+        import importlib
+
+        from django.apps import apps
+
+        migration = importlib.import_module("ulmg.migrations.0131_sutter_health_park")
+
+        kept = models.Venue.objects.create(
+            name="Fenway Park",
+            mlb_team="Red Sox",
+            mlb_venue_id="3",
+            mlb_venue_url="https://example.test/3",
+            park_factor=103,
+        )
+        migration.give_nyh_sutter_health_park(apps, None)
+        kept.refresh_from_db()
+        self.assertEqual(kept.park_factor, 103)
+        self.assertEqual(models.Venue.objects.filter(mlb_venue_id="2529").count(), 0)
+        self.assertEqual(models.Team.objects.count(), 0)
+
+
 class ParkFactorLiveTest(TestCase):
     def test_the_savant_leaderboard_loads_coors(self):
         out = StringIO()
