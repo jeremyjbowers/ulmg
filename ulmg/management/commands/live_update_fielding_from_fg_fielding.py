@@ -51,7 +51,13 @@ class Command(BaseCommand):
 
     def find_players(self, row, dry_run):
         """Every player this row belongs to, including one still stored under a minor-league FanGraphs id."""
-        players = utils.players_for_fangraphs_row(row.get('playerid'), row.get('xMLBAMID'), row.get('PlayerName'))
+        players = utils.players_for_fangraphs_row(
+            row.get('playerid'),
+            row.get('xMLBAMID'),
+            row.get('PlayerName'),
+            birthdate=utils.fangraphs_row_birthdate(row),
+            bref_id=utils.fangraphs_row_bref_id(row),
+        )
         if not dry_run:
             for player in players:
                 utils.remember_fangraphs_ids(player, row.get('playerid'), row.get('xMLBAMID'))

@@ -70,6 +70,76 @@ class Command(BaseCommand):
 
         return v
 
+    def apply_stat(self, stat, season, league, side, classification):
+        """Write one FanGraphs stat row onto the players it belongs to."""
+        stat_dict = {self._process_k(k): self._process_v(k, v) for k, v in stat.items()}
+        mlbam_id = None
+        fg_id = None
+
+        if stat.get('UPID'):
+            fg_id = stat.get('UPID')
+
+        if stat.get('minormasterid'):
+            fg_id = stat.get('minormasterid')
+
+        if stat.get('playerids'):
+            fg_id = stat.get('playerids')
+
+        if stat.get('playerid'):
+            fg_id = stat.get('playerid')
+
+        if stat.get('xMLBAMID'):
+            mlbam_id = stat.get('xMLBAMID')
+
+        fg_id = utils.fangraphs_id(fg_id)
+        mlbam_id = utils.fangraphs_id(mlbam_id)
+        # A minor-league FanGraphs id (sa3010329) does not match playerid, so one
+        # player with that name is the fallback. A shared name needs a birthdate.
+        players = utils.players_for_fangraphs_row(
+            fg_id,
+            mlbam_id,
+            stat.get('PlayerName'),
+            birthdate=utils.fangraphs_row_birthdate(stat),
+            bref_id=utils.fangraphs_row_bref_id(stat),
+        )
+
+        for p_obj in players:
+            matched_by_mlbam = bool(mlbam_id) and p_obj.mlbam_id == mlbam_id and p_obj.fg_id != fg_id
+            utils.remember_fangraphs_ids(p_obj, fg_id, mlbam_id)
+            if matched_by_mlbam and fg_id and p_obj.fg_id != fg_id:
+                p_obj.fg_id = fg_id
+                p_obj.save()
+            # Guard: Only create 1-mlb records if there are actual MLB stats
+            if league == "mlb":
+                has_stats = False
+                if side == "bat":
+                    has_stats = (stat_dict.get('pa') or 0) > 0
+                if side == "pit":
+                    # Accept either IP > 0 or Games > 0 as evidence of MLB appearance
+                    ip_val = stat_dict.get('ip') or 0
+                    g_val = stat_dict.get('g') or 0
+                    has_stats = (ip_val > 0) or (g_val > 0)
+
+                if not has_stats:
+                    # Skip creating an MLB classification for players without MLB appearances
+                    continue
+
+            pss_obj, created = models.PlayerStatSeason.objects.get_or_create(season=season, classification=classification, player=p_obj)
+
+            pss_obj.mlb_org = stat_dict.get('mlb_org')
+
+            if league == "mlb":
+                pss_obj.carded = True
+
+            if side == "bat":
+                pss_obj.hit_stats = stat_dict
+
+            if side == "pit":
+                pss_obj.pitch_stats = stat_dict
+
+            pss_obj.save()
+
+            print(created, pss_obj)
 
     def handle(self, *args, **options):
         season = utils.get_current_season()
@@ -85,65 +155,4 @@ class Command(BaseCommand):
                 stats = r.json()
 
                 for stat in stats:
-                    stat_dict = {self._process_k(k): self._process_v(k, v) for k, v in stat.items()}
-                    mlbam_id = None
-                    fg_id = None
-
-                    if stat.get('UPID'):
-                        fg_id = stat.get('UPID')
-
-                    if stat.get('minormasterid'):
-                        fg_id = stat.get('minormasterid')
-
-                    if stat.get('playerids'):
-                        fg_id = stat.get('playerids')
-
-                    if stat.get('playerid'):
-                        fg_id = stat.get('playerid')
-
-                    if stat.get('xMLBAMID'):
-                        mlbam_id = stat.get('xMLBAMID')
-
-                    fg_id = utils.fangraphs_id(fg_id)
-                    mlbam_id = utils.fangraphs_id(mlbam_id)
-                    # A minor-league FanGraphs id (sa3010329) does not match playerid, so the name is the fallback.
-                    players = utils.players_for_fangraphs_row(fg_id, mlbam_id, stat.get('PlayerName'))
-
-                    for p_obj in players:
-                        matched_by_mlbam = bool(mlbam_id) and p_obj.mlbam_id == mlbam_id and p_obj.fg_id != fg_id
-                        utils.remember_fangraphs_ids(p_obj, fg_id, mlbam_id)
-                        if matched_by_mlbam and fg_id and p_obj.fg_id != fg_id:
-                            p_obj.fg_id = fg_id
-                            p_obj.save()
-                        # Guard: Only create 1-mlb records if there are actual MLB stats
-                        if league == "mlb":
-                            has_stats = False
-                            if side == "bat":
-                                has_stats = (stat_dict.get('pa') or 0) > 0
-                            if side == "pit":
-                                # Accept either IP > 0 or Games > 0 as evidence of MLB appearance
-                                ip_val = stat_dict.get('ip') or 0
-                                g_val = stat_dict.get('g') or 0
-                                has_stats = (ip_val > 0) or (g_val > 0)
-
-                            if not has_stats:
-                                # Skip creating an MLB classification for players without MLB appearances
-                                continue
-
-                        pss_obj, created = models.PlayerStatSeason.objects.get_or_create(season=season, classification=classification, player=p_obj)
-
-                        pss_obj.mlb_org = stat_dict.get('mlb_org')
-
-                        if league == "mlb":
-                            pss_obj.carded = True
-
-                        if side == "bat":
-                            pss_obj.hit_stats = stat_dict
-
-                        if side == "pit":
-                            pss_obj.pitch_stats = stat_dict
-
-                        pss_obj.save()
-
-                        print(created, pss_obj)
-                            
+                    self.apply_stat(stat, season, league, side, classification)
