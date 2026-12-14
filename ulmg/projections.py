@@ -81,6 +81,8 @@ def load_projections(directory, *, dry_run=False):
                     row.get("PlayerId") or row.get("playerid"),
                     row.get("MLBAMID") or row.get("xMLBAMID"),
                     row.get("Name") or row.get("PlayerName"),
+                    birthdate=utils.fangraphs_row_birthdate(row),
+                    bref_id=utils.fangraphs_row_bref_id(row),
                 )
                 if not players:
                     summary["skipped"] += 1

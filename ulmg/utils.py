@@ -160,16 +160,78 @@ def _numeric_fg_id(player):
     return bool(player.fg_id) and str(player.fg_id).isdigit()
 
 
-def players_for_fangraphs_row(fg_id, mlbam_id, name=None):
+def _as_date(value):
+    """A calendar date from a FanGraphs cell, or None when the cell is not one."""
+    if value is None or value is False or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    year = getattr(value, "year", None)
+    month = getattr(value, "month", None)
+    day = getattr(value, "day", None)
+    if (
+        isinstance(year, int)
+        and isinstance(month, int)
+        and isinstance(day, int)
+        and not isinstance(value, (int, float, str))
+    ):
+        try:
+            return datetime(year, month, day).date()
+        except ValueError:
+            return None
+    text = str(value).strip()
+    if len(text) >= 10 and text[4:5] == "-" and text[7:8] == "-":
+        try:
+            return datetime.strptime(text[:10], "%Y-%m-%d").date()
+        except ValueError:
+            return None
+    return None
+
+
+def _text_id(value):
+    if value is None or value is False or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    if text.endswith(".0") and text[:-2].isdigit():
+        text = text[:-2]
+    return text or None
+
+
+def fangraphs_row_birthdate(row):
+    """Birthdate cell on a FanGraphs row, when the file has one."""
+    if not isinstance(row, dict):
+        return None
+    for key in ("birthdate", "birthDate", "BirthDate", "born"):
+        if row.get(key) not in (None, ""):
+            return row.get(key)
+    return None
+
+
+def fangraphs_row_bref_id(row):
+    """Baseball-reference id cell on a FanGraphs row, when the file has one."""
+    if not isinstance(row, dict):
+        return None
+    for key in ("bref_id", "bbrefid", "bbref_id", "bbrefId", "key_bbref"):
+        if row.get(key) not in (None, ""):
+            return row.get(key)
+    return None
+
+
+def players_for_fangraphs_row(fg_id, mlbam_id, name=None, birthdate=None, bref_id=None):
     """
     Player rows a FanGraphs leaderboard row belongs to.
-    Ids are tried first. A player still filed under a minor-league FanGraphs id
-    (sa3010329) is included by exact name when that name is unambiguous.
+
+    A FanGraphs id, an MLBAM id, or a baseball-reference id matches on its own.
+    When none of those match, the row matches a player only with his name and
+    birthdate. A name with no birthdate matches only when one player has it,
+    so two people who share a name are left alone. A minor-league FanGraphs id
+    (sa3010329) still matches that one player by name.
     """
     from ulmg import models
 
     fg_id = fangraphs_id(fg_id)
     mlbam_id = fangraphs_id(mlbam_id)
+    bref_id = _text_id(bref_id)
     found = []
     seen = set()
 
@@ -183,18 +245,20 @@ def players_for_fangraphs_row(fg_id, mlbam_id, name=None):
         add(models.Player.objects.filter(fg_id=fg_id))
     if mlbam_id:
         add(models.Player.objects.filter(mlbam_id=mlbam_id))
+    if bref_id:
+        add(models.Player.objects.filter(bref_id=bref_id))
+    if found:
+        return found
 
-    named = []
-    if name and str(name).strip():
-        named = list(models.Player.objects.filter(name__iexact=str(name).strip()))
-    stale = [player for player in named if not _numeric_fg_id(player)]
-    if not found:
-        if len(named) == 1:
-            add(named)
-        elif len(stale) == 1:
-            add(stale)
-    else:
-        add(stale)
+    if not name or not str(name).strip():
+        return found
+    named = list(models.Player.objects.filter(name__iexact=str(name).strip()))
+    born = _as_date(birthdate)
+    if born:
+        add(player for player in named if player.birthdate == born)
+        return found
+    if len(named) == 1:
+        add(named)
     return found
 
 

@@ -895,14 +895,14 @@ class LoadFieldingTestCase(TestCase):
         self.assertIn("C", pss.fielding_stats)
         self.assertEqual(catcher.fg_id, "25816")
 
-    def test_the_same_name_on_a_stale_id_is_updated_with_the_id_match(self):
-        shell = models.Player.objects.create(name="Shea Langeliers", position="C", fg_id="25816")
-        real = models.Player.objects.create(name="Shea Langeliers", position="C", fg_id="sa3010329")
-        shell_pss = models.PlayerStatSeason.objects.create(
-            player=shell, season=2026, classification="1-mlb", hit_stats=processed(FG_HITTER_ROW)
+    def test_a_shared_name_on_a_stale_id_does_not_take_the_matched_players_fielding(self):
+        matched = models.Player.objects.create(name="Shea Langeliers", position="C", fg_id="25816")
+        namesake = models.Player.objects.create(name="Shea Langeliers", position="C", fg_id="sa3010329")
+        matched_pss = models.PlayerStatSeason.objects.create(
+            player=matched, season=2026, classification="1-mlb", hit_stats=processed(FG_HITTER_ROW)
         )
-        real_pss = models.PlayerStatSeason.objects.create(
-            player=real, season=2026, classification="1-mlb", hit_stats=processed(FG_HITTER_ROW)
+        namesake_pss = models.PlayerStatSeason.objects.create(
+            player=namesake, season=2026, classification="1-mlb", hit_stats=processed(FG_HITTER_ROW)
         )
         self._load_rows([{
             "playerid": 25816,
@@ -911,12 +911,12 @@ class LoadFieldingTestCase(TestCase):
             "Inn": 634.0,
             "FRP": -5.0,
         }], 2026)
-        shell_pss.refresh_from_db()
-        real_pss.refresh_from_db()
-        real.refresh_from_db()
-        self.assertIn("C", shell_pss.fielding_stats)
-        self.assertIn("C", real_pss.fielding_stats)
-        self.assertEqual(real.fg_id, "25816")
+        matched_pss.refresh_from_db()
+        namesake_pss.refresh_from_db()
+        namesake.refresh_from_db()
+        self.assertIn("C", matched_pss.fielding_stats)
+        self.assertIsNone(namesake_pss.fielding_stats)
+        self.assertEqual(namesake.fg_id, "sa3010329")
 
     def test_two_stale_ids_with_the_same_name_are_not_guessed(self):
         players = [
