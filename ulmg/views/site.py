@@ -39,7 +39,7 @@ def index(request):
 
     def _get_teams():
         from django.db.models import Count, Q
-        return list(models.Team.objects.select_related('owner_obj').annotate(
+        return list(models.Team.objects.select_related('owner_obj', 'home_field').annotate(
             c_count=Count('player', filter=Q(player__position='C')),
             if_count=Count('player', filter=Q(player__position='IF')),
             of_count=Count('player', filter=Q(player__position='OF')),

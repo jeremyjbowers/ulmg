@@ -5,4 +5,5 @@
     </h1>
     {% if team.championships != "" %}<p class="text-sm text-gray-600 mb-2">{% for c in team.championships %}🏆 {{ c }}{% if forloop.last %}{% else %}, {% endif %}{% endfor %}</p>{% endif %}
     <p class="text-lg text-gray-700">{{ team.division }} division{% if team.owner_obj %} — {{ team.owner_obj.name }}{% endif %}</p>
+    {% if team.home_field.name %}<p class="text-sm text-gray-600">{{ team.home_field.name }}</p>{% endif %}
 </div>

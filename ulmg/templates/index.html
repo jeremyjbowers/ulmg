@@ -87,6 +87,9 @@
                             {{ team.city }} {{ team.nickname }}
                         </a>
                     </h3>
+                    {% if team.home_field.name %}
+                    <p class="text-xs text-gray-600">{{ team.home_field.name }}</p>
+                    {% endif %}
                     {% if team.owner_obj %}
                     <p class="text-xs text-gray-500 font-medium">{{ team.owner_obj.name }}</p>
                     {% if team.owner_obj.email %}
