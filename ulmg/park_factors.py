@@ -107,6 +107,52 @@ def rows_from_file(path):
     return parks_from_html(text)
 
 
+# Sutter Health Park, Sacramento, is MLB venue 2529 (the same id as the dimension file).
+# Statcast names a multi-year window with year_range, and Venue.pf_years stores that
+# string, so this 2025-2026 Athletics row is one park. xwOBAcon, xBACON and HardHit
+# are on the leaderboard and are not Venue columns.
+SUTTER_HEALTH_PARK = {
+    "venue_id": "2529",
+    "venue_name": "Sutter Health Park",
+    "name_display_club": "Athletics",
+    "index_woba": "111",
+    "index_wobacon": "111",
+    "index_xwobacon": "101",
+    "index_xbacon": "101",
+    "index_hardhit": "97",
+    "index_bacon": "109",
+    "index_runs": "123",
+    "index_obp": "109",
+    "index_hits": "110",
+    "index_1b": "105",
+    "index_2b": "120",
+    "index_3b": "76",
+    "index_hr": "124",
+    "index_bb": "107",
+    "index_so": "94",
+    "year_range": "2025-2026",
+    "n_pa": "36371",
+}
+
+
+def store_sutter_health_park(venue_model=None, team_model=None):
+    """Upsert Sutter Health Park by MLB venue id and point the Highlanders' home field at it."""
+    from ulmg import models
+
+    venues = venue_model or models.Venue
+    teams = team_model or models.Team
+    venue, _created = venues.objects.update_or_create(
+        mlb_venue_id=str(SUTTER_HEALTH_PARK["venue_id"]),
+        defaults=venue_defaults(SUTTER_HEALTH_PARK),
+    )
+    highlanders = teams.objects.filter(abbreviation="NYH").first()
+    if highlanders is None:
+        return venue
+    teams.objects.filter(pk=highlanders.pk).update(home_field_id=venue.pk)
+    venues.objects.filter(pk=venue.pk).exclude(team_id=highlanders.pk).update(team_id=highlanders.pk)
+    return venue
+
+
 def load_parks(rows, dry_run=False):
     """Upsert each park by MLB venue id. A dry run counts the rows and writes nothing."""
     from ulmg import models
