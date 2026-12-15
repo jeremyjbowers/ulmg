@@ -99,19 +99,24 @@ def _bases(occupied=None):
     return bases
 
 
-def _pa(batting, batter, pitcher, outcome, *, inning=1, half="top", outs=0, bases=None, after=None, outs_added=0, runs=0, baserunning=None, completed=True):
+def _pa(batting, batter, pitcher, outcome, *, inning=1, half="top", outs=0, bases=None, after=None, outs_added=0, runs=0, baserunning=None, completed=True, held=False, runner_only=False):
+    result = {
+        "outcome": outcome,
+        "batter_completed": completed,
+        "change": {"outs_added": outs_added, "runs_scored": runs, "bases": _bases(after)},
+        "pitches": [] if runner_only else [{}],
+        "baserunning": baserunning or [],
+    }
+    if held:
+        result["held_for_second_steal"] = True
+    if runner_only:
+        result["baserunning_only"] = True
     return _event(Event.PLATE_APPEARANCE, {
         "batting": batting,
         "batter": batter.id,
         "pitcher": pitcher.id,
         "before": {"inning": inning, "half": half, "outs": outs, "bases": _bases(bases)},
-        "result": {
-            "outcome": outcome,
-            "batter_completed": completed,
-            "change": {"outs_added": outs_added, "runs_scored": runs, "bases": _bases(after)},
-            "pitches": [{}],
-            "baserunning": baserunning or [],
-        },
+        "result": result,
     })
 
 
@@ -204,6 +209,38 @@ class BoxScoreNotesTest(TestCase):
         self.assertEqual(notes["IBB"], "Matt Olson (1, by Chris Sale)")
         self.assertEqual(notes["DP"], "ATL 1")
         self.assertEqual(notes["LOB"], "ATL 0, CHI 0")
+
+    def test_a_runner_only_play_counts_the_running_and_not_the_batter(self):
+        events = [
+            self.start(),
+            _pa(
+                AWAY, self.tatis, self.burke, "held_steal", completed=False, held=True, runner_only=True,
+                bases={"first": self.soto.id}, after={"second": self.soto.id},
+                baserunning=[{"StolenBase": {"runner": str(self.soto.id), "to": "Second"}}],
+            ),
+            _pa(
+                AWAY, self.tatis, self.burke, "caught_stealing", completed=False, runner_only=True, outs=0,
+                bases={"first": self.acuna.id}, outs_added=1,
+                baserunning=[{"CaughtStealing": {"runner": str(self.acuna.id), "at": "Second"}}],
+            ),
+            _pa(
+                AWAY, self.tatis, self.burke, "picked_off", completed=False, runner_only=True, outs=1,
+                bases={"first": self.soto.id}, outs_added=1,
+                baserunning=[{"PickedOff": {"runner": str(self.soto.id), "at": "First"}}],
+            ),
+        ]
+        box = self.box(events)
+        soto = next(line for line in box.batting[AWAY] if line.player == self.soto)
+        acuna = next(line for line in box.batting[AWAY] if line.player == self.acuna)
+        tatis = next(line for line in box.batting[AWAY] if line.player == self.tatis)
+        burke = next(line for line in box.pitching[HOME] if line.player == self.burke)
+        self.assertEqual(soto.sb, 1)
+        self.assertEqual(acuna.cs, 1)
+        self.assertEqual(tatis.pa, 0)
+        self.assertEqual(tatis.ab, 0)
+        self.assertEqual(burke.outs, 2)
+        self.assertEqual(burke.bf, 0)
+        self.assertEqual(len(box.notes and [note for note in box.notes if note.label == "SB"]), 1)
 
     def test_the_number_is_the_season_total_through_that_play(self):
         season = SeasonSoFar(batting={self.tatis.id: {"2b": 6}, self.soto.id: {"hr": 7}})

@@ -503,15 +503,6 @@ def box_score(log, events=None, *, season=None):
         change = result["change"]
         completed = result["batter_completed"]
         index = len(appearances)
-        if result.get("held_for_second_steal"):
-            # The steal of second counts. The plate appearance is the continuation, so the decision indexes do not move.
-            for running in result["baserunning"]:
-                kind, runner, body = _runner(running)
-                if kind == "StolenBase":
-                    batting[bats][runner].sb += 1
-                    _mark("SB", batting[bats][runner].player, f"{_base_word(body)} base off {pitcher.player.name}")
-            continue
-
         key = (before["inning"], before["half"])
         if key != half:
             half = key
@@ -524,6 +515,26 @@ def box_score(log, events=None, *, season=None):
                 responsible[int(ghost)] = pitcher_id
                 unearned.add(int(ghost))
         by_inning[bats].setdefault(before["inning"], 0)
+
+        if result.get("baserunning_only") or result.get("held_for_second_steal"):
+            # A steal, caught stealing, or pickoff. The batter has not been faced, so this is not a plate appearance.
+            outs_added = change["outs_added"]
+            if score[fields] > score[bats]:
+                pitcher.lead_outs += outs_added
+            pitcher.outs += outs_added
+            for running in result.get("baserunning") or []:
+                kind, runner, body = _runner(running)
+                if kind == "StolenBase":
+                    batting[bats][runner].sb += 1
+                    _mark("SB", batting[bats][runner].player, f"{_base_word(body)} base off {pitcher.player.name}")
+                elif kind == "CaughtStealing":
+                    batting[bats][runner].cs += 1
+                    _mark("CS", batting[bats][runner].player, f"{_base_word(body)} base by {pitcher.player.name}")
+            phantom += outs_added
+            responsible = {rid: responsible.get(rid, pitcher_id) for rid in _bases(change["bases"])}
+            if before["outs"] + outs_added >= 3:
+                team_lob[bats] += len(_bases(change["bases"]))
+            continue
 
         score_before = dict(score)
         if score[fields] > score[bats]:

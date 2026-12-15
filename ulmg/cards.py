@@ -17,6 +17,17 @@ SELECTIVE_STEAL_ATTEMPT_RATE = 0.11
 # It sits above SELECTIVE_STEAL_ATTEMPT_RATE, so the engine haircuts steal success until a sample exists.
 DEFAULT_SEASON_STEAL_ATTEMPT_RATE = 0.25
 
+# How much of the card rate an attempt above the selective rate is worth.
+# The same weight as MARGINAL_STEAL_SUCCESS in the engine.
+MARGINAL_STEAL_SUCCESS = 0.5
+
+# Chance a runner who is going is picked off, before the steal is decided.
+# The same chance as PICKOFF_ON_STEAL in the engine. The question quotes it. The draw stays in the engine.
+PICKOFF_ON_STEAL = 0.04
+
+# Steal success when the card has no rate. The same constant as STEAL_SUCCESS_RATE in the engine.
+STEAL_SUCCESS_RATE = 0.75
+
 # Caught stealing against a league catcher, 2024 MLB: 961 / (3,617 + 961).
 # The same totals as computer_manager's league steal rate, and LEAGUE_CATCHER_CS_RATE in the engine.
 LEAGUE_CATCHER_CS_RATE = 961 / (3617 + 961)
@@ -224,6 +235,33 @@ def steal_attempt_rate(hit_stats):
     if times_on_first <= 0:
         return None
     return (_number(hit_stats, "sb") + _number(hit_stats, "cs")) / times_on_first
+
+
+def attempt_success_factor(attempt_rate):
+    """1 at or under the selective rate. Above it, the extra attempts are worth MARGINAL_STEAL_SUCCESS."""
+    if attempt_rate is None:
+        return 1.0
+    try:
+        rate = float(attempt_rate)
+    except (TypeError, ValueError):
+        return 1.0
+    if rate != rate or rate <= SELECTIVE_STEAL_ATTEMPT_RATE:
+        return 1.0
+    selective = SELECTIVE_STEAL_ATTEMPT_RATE / rate
+    return selective + (1.0 - selective) * MARGINAL_STEAL_SUCCESS
+
+
+def adjusted_steal_success(rating, catcher_cs, attempt_rate):
+    """
+    The rate the engine draws: the card, moved by the catcher's caught-stealing rate, then by the attempt factor.
+    No card rate is STEAL_SUCCESS_RATE. No catcher rate is the league rate, which leaves the card rate.
+    """
+    base = STEAL_SUCCESS_RATE if rating is None else float(rating)
+    cs = LEAGUE_CATCHER_CS_RATE if catcher_cs is None else float(catcher_cs)
+    outs = (1.0 - base) * (cs / LEAGUE_CATCHER_CS_RATE)
+    outs = min(1.0, max(0.0, outs))
+    success = (1.0 - outs) * attempt_success_factor(attempt_rate)
+    return min(1.0, max(0.0, success))
 
 
 def season_attempt_rate(hit_rows):

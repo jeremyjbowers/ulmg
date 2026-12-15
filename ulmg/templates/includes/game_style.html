@@ -335,6 +335,8 @@ dialog.hud-autoplay p { flex-basis: 100%; margin: 0; }
   .hud-banner .small { font-size: 13px; }
   .hud-playdock { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px 16px; background: var(--panel); border-top: 2px solid var(--ink); z-index: 50; }
   .hud-playdock .hud-pace, .hud-playdock .hud-why { display: none; }
+  .hud-confirm { position: fixed; left: 0; right: 0; bottom: 84px; z-index: 49; margin: 0; }
+  body:has(.hud-confirm) { padding-bottom: 168px; }
   .hud-btn.play { min-height: 56px; }
   body { padding-bottom: 84px; }
   body:has([data-autoplay-open]) { padding-bottom: 148px; }

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from ulmg import models, season_record
+from ulmg import cards, models, season_record
 
 FIXTURE = Path(__file__).resolve().parent.parent / "engine" / "fixtures" / "run_environment.json"
 
@@ -110,6 +110,39 @@ class TeamRow:
 
 
 @dataclass
+class Steals:
+    attempts: int
+    times_on_first: int
+    attempt_rate: float
+    stolen: int
+    caught: int
+    success: float
+    pickoffs: int
+    above_line: bool
+    no_times_on_first: bool
+
+    @property
+    def line_display(self):
+        return f"{cards.SELECTIVE_STEAL_ATTEMPT_RATE * 100:.0f}%"
+
+    @property
+    def attempt_display(self):
+        return f"{self.attempt_rate * 100:.1f}%"
+
+    @property
+    def success_display(self):
+        if self.attempts == 0:
+            return "—"
+        return f"{self.success * 100:.1f}%"
+
+    @property
+    def verdict(self):
+        if self.above_line:
+            return "Above the 11% line"
+        return "At or under the 11% line"
+
+
+@dataclass
 class Report:
     season: int
     games: int
@@ -118,6 +151,7 @@ class Report:
     distribution: list
     teams: list
     expected: dict
+    steals: object = None
 
 
 def _share_margin(p, n):
@@ -196,6 +230,49 @@ def _teams(season):
     return rows
 
 
+def _counting(stats, key):
+    try:
+        return int((stats or {}).get(key) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _steals(season):
+    """Attempts, the 11% line, success, caught stealing, and pickoffs from final games."""
+    rows = list(
+        models.PlayerStatSeason.objects.filter(
+            season=season, classification=season_record.ULMG, is_career=False
+        ).values_list("hit_stats", flat=True)
+    )
+    stolen = caught = singles = walks = hit_by_pitch = 0
+    for stats in rows:
+        stolen += _counting(stats, "sb")
+        caught += _counting(stats, "cs")
+        singles += _counting(stats, "1b")
+        walks += _counting(stats, "bb")
+        hit_by_pitch += _counting(stats, "hbp")
+    times_on_first = singles + walks + hit_by_pitch
+    attempts = stolen + caught
+    rate = cards.season_attempt_rate(rows)
+    pickoffs = 0
+    logs = season_record.final_logs(season)
+    for event in models.GameEvent.objects.filter(log__in=logs, kind=models.GameEvent.PLATE_APPEARANCE):
+        for running in ((event.payload or {}).get("result") or {}).get("baserunning") or []:
+            if isinstance(running, dict) and "PickedOff" in running:
+                pickoffs += 1
+    return Steals(
+        attempts=attempts,
+        times_on_first=times_on_first,
+        attempt_rate=rate,
+        stolen=stolen,
+        caught=caught,
+        success=(stolen / attempts) if attempts else 0.0,
+        pickoffs=pickoffs,
+        above_line=rate > cards.SELECTIVE_STEAL_ATTEMPT_RATE,
+        no_times_on_first=times_on_first <= 0,
+    )
+
+
 def report(season):
     """The season's run environment from its final games, against the engine's league-average games."""
     base = expected()
@@ -210,4 +287,5 @@ def report(season):
         distribution=_distribution(runs, base),
         teams=_teams(season),
         expected=base,
+        steals=_steals(season),
     )

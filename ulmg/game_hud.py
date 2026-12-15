@@ -423,8 +423,7 @@ def controls(play, user, need, can_step, teams):
         blocked = need.reason
     elif sim_game.lineup_pending(fold, user):
         blocked = sim_game.PROCEED
-    elif sim_game.pending_second_steal(play) is not None:
-        blocked = sim_game.SECOND_STEAL_WHY if fold.holds(user, batting) else sim_game.SECOND_STEAL_THEIRS
+    waiting = sim_game.pending_second_steal(play) is not None
 
     def button(label, key=None, call=None, tab=None, ok=True, live=False):
         return {"label": label, "key": key, "call": call, "tab": tab, "enabled": ok, "live": live and ok}
@@ -469,21 +468,21 @@ def controls(play, user, need, can_step, teams):
     if not first_pitch:
         defense_why.append("Pitching changes and defensive subs open after the first pitch.")
 
-    if can_step:
+    # The batting manager can swing after the steal. The fielding manager cannot bat for him.
+    play_enabled = can_step and not (waiting and not offense_mine)
+    if play_enabled:
         play_why = None
+    elif waiting and defense_mine:
+        play_why = sim_game.SECOND_STEAL_THEIRS
     elif blocked:
         play_why = blocked
     else:
         play_why = "You don't hold a seat in this game."
     return {
-        "play": {"enabled": can_step, "sub": f"{game_field.last_name(batter)} swings away", "why": play_why},
+        "play": {"enabled": play_enabled, "sub": f"{game_field.last_name(batter)} swings away", "why": play_why},
         "offense": {"team": teams[batting], "mine": offense_mine, "buttons": offense, "why": " ".join(reasons(offense_mine, offense_why))},
         "defense": {"team": teams[fielding], "mine": defense_mine, "buttons": defense, "why": " ".join(reasons(defense_mine, defense_why))},
     }
-
-
-# The engine sends a runner who has no steal-success rate at 75 percent.
-STEAL_SUCCESS = 0.75
 
 
 def confirmation(play, user, call):
@@ -516,8 +515,7 @@ def confirmation(play, user, call):
         if runner is None:
             return None
         player, base, nxt = runner
-        rate = _steal_pct(play, player)
-        return _confirm(call, f"{player.name}, on {base}, steals {nxt} {rate} of the time. Send him?", "Send him")
+        return _confirm(call, _send_him(f"{player.name}, on {base}, steals {nxt}", play, player), "Send him")
     if call == "hit_and_run" and not bases.get("first"):
         return None
     if call == "hit_and_run":
@@ -541,7 +539,7 @@ def confirmation(play, user, call):
 
 
 def second_steal_prompt(play, user):
-    """The one question after a stolen second: send him to third, or hold him. The rate is the raw card."""
+    """The one question after a stolen second: send him to third, or hold him. The rate is the draw, and the question names the pickoff."""
     from ulmg import sim_game
 
     if sim_game.pending_second_steal(play) is None:
@@ -553,11 +551,10 @@ def second_steal_prompt(play, user):
     if not runner_id:
         return None
     player = play.player(runner_id)
-    rate = _steal_pct(play, player)
     return {
         "call": sim_game.STEAL_THIRD,
         "label": "Steal",
-        "text": f"{player.name} stole second. He steals third {rate} of the time. Send him?",
+        "text": _send_him(f"{player.name} stole second. He steals third", play, player),
         "yes": "Send him",
         "no": sim_game.HOLD_RUNNER,
         "no_label": "Hold him",
@@ -596,10 +593,20 @@ def _grade_phrase(grade, noun):
     return f"{article} {grade} {noun}"
 
 
+def _send_him(lead, play, player):
+    return (
+        f"{lead} {_steal_pct(play, player)} of the time. "
+        f"Pitchers pick off a runner who goes {percent(cards.PICKOFF_ON_STEAL)} of the time. Send him?"
+    )
+
+
 def _steal_pct(play, player):
+    """The catcher-adjusted, attempt-weighted rate the engine draws. The printed card stays the raw rate."""
+    from ulmg import sim_game
+
     card = play.card(player)
     rate = getattr(card, "steal_success", None) if card is not None else None
-    return percent(STEAL_SUCCESS if rate is None else rate)
+    return percent(cards.adjusted_steal_success(rate, sim_game.catcher_throwing(play), play.season_attempt_rate()))
 
 
 def recent_plays(events, plate_appearance):

@@ -934,9 +934,9 @@ impl Sim {
             input.situation.postseason,
         );
 
-        let mut bases = input.situation.bases.clone();
-        let mut events = Vec::new();
-        let mut outs_from_running = 0u8;
+        let bases = input.situation.bases.clone();
+        let events = Vec::new();
+        let outs_from_running = 0u8;
         let mut call_note = None;
 
         if input.calls.steal && !input.calls.hit_and_run {
@@ -945,75 +945,33 @@ impl Sim {
                     .and_then(|runner| input.running.runners.for_runner(runner))
                     .and_then(|rating| rating.steal_success);
                 // A runner who is going can be picked off before he goes. One who is not going cannot.
+                // The try ends here. The batter is a later call, so these two rolls are the whole play.
                 let picked_off = self.rng.gen::<f64>() < PICKOFF_ON_STEAL;
                 if picked_off {
                     let (next, event) = apply_pickoff(&bases, target);
-                    bases = next;
-                    events.push(event);
-                    outs_from_running = 1;
-                    if input.situation.outs + outs_from_running >= 3 {
-                        return self.package(
-                            input,
-                            PlateOutcome::PickedOff,
-                            Advancement {
-                                bases,
-                                outs_added: outs_from_running,
-                                runs_scored: 0,
-                                events,
-                                batter_completed: false,
-                            },
-                            None,
-                        );
-                    }
-                } else {
-                    let success = self.rng.gen::<f64>()
-                        < adjusted_steal_success(
-                            rating,
-                            input.running.catcher_cs,
-                            input.running.steal_attempt_rate,
-                        );
-                    let (next, event) = apply_steal(&bases, target, success);
-                    bases = next;
-                    events.push(event);
-                    if !success {
-                        outs_from_running = 1;
-                        if input.situation.outs + outs_from_running >= 3 {
-                            return self.package(
-                                input,
-                                PlateOutcome::CaughtStealing,
-                                Advancement {
-                                    bases,
-                                    outs_added: outs_from_running,
-                                    runs_scored: 0,
-                                    events,
-                                    batter_completed: false,
-                                },
-                                None,
-                            );
-                        }
-                    } else if input.running.hold_second_steal
-                        && matches!(target, StealTarget::Second)
-                        && bases.third.is_none()
-                        && input.situation.outs < 3
-                    {
-                        let mut held = self.package(
-                            input,
-                            PlateOutcome::HeldSteal,
-                            Advancement {
-                                bases,
-                                outs_added: 0,
-                                runs_scored: 0,
-                                events,
-                                batter_completed: false,
-                            },
-                            None,
-                        );
-                        held.held_for_second_steal = true;
-                        held.pitches.clear();
-                        held.count = Count::default();
-                        return held;
-                    }
+                    return self.runner_play(input, PlateOutcome::PickedOff, next, event, 1, false);
                 }
+                let success = self.rng.gen::<f64>()
+                    < adjusted_steal_success(
+                        rating,
+                        input.running.catcher_cs,
+                        input.running.steal_attempt_rate,
+                    );
+                let (next, event) = apply_steal(&bases, target, success);
+                if !success {
+                    return self.runner_play(input, PlateOutcome::CaughtStealing, next, event, 1, false);
+                }
+                let offer_third = matches!(target, StealTarget::Second)
+                    && next.third.is_none()
+                    && input.situation.outs < 3;
+                return self.runner_play(
+                    input,
+                    PlateOutcome::HeldSteal,
+                    next,
+                    event,
+                    0,
+                    offer_third,
+                );
             } else {
                 call_note = Some(CallNote::StealHeld);
             }
@@ -1240,6 +1198,41 @@ impl Sim {
         (read_outcome(probs, roll), roll)
     }
 
+    /// A tried steal, caught stealing, or pickoff. No pitches and no batter.
+    fn runner_play(
+        &self,
+        input: &PaInput,
+        outcome: PlateOutcome,
+        bases: Bases,
+        event: BaserunningEvent,
+        outs: u8,
+        held_for_second: bool,
+    ) -> PaResult {
+        PaResult {
+            batter_id: input.hitter_id.clone(),
+            pitcher_id: input.pitcher_id.clone(),
+            outcome,
+            batter_completed: false,
+            change: BaseOutRunChange {
+                outs_added: outs,
+                runs_scored: 0,
+                bases,
+            },
+            pitches: Vec::new(),
+            count: Count::default(),
+            baserunning: vec![event],
+            fielding: Fielding {
+                rating: input.defense,
+                in_play: false,
+                error: None,
+            },
+            call_note: None,
+            dice: None,
+            held_for_second_steal: held_for_second,
+            baserunning_only: true,
+        }
+    }
+
     fn package(
         &mut self,
         input: &PaInput,
@@ -1286,6 +1279,7 @@ impl Sim {
             call_note,
             dice: None,
             held_for_second_steal: false,
+            baserunning_only: false,
         }
     }
 
@@ -2362,18 +2356,84 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, BaserunningEvent::PickedOff { .. }))
             {
+                assert!(result.baserunning_only);
                 assert!(!result.held_for_second_steal);
+                assert!(!result.batter_completed);
+                assert!(result.pitches.is_empty());
                 continue;
             }
             assert!(!result.held_for_second_steal);
-            assert!(result.batter_completed);
-            assert_eq!(result.outcome, PlateOutcome::Strikeout);
+            assert!(result.baserunning_only);
+            assert!(!result.batter_completed);
+            assert!(result.pitches.is_empty());
+            assert_eq!(result.outcome, PlateOutcome::CaughtStealing);
             assert!(result.change.bases.first.is_none());
             assert!(result.change.bases.second.is_none());
+            assert_eq!(result.change.outs_added, 1);
             caught = true;
             break;
         }
-        assert!(caught, "a failed steal should finish the plate appearance");
+        assert!(caught, "a failed steal stops before the batter");
+    }
+
+    #[test]
+    fn a_steal_of_third_stops_before_the_batter() {
+        let mut input = sample_input(false);
+        input.situation.bases.second = Some("r2".into());
+        input.running.runners.second = Some(rated("r2", Some(1.0), None));
+        input.calls.steal = true;
+        input.rates = certain("k");
+        let mut stolen = false;
+        for seed in 0..40 {
+            let result = Sim::from_seed(seed).resolve(&input);
+            if result
+                .baserunning
+                .iter()
+                .any(|event| matches!(event, BaserunningEvent::PickedOff { .. }))
+            {
+                assert!(result.baserunning_only);
+                assert!(!result.batter_completed);
+                continue;
+            }
+            assert!(result.baserunning_only);
+            assert!(!result.held_for_second_steal);
+            assert!(!result.batter_completed);
+            assert!(result.pitches.is_empty());
+            assert_eq!(result.outcome, PlateOutcome::HeldSteal);
+            assert_eq!(result.change.bases.third.as_deref(), Some("r2"));
+            assert_eq!(result.change.outs_added, 0);
+            stolen = true;
+            break;
+        }
+        assert!(stolen, "a stolen third is its own play");
+    }
+
+    #[test]
+    fn a_pickoff_with_outs_left_does_not_resolve_the_batter() {
+        let mut input = runner_on_first(Some(rated("r1", Some(1.0), None)), None);
+        input.calls.steal = true;
+        input.rates = certain("single");
+        let mut picked = false;
+        for seed in 0..80 {
+            let result = Sim::from_seed(seed).resolve(&input);
+            if !result
+                .baserunning
+                .iter()
+                .any(|event| matches!(event, BaserunningEvent::PickedOff { .. }))
+            {
+                continue;
+            }
+            assert!(result.baserunning_only);
+            assert!(!result.held_for_second_steal);
+            assert!(!result.batter_completed);
+            assert!(result.pitches.is_empty());
+            assert_eq!(result.outcome, PlateOutcome::PickedOff);
+            assert_eq!(result.change.outs_added, 1);
+            assert_ne!(result.outcome, PlateOutcome::Single);
+            picked = true;
+            break;
+        }
+        assert!(picked, "a steal try is picked off some of the time");
     }
 
     #[test]

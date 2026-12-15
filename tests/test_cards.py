@@ -138,6 +138,26 @@ class RunnerRatingsTestCase(SimpleTestCase):
         self.assertEqual(cards.DEFAULT_SEASON_STEAL_ATTEMPT_RATE, 0.25)
         self.assertGreater(cards.DEFAULT_SEASON_STEAL_ATTEMPT_RATE, cards.SELECTIVE_STEAL_ATTEMPT_RATE)
 
+    def test_the_quoted_draw_uses_the_catcher_and_the_attempt_factor(self):
+        self.assertEqual(cards.MARGINAL_STEAL_SUCCESS, 0.5)
+        self.assertEqual(cards.PICKOFF_ON_STEAL, 0.04)
+        self.assertEqual(cards.STEAL_SUCCESS_RATE, 0.75)
+        self.assertEqual(cards.attempt_success_factor(None), 1.0)
+        self.assertEqual(cards.attempt_success_factor(0.11), 1.0)
+        factor = 0.11 / 0.25 + (1 - 0.11 / 0.25) * 0.5
+        self.assertAlmostEqual(cards.attempt_success_factor(0.25), factor)
+        self.assertAlmostEqual(cards.adjusted_steal_success(0.62, None, 0.25), 0.62 * factor)
+        self.assertAlmostEqual(cards.adjusted_steal_success(None, None, 0.25), 0.75 * factor)
+        self.assertAlmostEqual(cards.adjusted_steal_success(1.0, None, 0.11), 1.0)
+        self.assertLess(
+            cards.adjusted_steal_success(0.75, 0.40, 0.11),
+            cards.adjusted_steal_success(0.75, None, 0.11),
+        )
+        self.assertGreater(
+            cards.adjusted_steal_success(0.75, 0.05, 0.11),
+            cards.adjusted_steal_success(0.75, None, 0.11),
+        )
+
     def test_a_season_with_no_times_on_first_uses_the_default_attempt_rate(self):
         self.assertEqual(cards.season_attempt_rate([]), cards.DEFAULT_SEASON_STEAL_ATTEMPT_RATE)
         self.assertEqual(cards.season_attempt_rate([{"sb": 4, "cs": 1}]), cards.DEFAULT_SEASON_STEAL_ATTEMPT_RATE)
