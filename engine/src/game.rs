@@ -425,8 +425,8 @@ impl Game {
             state.pitches += pitches;
             state.outs_recorded += u32::from(result.change.outs_added);
             state.runs_allowed += u32::from(result.change.runs_scored);
-            // A stolen second that is waiting on third has not faced a batter. The continuation is that same plate appearance.
-            if already_spent && !result.held_for_second_steal {
+            // A steal, caught stealing, or pickoff has not faced a batter. The plate appearance is the later play.
+            if already_spent && !result.baserunning_only && !result.held_for_second_steal {
                 state.batters_past_warning = state.batters_past_warning.saturating_add(1);
             }
         }
@@ -447,7 +447,7 @@ impl Game {
         } else {
             format!("{} {action}. ", batter.name)
         };
-        let text = if result.held_for_second_steal {
+        let text = if result.baserunning_only || result.held_for_second_steal {
             format!("{} {}, 0-0: {}", half.name(), inning, before.trim())
         } else {
             format!(

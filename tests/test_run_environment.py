@@ -118,12 +118,71 @@ class ReportTestCase(TestCase):
         self.assertContains(response, f"{SEASON} run environment")
         self.assertContains(response, "5.00")
         self.assertContains(response, "4.47")
+        self.assertContains(response, "Steals")
+        self.assertContains(response, "Caught stealing")
+        self.assertContains(response, "At or under the 11% line")
+        self.assertNotContains(response, "haircut")
+        self.assertNotContains(response, "attempt factor")
 
     def test_the_page_without_a_year_goes_to_the_league_season(self):
         response = self.client.get("/run-environment/")
         self.assertRedirects(
             response, f"/run-environment/{utils.league_season()}/", fetch_redirect_response=False
         )
+
+    def test_steals_count_attempts_against_the_line_and_pickoffs_apart(self):
+        hitter = models.PlayerStatSeason.objects.get(player__name="Hitter", classification=ULMG)
+        stats = dict(hitter.hit_stats)
+        stats.update({"sb": 8, "cs": 2, "1b": 40})
+        hitter.hit_stats = stats
+        hitter.save(update_fields=["hit_stats"])
+        game = models.ScheduleGame.objects.get(day=1, exhibition=False)
+        models.GameEvent.objects.create(
+            log=game.game_log,
+            sequence=2,
+            kind=models.GameEvent.PLATE_APPEARANCE,
+            payload={"result": {"baserunning": [{"PickedOff": {"runner": "1", "at": "First"}}]}},
+        )
+        series = game.series
+        exhibition = models.ScheduleGame.objects.create(
+            series=series, day=9, exhibition=True, home_score=1, road_score=0
+        )
+        exhibition_log = models.GameLog.objects.create(game=exhibition, state={"status": "final"})
+        models.GameEvent.objects.create(
+            log=exhibition_log, sequence=1, kind=models.GameEvent.FINAL, payload={}
+        )
+        models.GameEvent.objects.create(
+            log=exhibition_log,
+            sequence=2,
+            kind=models.GameEvent.PLATE_APPEARANCE,
+            payload={"result": {"baserunning": [{"PickedOff": {"runner": "9", "at": "First"}}]}},
+        )
+        steals = run_environment.report(SEASON).steals
+        self.assertEqual(steals.attempts, 10)
+        self.assertEqual(steals.times_on_first, 58)
+        self.assertAlmostEqual(steals.attempt_rate, 10 / 58)
+        self.assertEqual(steals.stolen, 8)
+        self.assertEqual(steals.caught, 2)
+        self.assertAlmostEqual(steals.success, 0.8)
+        self.assertEqual(steals.pickoffs, 1)
+        self.assertTrue(steals.above_line)
+        self.assertEqual(steals.verdict, "Above the 11% line")
+        response = self.client.get(f"/run-environment/{SEASON}/")
+        self.assertContains(response, "Above the 11% line")
+        self.assertContains(response, "80.0%")
+        self.assertContains(response, "run-environment-steals")
+
+    def test_no_runner_reaching_first_uses_25_percent(self):
+        models.PlayerStatSeason.objects.filter(classification=ULMG).update(hit_stats={"h": 1, "pa": 1})
+        steals = run_environment.report(SEASON).steals
+        self.assertEqual(steals.times_on_first, 0)
+        self.assertEqual(steals.attempts, 0)
+        self.assertAlmostEqual(steals.attempt_rate, 0.25)
+        self.assertTrue(steals.no_times_on_first)
+        self.assertTrue(steals.above_line)
+        response = self.client.get(f"/run-environment/{SEASON}/")
+        self.assertContains(response, "No runner has reached first, so the engine uses 25%")
+        self.assertContains(response, "25.0%")
 
     def test_the_standings_link_to_it(self):
         response = self.client.get(f"/standings/{SEASON}/")
@@ -138,3 +197,4 @@ class EmptySeasonTestCase(TestCase):
         self.assertEqual(report.metrics, [])
         response = self.client.get(f"/run-environment/{SEASON}/")
         self.assertContains(response, "No final games yet")
+        self.assertNotContains(response, "run-environment-steals")

@@ -630,6 +630,9 @@ pub struct PaResult {
     /// The steal of second is in, third is open, and the batter has not been resolved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held_for_second_steal: bool,
+    /// A steal, caught stealing, or pickoff finished. The batter has not been faced.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub baserunning_only: bool,
 }
 
 /// One read of the outcome table, reported for display. The draw is the same with or without it.

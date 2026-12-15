@@ -35,6 +35,37 @@
         </tbody>
     </table>
 
+    <h2 class="text-lg font-bold mb-1">Steals</h2>
+    <p class="text-sm text-gray-600 mb-3">Attempts are stolen bases plus caught stealing, per time a runner reached first on a single, a walk, or a hit by pitch. The line is {{ report.steals.line_display }}. Pickoffs are counted on their own.{% if report.steals.no_times_on_first %} No runner has reached first, so the engine uses 25%.{% endif %}</p>
+    <table class="run-environment-steals w-full text-sm border-collapse border border-gray-200 mb-8">
+        <thead class="bg-gray-50">
+            <tr class="border-b border-gray-300">
+                <th class="text-right py-1 px-2">Attempts</th>
+                <th class="text-right py-1 px-2">Times on first</th>
+                <th class="text-right py-1 px-2">Attempt rate</th>
+                <th class="text-right py-1 px-2">Line</th>
+                <th class="text-right py-1 px-2">Stolen bases</th>
+                <th class="text-right py-1 px-2">Caught stealing</th>
+                <th class="text-right py-1 px-2">Success</th>
+                <th class="text-right py-1 px-2">Pickoffs</th>
+                <th class="text-left py-1 px-2">Verdict</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr class="border-b border-gray-200">
+                <td class="text-right py-1 px-2 font-bold">{{ report.steals.attempts }}</td>
+                <td class="text-right py-1 px-2">{{ report.steals.times_on_first }}</td>
+                <td class="text-right py-1 px-2 font-bold">{{ report.steals.attempt_display }}</td>
+                <td class="text-right py-1 px-2">{{ report.steals.line_display }}</td>
+                <td class="text-right py-1 px-2">{{ report.steals.stolen }}</td>
+                <td class="text-right py-1 px-2">{{ report.steals.caught }}</td>
+                <td class="text-right py-1 px-2">{{ report.steals.success_display }}</td>
+                <td class="text-right py-1 px-2">{{ report.steals.pickoffs }}</td>
+                <td class="py-1 px-2">{% if report.steals.above_line %}<span class="font-bold">{{ report.steals.verdict }}</span>{% else %}{{ report.steals.verdict }}{% endif %}</td>
+            </tr>
+        </tbody>
+    </table>
+
     <h2 class="text-lg font-bold mb-1">Runs in a game</h2>
     <p class="text-sm text-gray-600 mb-3">How often a team scores each number of runs. The dark bar is the league; the light bar is expected.</p>
     <table class="run-environment-distribution w-full text-sm border-collapse border border-gray-200 mb-8">

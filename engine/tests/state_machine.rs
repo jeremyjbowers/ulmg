@@ -657,6 +657,7 @@ fn a_held_steal_does_not_count_as_a_batter_past_the_line() {
     held.held_for_second_steal = true;
     game.apply_plate_appearance(held).unwrap();
     assert_eq!(game.home.fatigue[&starter].batters_past_warning, 0);
+    assert_eq!(game.home.fatigue[&starter].effort, game.home.fatigue[&starter].ceiling);
     let next = game
         .plate_appearance_input(baseball_engine::PrePaCalls::default())
         .unwrap();
@@ -664,6 +665,49 @@ fn a_held_steal_does_not_count_as_a_batter_past_the_line() {
         (next.rates.single - 0.30).abs() < 1e-9,
         "the at-bat after a stolen second is still the first batter past the line"
     );
+}
+
+#[test]
+fn a_caught_stealing_or_pickoff_does_not_count_as_a_batter_past_the_line() {
+    for (outcome, outs_before) in [
+        (PlateOutcome::HeldSteal, 0),
+        (PlateOutcome::CaughtStealing, 0),
+        (PlateOutcome::PickedOff, 0),
+        (PlateOutcome::CaughtStealing, 2),
+    ] {
+        let mut game = game(false);
+        for batter in &mut game.away.lineup {
+            batter.rates = two_hundred();
+        }
+        game.outs = outs_before;
+        let starter = game.home.pitcher_slot.clone().unwrap();
+        spend(&mut game, Side::Home);
+        let mut play = baseball_engine::harness::pitches_only(4);
+        play.outcome = outcome;
+        play.batter_completed = false;
+        play.pitches.clear();
+        play.baserunning_only = true;
+        play.change.outs_added = if outcome == PlateOutcome::HeldSteal { 0 } else { 1 };
+        game.apply_plate_appearance(play).unwrap();
+        assert_eq!(
+            game.home.fatigue[&starter].batters_past_warning, 0,
+            "{outcome:?} with {outs_before} outs is not a batter"
+        );
+        assert_eq!(game.home.fatigue[&starter].effort, game.home.fatigue[&starter].ceiling);
+        if outs_before + play_outs(outcome) < 3 {
+            let next = game
+                .plate_appearance_input(baseball_engine::PrePaCalls::default())
+                .unwrap();
+            assert!(
+                (next.rates.single - 0.30).abs() < 1e-9,
+                "{outcome:?} leaves the next plate appearance at one and a half"
+            );
+        }
+    }
+}
+
+fn play_outs(outcome: PlateOutcome) -> u8 {
+    if outcome == PlateOutcome::HeldSteal { 0 } else { 1 }
 }
 
 #[test]
