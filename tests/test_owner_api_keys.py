@@ -1,12 +1,15 @@
 # ABOUTME: Tests for owner self-service API keys (read and read-write).
 # ABOUTME: Covers token scope, the logged-in page, and Bearer use after revoke.
 import json
+import re
+from io import StringIO
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.http import JsonResponse
-from django.test import Client, RequestFactory, TestCase
-from io import StringIO
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase
+from django.urls import get_resolver
+from django.utils.html import escape
 
 from ulmg import models
 from ulmg.mcp_app.auth import require_owner_api_token
@@ -121,6 +124,65 @@ class OwnerAPITokenWriteScopeIntegrationTestCase(TestCase):
         self.assertIn(token.token_secret, out.getvalue())
 
 
+class ToolEndpointsUnitTestCase(SimpleTestCase):
+    def test_catalog_is_the_live_mcp_routes(self):
+        from ulmg.mcp_app.views import tool_endpoints
+
+        converter = re.compile(r"<(?:[^:>]+:)?([^>]+)>")
+        expected = []
+        for pattern in get_resolver().url_patterns:
+            route = str(pattern.pattern)
+            if route.startswith("api/mcp/v1/"):
+                expected.append("/" + converter.sub(r"<\1>", route))
+
+        listed = tool_endpoints()
+        by_path = {}
+        for row in listed:
+            by_path.setdefault(row["path"], []).append(row)
+
+        self.assertEqual(sorted(by_path), sorted(expected))
+        self.assertEqual(
+            [(row["method"], row["access"]) for row in by_path["/api/mcp/v1/season/"]],
+            [("GET", "Read")],
+        )
+        self.assertEqual(
+            [(row["method"], row["access"]) for row in by_path["/api/mcp/v1/wishlist/follow/"]],
+            [("POST", "Read and write")],
+        )
+        self.assertEqual(
+            [(row["method"], row["access"]) for row in by_path["/api/mcp/v1/lineup/"]],
+            [("GET", "Read"), ("POST", "Read and write")],
+        )
+        self.assertEqual(
+            [(row["method"], row["access"]) for row in by_path["/api/mcp/v1/teams/<abbreviation>/roster/"]],
+            [("GET", "Read")],
+        )
+        self.assertEqual(
+            [(row["method"], row["access"]) for row in by_path["/api/mcp/v1/staff/roster-move/"]],
+            [("POST", "ULMG staff")],
+        )
+
+        for path, rows in by_path.items():
+            if "/staff/" in path:
+                self.assertEqual([(row["method"], row["access"]) for row in rows], [("POST", "ULMG staff")])
+            elif len(rows) == 2:
+                self.assertEqual(
+                    [(row["method"], row["access"]) for row in rows],
+                    [("GET", "Read"), ("POST", "Read and write")],
+                )
+            else:
+                row = rows[0]
+                if row["method"] == "POST":
+                    self.assertEqual(row["access"], "Read and write")
+                else:
+                    self.assertEqual((row["method"], row["access"]), ("GET", "Read"))
+
+        hidden = tool_endpoints(include_staff=False)
+        self.assertTrue(hidden)
+        self.assertFalse(any("/staff/" in row["path"] for row in hidden))
+        self.assertTrue(any("/staff/" in row["path"] for row in listed))
+
+
 class OwnerAPIKeyPageIntegrationTestCase(TestCase):
     def setUp(self):
         self.client = Client()
@@ -188,6 +250,37 @@ class OwnerAPIKeyPageIntegrationTestCase(TestCase):
         )
         self.assertFalse(models.Owner.objects.filter(user=spectator).exists())
 
+    def test_owner_page_lists_tool_endpoints(self):
+        self.client.login(username="page_owner", password="secret")
+        response = self.client.get("/my/api-keys/")
+        self.assertEqual(response.status_code, 200)
+        endpoints = response.context["tool_endpoints"]
+        self.assertTrue(endpoints)
+        self.assertFalse(any("/staff/" in row["path"] for row in endpoints))
+        self.assertContains(response, "Endpoints")
+        for row in endpoints:
+            self.assertContains(response, escape(row["path"]))
+            self.assertContains(response, row["method"])
+        self.assertContains(response, "/api/mcp/v1/season/")
+        self.assertContains(response, "/api/mcp/v1/wishlist/follow/")
+        self.assertContains(response, escape("/api/mcp/v1/teams/<abbreviation>/roster/"))
+        self.assertContains(response, "break-all")
+        self.assertNotContains(response, "/api/mcp/v1/staff/lineup/")
+
+    def test_staff_page_lists_staff_endpoints(self):
+        self.user.is_staff = True
+        self.user.save()
+        self.client.login(username="page_owner", password="secret")
+        response = self.client.get("/my/api-keys/")
+        self.assertContains(response, "/api/mcp/v1/staff/lineup/")
+        self.assertContains(response, "/api/mcp/v1/staff/roster-move/")
+        self.assertContains(response, "ULMG staff")
+        staff_rows = [
+            row for row in response.context["tool_endpoints"] if "/staff/" in row["path"]
+        ]
+        self.assertTrue(staff_rows)
+        self.assertTrue(all(row["access"] == "ULMG staff" for row in staff_rows))
+
 
 class OwnerAPIKeyPageE2ETestCase(TestCase):
     def setUp(self):
@@ -218,6 +311,10 @@ class OwnerAPIKeyPageE2ETestCase(TestCase):
         self.assertEqual(read_token.scope, models.OwnerAPIToken.SCOPE_READ)
         self.assertContains(read_page, read_token.token_secret)
         self.assertNotContains(read_page, 'type="password"')
+        self.assertContains(read_page, "/api/mcp/v1/season/")
+        self.assertContains(read_page, "/api/mcp/v1/lineup/")
+        self.assertContains(read_page, "/api/mcp/v1/wishlist/note/")
+        self.assertNotContains(read_page, "/api/mcp/v1/staff/lineup/")
 
         read_api = self.client.get(
             "/api/mcp/v1/season/",

@@ -21,6 +21,7 @@ from django.views.decorators.http import require_POST
 import ujson as json
 
 from ulmg import league, models, stats_view, utils
+from ulmg.mcp_app.views import tool_endpoints
 
 
 def _safe_next(request):
@@ -259,5 +260,9 @@ def my_api_keys(request):
 
     context["api_tokens"] = models.OwnerAPIToken.objects.filter(owner=owner).order_by(
         "-created", "-id"
+    )
+    user = owner.user
+    context["tool_endpoints"] = tool_endpoints(
+        include_staff=user.is_staff or user.is_superuser
     )
     return render(request, "my/api_keys.html", context)
