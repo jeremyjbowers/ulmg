@@ -84,6 +84,27 @@
         </tbody>
     </table>
     {% endif %}
+
+    <h2 class="text-lg font-bold mt-8 mb-2 border-b border-gray-300 pb-1">Endpoints</h2>
+    <p class="mb-4">A key calls these.</p>
+    <table class="w-full text-sm border-collapse table-fixed">
+        <thead>
+            <tr class="border-b border-gray-300">
+                <th class="text-left py-2 w-16">Method</th>
+                <th class="text-left py-2">Path</th>
+                <th class="text-left py-2 w-36">Access</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for endpoint in tool_endpoints %}
+            <tr class="border-b border-gray-100 align-top">
+                <td class="py-2 pr-2">{{ endpoint.method }}</td>
+                <td class="py-2 pr-2 break-all">{{ endpoint.path }}</td>
+                <td class="py-2">{{ endpoint.access }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
     {% endif %}
 </div>
 {% endblock %}

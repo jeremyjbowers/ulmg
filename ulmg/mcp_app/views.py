@@ -2,6 +2,7 @@
 # ABOUTME: Reads take any OwnerAPIToken. Wishlist writes require a read-write key.
 import json
 import logging
+import re
 
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -558,3 +559,68 @@ def staff_roster_move(request):
         staff_ops.explain_roster_move, request,
         "player_up", "player_down", "player_id", "direction",
     )
+
+
+_ROUTE_CONVERTER = re.compile(r"<(?:[^:>]+:)?([^>]+)>")
+
+
+def _closed_over(fn):
+    """Names a decorator closed over, such as request_method_list and write."""
+    free = getattr(getattr(fn, "__code__", None), "co_freevars", ())
+    cells = fn.__closure__ or ()
+    closed = {}
+    for name, cell in zip(free, cells):
+        try:
+            closed[name] = cell.cell_contents
+        except ValueError:
+            continue
+    return closed
+
+
+def _call_shape(callback):
+    """Method list and whether POST needs a read-write key.
+
+    require_GET / require_POST close over request_method_list. The token
+    decorator closes over write. A view with neither method decorator is the
+    read-or-write split: GET reads, POST needs a read-write key.
+    """
+    methods = None
+    write = False
+    fn = callback
+    seen = set()
+    while fn is not None and id(fn) not in seen:
+        seen.add(id(fn))
+        closed = _closed_over(fn)
+        if "request_method_list" in closed:
+            methods = list(closed["request_method_list"])
+        if "write" in closed:
+            write = bool(closed["write"])
+        fn = getattr(fn, "__wrapped__", None)
+    if not methods:
+        return ["GET", "POST"], False, True
+    return [method for method in methods if method != "HEAD"], write, False
+
+
+def tool_endpoints(*, include_staff=True):
+    """JSON addresses an API key can call, taken from the live URL conf."""
+    from django.urls import get_resolver
+
+    rows = []
+    for pattern in get_resolver().url_patterns:
+        route = str(pattern.pattern)
+        if not route.startswith("api/mcp/v1/"):
+            continue
+        if not include_staff and "/staff/" in route:
+            continue
+        path = "/" + _ROUTE_CONVERTER.sub(r"<\1>", route)
+        methods, write, split = _call_shape(pattern.callback)
+        staff = "/staff/" in path
+        for method in methods:
+            if staff:
+                access = "ULMG staff"
+            elif write or (split and method == "POST"):
+                access = "Read and write"
+            else:
+                access = "Read"
+            rows.append({"method": method, "path": path, "access": access})
+    return rows
