@@ -448,7 +448,7 @@ class FatigueProfileTestCase(SimpleTestCase):
                 "starts": 32,
                 "relief_appearances": 0,
                 "start_batters": 25.0,
-                "relief_batters": cards.LEAGUE_BATTERS_PER_RELIEF,
+                "relief_batters": 12.5,
             },
         )
 
@@ -500,6 +500,21 @@ class FatigueProfileTestCase(SimpleTestCase):
         relief = 10 * cards.LEAGUE_BATTERS_PER_RELIEF
         self.assertAlmostEqual(fatigue["relief_batters"], cards.LEAGUE_BATTERS_PER_RELIEF, places=2)
         self.assertAlmostEqual(fatigue["start_batters"], (560 - relief) / 20, places=2)
+
+    def test_a_starter_with_no_relief_outings_is_a_long_man_in_relief(self):
+        fatigue = cards.fatigue_profile(processed(FG_PITCHER_ROW))
+        self.assertEqual(fatigue["start_batters"], 25.0)
+        self.assertEqual(fatigue["relief_batters"], 12.5, "half his start: a long man, not a one-inning arm")
+
+    def test_a_starters_few_relief_outings_lean_toward_the_long_man_line(self):
+        # 20 starts of 22 batters, 2 relief outings of 5 batters: relief leans 80% on half his start.
+        row = processed(
+            FG_PITCHER_ROW, G=22, GS=20, IP=110.0, TBF=450, **{"Start-IP": 107.8, "Relief-IP": 2.2}
+        )
+        fatigue = cards.fatigue_profile(row)
+        own_relief = 450 * (2 + 2 / 3) / 110 / 2
+        long_man = cards.STARTER_RELIEF_SHARE * fatigue["start_batters"]
+        self.assertAlmostEqual(fatigue["relief_batters"], 0.8 * long_man + 0.2 * own_relief, places=1)
 
     def test_no_pitching_line_is_no_profile(self):
         self.assertIsNone(cards.fatigue_profile(None))
@@ -1253,7 +1268,7 @@ class CardDisplayTestCase(TestCase):
         content = response.content.decode()
         self.assertIn("2025 Card", content)
         self.assertIn("800 BF", content)
-        self.assertIn("stamina 25.0 BF a start, 4.1 in relief", content)
+        self.assertIn("stamina 25.0 BF a start, 12.5 in relief", content)
         self.assertIn(".226", content)
         self.assertIn(".288", content)
         self.assertNotIn("Steal success", content)

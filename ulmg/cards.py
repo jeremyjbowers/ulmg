@@ -695,6 +695,10 @@ LEAGUE_BATTERS_PER_START = 22.8
 LEAGUE_BATTERS_PER_RELIEF = 4.1
 # Starts (or relief appearances) it takes for his own rate to stand alone. Fewer lean on the league.
 FULL_SAMPLE_OUTINGS = 10
+# A starter in the bullpen is the long man. Until he has relief outings of his own, his relief
+# line leans on this share of his start line instead of the one-inning league rate. Half a start
+# is a little longer than MLB uses its long men, so clubs built for Strat-O-Matic usage have arms.
+STARTER_RELIEF_SHARE = 0.5
 
 
 def _batters_by_role(pitch_stats, starts, relief_appearances):
@@ -717,12 +721,12 @@ def _batters_by_role(pitch_stats, starts, relief_appearances):
     return start_batters, batters - start_batters
 
 
-def _stamina(batters, outings, league):
-    """Batters per outing, regressed toward the league until he has a full sample of outings."""
+def _stamina(batters, outings, prior):
+    """Batters per outing, regressed toward the prior until he has a full sample of outings."""
     if outings <= 0:
-        return league
+        return round(prior, 2)
     weight = min(outings / FULL_SAMPLE_OUTINGS, 1.0)
-    return round(league * (1 - weight) + batters / outings * weight, 2)
+    return round(prior * (1 - weight) + batters / outings * weight, 2)
 
 
 def fatigue_profile(pitch_stats):
@@ -730,7 +734,8 @@ def fatigue_profile(pitch_stats):
     The sample the engine draws the fatigue line from, in batters faced.
     start_batters is his batters per start and relief_batters his batters per relief
     appearance, so a swingman's relief outings do not shorten his starts, an opener's
-    short starts stay short, and a bulk reliever keeps his long relief outings.
+    short starts stay short, and a bulk reliever keeps his long relief outings. A starter
+    with few relief outings is a long man in relief: half his start line.
     A pitcher who started at least half his games is shown as a starter.
     """
     if not pitch_stats:
@@ -740,14 +745,18 @@ def fatigue_profile(pitch_stats):
     starts = int(_number(pitch_stats, "gs"))
     relief_appearances = max(games - starts, 0)
     start_batters, relief_batters = _batters_by_role(pitch_stats, starts, relief_appearances)
+    start_stamina = _stamina(start_batters, starts, LEAGUE_BATTERS_PER_START)
+    relief_prior = LEAGUE_BATTERS_PER_RELIEF
+    if starts:
+        relief_prior = max(relief_prior, STARTER_RELIEF_SHARE * start_stamina)
 
     return {
         "role": "starter" if games > 0 and starts * 2 >= games else "reliever",
         "age": int(_number(pitch_stats, "age")),
         "starts": starts,
         "relief_appearances": relief_appearances,
-        "start_batters": _stamina(start_batters, starts, LEAGUE_BATTERS_PER_START),
-        "relief_batters": _stamina(relief_batters, relief_appearances, LEAGUE_BATTERS_PER_RELIEF),
+        "start_batters": start_stamina,
+        "relief_batters": _stamina(relief_batters, relief_appearances, relief_prior),
     }
 
 
