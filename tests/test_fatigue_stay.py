@@ -185,7 +185,7 @@ class FatigueStayTest(gf.EngineMixin, TestCase):
 
     def test_a_computer_with_no_reliever_stays_and_takes_the_bump(self):
         for pitcher in self.home.relievers + self.home.starters[1:] + [self.home.swingman]:
-            gf.counter(pitcher, relief_limit_outs=0)
+            gf.spend_season(pitcher)
         log = self.prepare(self.open(seats="away"), HOME)
         log = self.spend(log, HOME)
         starter = self.home.starters[0]

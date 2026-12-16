@@ -782,10 +782,11 @@ def _batter_check(counter, overrides):
 
 def _outing_limit(counter, starting, single_inning_finish):
     """
-    Outs he may record in this outing. While the game says this is a
-    single-inning reliever's outing, a one-inning cap runs to 1.2, including
-    the start of the next half inning, and not a second full inning. A
-    longer cap, and any other reliever, is left alone.
+    Outs the ledger reports as this outing's length. Reaching it does not
+    take him out. While the game says this is a single-inning reliever's
+    outing, a one-inning length runs to 1.2, including the start of the next
+    half inning, and not a second full inning. A longer length, and any other
+    reliever, is left alone.
     """
     if starting:
         return counter.start_limit_outs
@@ -871,13 +872,6 @@ def _pitcher_check(
                 f"{outs_to_innings(counter.outs)} of {outs_to_innings(season_cap)}.",
             )
         )
-    if game_outs >= game_limit:
-        problems.append(
-            (
-                models.UsageOverride.GAME_INNINGS,
-                f"{name} has reached his limit of {outs_to_innings(game_limit)} innings for this outing.",
-            )
-        )
 
     unresolved = [reason for cap, reason in problems if cap not in overrides]
     if unresolved:
@@ -934,11 +928,12 @@ def check_pitcher(player, game, starting=False, reads=None, *, single_inning_fin
     """
     Before seating a pitcher and before each batter he faces. starting says
     he would be this game's starting pitcher; once he has pitched in the
-    game his appearance decides. Covers starts, season innings, this
-    outing's limit and series rest. single_inning_finish is true while a
-    single-inning reliever is the man on the mound, so his one-inning cap
-    runs to 1.2, including the start of the next half inning. reads, a
-    LedgerReads for this action, saves reading the same rows again.
+    game his appearance decides. Covers starts, season innings and series
+    rest. The outing length is reported as game_outs and does not refuse
+    him. single_inning_finish is true while a single-inning reliever is the
+    man on the mound, so a one-inning length is reported as 1.2, including
+    the start of the next half inning. reads, a LedgerReads for this action,
+    saves reading the same rows again.
     """
     if reads is not None:
         reads = reads.for_game(game)
@@ -1014,11 +1009,10 @@ def record_plate_appearance(
     the pitcher, and counts one plate appearance and the outs it recorded.
     Raises UsageViolation, with nothing counted, when either player is past
     a cap. A play that starts with an out left may record more outs than
-    remain; the extra outs are kept as allowance_outs. single_inning_finish
-    lets a single-inning reliever record a 4th and 5th out, 1.2 innings,
-    including after the half inning he started has ended, and not a 6th.
-    An exhibition checks the season counter plus this game, and writes the
-    appearance only. The season counter stays as it is.
+    remain; the extra outs are kept as allowance_outs. An outing's innings
+    length does not refuse the next batter. An exhibition checks the season
+    counter plus this game, and writes the appearance only. The season
+    counter stays as it is.
 
     Pass batter=None for outs recorded on the bases during a plate
     appearance (a caught stealing): those count for the pitcher with no
@@ -1091,9 +1085,6 @@ def record_plate_appearance(
         season_cap = season_innings_cap(pitcher_counter)
         if season_cap is not None and models.UsageOverride.SEASON_INNINGS not in pitcher_overrides:
             rooms.append(season_cap - pitcher_counter.outs)
-        game_limit = _outing_limit(pitcher_counter, pitcher_appearance.started, single_inning_finish)
-        if models.UsageOverride.GAME_INNINGS not in pitcher_overrides:
-            rooms.append(game_limit - pitcher_appearance.outs)
         allowance = max(outs - max(min(rooms), 0), 0) if rooms else 0
 
         if counting:

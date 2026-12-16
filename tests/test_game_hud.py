@@ -438,7 +438,7 @@ class PitchingCoachHudTest(GameHudTestCase):
         self.post("open", seats="away,home")
         self.assertNotIn("Pitching coach", self.page())
         starter = self.home.starters[0]
-        gf.counter(starter, start_limit_outs=0)
+        gf.counter(starter, innings_cap_outs=0, outs=0)
         html = self.page()
         need = sim_game.Play(self.log()).need()
         self.assertEqual(need.kind, sim_game.PITCHER_NEED)
@@ -453,7 +453,7 @@ class PitchingCoachHudTest(GameHudTestCase):
 
     def test_the_other_manager_hears_the_reason_and_not_the_speech(self):
         self.post("open", user=self.manager, seats="away")
-        gf.counter(self.home.starters[0], start_limit_outs=0)
+        gf.counter(self.home.starters[0], innings_cap_outs=0, outs=0)
         html = self.page(self.manager)
         self.assertIn("must come out", html)
         self.assertNotIn("Pitching coach", html)

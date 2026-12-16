@@ -26,7 +26,7 @@
         <form method="post" class="order-1 lg:order-none lg:col-span-8 space-y-4 text-sm" data-bullpen>
             {% csrf_token %}
             {% if can_edit %}
-            <p class="text-xs text-gray-600">Each reliever starts on a normal hook. Advanced is off until you turn it on for him. The computer also pulls him at the engine's fatigue line or his per-game limit. A single-inning reliever still leaves after 1.2. Bullpen usage is on the Computer page.</p>
+            <p class="text-xs text-gray-600">Each reliever starts on a normal hook. Advanced is off until you turn it on for him. The computer also pulls him at the engine's fatigue line. A single-inning reliever still leaves after 1.2. Bullpen usage is on the Computer page.</p>
             {% else %}
             <p class="text-sm">Bullpen usage is on the Computer page.</p>
             {% endif %}

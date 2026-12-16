@@ -224,8 +224,7 @@ DEFAULT_HOOK = "normal"
 # Opt-in, per pitcher. Quick, normal and slow ignore the score.
 # While the lead or deficit is within `within` runs, pull at `runs` (a man on
 # base counts as half a run) or at `fatigue` percent of his fatigue ceiling.
-# Outside that window he wears it. The engine's fatigue line and his per-game
-# limit still take him out.
+# Outside that window he wears it. The engine's fatigue line still takes him out.
 ADVANCED_HOOK = "advanced"
 ADVANCED_WITHIN = (0, 9)
 ADVANCED_RUNS = (1, 9)
@@ -238,7 +237,7 @@ ADVANCED_HOOK_ERROR = (
 ADVANCED_HOOK_NOTE = (
     "On only for this pitcher. While the score is close, pull at the runs number "
     "or the fatigue percent. A bigger lead or deficit leaves him in until the "
-    "engine's fatigue line or his per-game limit."
+    "engine's fatigue line."
 )
 
 
@@ -856,7 +855,7 @@ def hook_reason(hook, fatigue, lead=None, runners=0):
     while he pitched. lead is his team's run margin, positive when they lead.
     runners is how many men are on base. An advanced hook uses both, and only
     while the game is close. Quick, normal and slow ignore them. The engine's
-    own fatigue line and his per-game limit take him out without asking this.
+    own fatigue line takes him out without asking this.
     """
     settings = advanced_settings(hook)
     if settings is not None:

@@ -195,7 +195,7 @@ class SingleInningFinishTestCase(TestCase):
         self.loogy = create_pitcher("LOOGY", ip=20, g=60, gs=0, relief_minusip=20)
         self.setup_man = create_pitcher("Setup Man", ip=65, g=65, gs=0, relief_minusip=65)
 
-    def test_finishing_the_inning_allows_four_or_five_outs_and_not_a_sixth(self):
+    def test_finishing_the_inning_reports_one_and_two_thirds_and_does_not_refuse(self):
         self.assertEqual(usage.card_caps(self.loogy, ULMG_SEASON)["relief_limit_outs"], 3)
         game = self.games[0]
         for _ in range(3):
@@ -207,26 +207,30 @@ class SingleInningFinishTestCase(TestCase):
         appearance = models.UsageAppearance.objects.get(player=self.loogy, game=game)
         self.assertEqual((appearance.outs, appearance.allowance_outs), (5, 0))
         check = usage.check_pitcher(self.loogy, game, single_inning_finish=True)
-        self.assertFalse(check.legal)
-        self.assertIn("this outing", check.reason)
-        with self.assertRaises(usage.UsageViolation):
-            strikeout(game, self.hitter, self.loogy, single_inning_finish=True)
-        self.assertEqual(models.UsageAppearance.objects.get(player=self.loogy, game=game).outs, 5)
+        self.assertTrue(check.legal)
+        self.assertEqual(check.remaining["game_outs"], 0)
+        strikeout(game, self.hitter, self.loogy, single_inning_finish=True)
+        self.assertEqual(models.UsageAppearance.objects.get(player=self.loogy, game=game).outs, 6)
+        self.assertTrue(usage.check_pitcher(self.loogy, game, single_inning_finish=True).legal)
 
-    def test_without_the_single_inning_outing_a_one_inning_cap_ends_at_one_inning(self):
+    def test_a_one_inning_length_does_not_end_the_outing(self):
         game = self.games[0]
         for _ in range(3):
             strikeout(game, self.hitter, self.loogy)
-        self.assertFalse(usage.check_pitcher(self.loogy, game).legal)
-        with self.assertRaises(usage.UsageViolation):
-            strikeout(game, self.hitter, self.loogy)
+        check = usage.check_pitcher(self.loogy, game)
+        self.assertTrue(check.legal)
+        self.assertEqual(check.remaining["game_outs"], 0)
+        strikeout(game, self.hitter, self.loogy)
+        self.assertEqual(models.UsageAppearance.objects.get(player=self.loogy, game=game).outs, 4)
 
     def test_finishing_the_inning_does_not_lower_a_longer_outing(self):
         self.assertEqual(usage.card_caps(self.setup_man, ULMG_SEASON)["relief_limit_outs"], 6)
         game = self.games[0]
-        for _ in range(6):
+        for _ in range(5):
             strikeout(game, self.hitter, self.setup_man, single_inning_finish=True)
-        self.assertFalse(usage.check_pitcher(self.setup_man, game, single_inning_finish=True).legal)
+        self.assertEqual(usage.check_pitcher(self.setup_man, game, single_inning_finish=True).remaining["game_outs"], 1)
+        strikeout(game, self.hitter, self.setup_man, single_inning_finish=True)
+        self.assertTrue(usage.check_pitcher(self.setup_man, game, single_inning_finish=True).legal)
         self.assertEqual(models.UsageAppearance.objects.get(player=self.setup_man, game=game).outs, 6)
 
 
@@ -236,20 +240,27 @@ class PitcherInGameTestCase(TestCase):
         self.games = create_series(home, road, length=5)
         self.hitter = create_hitter("Everyday", ab=600, pa=650)
 
-    def test_pitcher_replaced_at_his_per_game_relief_limit(self):
-        setup_man = create_pitcher("Setup Man", ip=65, g=65, gs=0, relief_minusip=65)
-        fresh_arm = create_pitcher("Fresh Arm", ip=65, g=65, gs=0, relief_minusip=65)
+    def test_outing_innings_do_not_refuse_the_next_batter(self):
+        starter = create_pitcher("Stretch", ip=180, g=30, gs=30, start_minusip=180)
+        reliever = create_pitcher("Setup Man", ip=65, g=65, gs=0, relief_minusip=65)
+        self.assertEqual(usage.card_caps(starter, ULMG_SEASON)["start_limit_outs"], 24)
+        self.assertEqual(usage.card_caps(reliever, ULMG_SEASON)["relief_limit_outs"], 6)
         game = self.games[0]
+        for _ in range(24):
+            strikeout(game, self.hitter, starter, pitcher_starting=True)
+        starter_check = usage.check_pitcher(starter, game, starting=True)
+        self.assertTrue(starter_check.legal)
+        self.assertIsNone(starter_check.reason)
+        strikeout(game, self.hitter, starter, pitcher_starting=True)
+        self.assertEqual(models.UsageAppearance.objects.get(player=starter, game=game).outs, 25)
+
         for _ in range(6):
-            strikeout(game, self.hitter, setup_man)
-        check = usage.check_pitcher(setup_man, game)
-        self.assertFalse(check.legal)
-        self.assertEqual(check.remaining["game_outs"], 0)
-        self.assertIn("this outing", check.reason)
-        with self.assertRaises(usage.UsageViolation):
-            strikeout(game, self.hitter, setup_man)
-        self.assertTrue(usage.check_pitcher(fresh_arm, game).legal)
-        strikeout(game, self.hitter, fresh_arm)
+            strikeout(game, self.hitter, reliever)
+        reliever_check = usage.check_pitcher(reliever, game)
+        self.assertTrue(reliever_check.legal)
+        self.assertIsNone(reliever_check.reason)
+        strikeout(game, self.hitter, reliever)
+        self.assertEqual(models.UsageAppearance.objects.get(player=reliever, game=game).outs, 7)
 
     def test_pitcher_hits_season_cap_in_the_middle_of_a_game(self):
         cup = create_pitcher("Cup of Coffee", ip=1, g=3, gs=0, relief_minusip=1)
@@ -755,14 +766,18 @@ class LedgerReadsTestCase(TestCase):
     def test_reads_are_kept_until_forget_and_then_read_the_ledger_again(self):
         reads = usage.LedgerReads(ULMG_SEASON)
         game = self.games[4]
+        row = usage.counter_for(self.unused, ULMG_SEASON)
+        row.innings_cap_outs = 6
+        row.save(update_fields=["innings_cap_outs"])
         self.assertTrue(usage.check_pitcher(self.unused, game, reads=reads).legal)
-        # His relief limit is two innings.
+        # Six outs spend his season. The read taken before them still says he can pitch.
         for _ in range(6):
             strikeout(game, self.hitter, self.unused)
         self.assertTrue(usage.check_pitcher(self.unused, game, reads=reads).legal)
         reads.forget()
         check = usage.check_pitcher(self.unused, game, reads=reads)
         self.assertFalse(check.legal)
+        self.assertIn("season", check.reason)
         self.assertEqual(check, usage.check_pitcher(self.unused, game))
 
     def test_a_player_who_was_not_preloaded_is_still_read(self):
@@ -905,21 +920,16 @@ class CommissionerOverrideTestCase(TestCase):
         self.assertEqual(granted.requested_by, self.owner)
         self.assertTrue(usage.check_batter(self.hitter, game).legal)
 
-    def test_override_past_a_per_game_limit(self):
+    def test_an_outing_past_its_innings_length_needs_no_override(self):
         setup_man = create_pitcher("Setup Man", ip=65, g=65, gs=0, relief_minusip=65)
         everyday = create_hitter("Everyday", ab=600, pa=650)
         game = self.games[0]
         for _ in range(6):
             strikeout(game, everyday, setup_man)
-        self.assertFalse(usage.check_pitcher(setup_man, game).legal)
-        with self.assertLogs("ulmg.usage", level="INFO"):
-            usage.grant_override(
-                self.commissioner, setup_man, game, models.UsageOverride.GAME_INNINGS, "No one left"
-            )
+        self.assertTrue(usage.check_pitcher(setup_man, game).legal)
         strikeout(game, everyday, setup_man)
-        self.assertEqual(
-            models.UsageOverride.objects.get(player=setup_man).outs_used, 1
-        )
+        self.assertFalse(models.UsageOverride.objects.filter(player=setup_man).exists())
+        self.assertEqual(models.UsageAppearance.objects.get(player=setup_man, game=game).outs, 7)
 
 
 class PausedGameTestCase(TestCase):

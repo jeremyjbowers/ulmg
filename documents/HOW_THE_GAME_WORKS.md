@@ -99,7 +99,7 @@ The outcome is drawn first. The engine then builds a legal pitch sequence that e
 
 Those pitches are what the log prints, what fatigue charges, and what the usage ledger stores as the pitch count. They are a telling of a result that has already been decided. The count does not cause the out or the hit.
 
-Four things arrive with every plate appearance and do not change the draw. The pitcher's fatigue and his ceiling decide whether he is allowed to still be on the mound. The hitter's wRC+ prices how hard each pitch was. Weather is accepted and ignored. The postseason flag only changes whether extra innings place a runner on second.
+Past his fatigue line, the plate appearance uses the stay-in rates below. Before the line, fatigue does not change the draw. The hitter's wRC+ prices how hard each pitch was. Weather is accepted and ignored. The postseason flag only changes whether extra innings place a runner on second.
 
 ## The game on the field
 
@@ -113,7 +113,7 @@ The box score is computed from the log alone: the line score, the batting and pi
 
 ## Fatigue
 
-Fatigue is the engine's own reason to empty the mound. It is separate from the constitution's innings limits, and it does not make the pitcher worse. His rates on the hundredth pitch are his rates on the first.
+Fatigue is separate from the constitution's innings. Before the drawn line, his rates on a late pitch are his rates on the first.
 
 When a pitcher enters, the engine draws the line he can pitch to. The draw blends three numbers: a prior (95 pitches for a starter, 18 for a reliever), his pitches per appearance that season, and his career pitches per appearance. A season with fewer than 10 appearances leans on the prior. The blend is two thirds the regressed season and one third the career, then multiplied by 1.18 for a starter and 1.10 for a reliever. When the season and the career are both 102 pitches an appearance, the line is 120.
 
@@ -131,9 +131,9 @@ Each pitch then costs effort. An ordinary pitch costs 1, so the line is in pitch
 
 The weak-hitter discount replaces the other rows. It is the mop-up price.
 
-When the effort spent reaches the line, the engine pulls him and the mound is empty. He cannot be sent back out. The league then has to bring somebody in, and that somebody still has to pass the usage rules.
+When the effort spent reaches the line, the warning fires and he stays on the mound. The next batter's offensive rates are multiplied by 1.5, and every batter after that by 2, with no rate above 1. A new pitcher starts that count over. The computer brings in a reliever when one is available. A human can leave him in.
 
-On top of the line, a computer-managed starter has a hook from the half plan. A quick hook pulls him at 85 percent of his line or at 4 runs. A normal hook pulls him at 95 percent or at 5 runs. A slow hook pulls him at 6 runs; at 100 percent of the line the engine has already emptied the mound on its own. If the hook wants him out and no legal reliever is available, he stays, and the log says so. A human starter stays until the manager, the fatigue line, or a usage limit takes him out. The hook is the computer's opinion. The line and the usage limit are rules.
+On top of the line, a computer-managed pitcher has a hook from the half plan. A quick hook pulls him at 85 percent of his line or at 4 runs. A normal hook pulls him at 95 percent or at 5 runs. A slow hook pulls him at 6 runs or at the line. If the hook wants him out and no legal reliever is available, he stays, and the log says so. A human stays until his manager takes him out. The hook is the computer's opinion.
 
 ## The constitution, during the game
 
@@ -187,17 +187,17 @@ The caps come from the card season, the same year the card's rates come from.
 | 50 | 14 |
 | under 50 | his real starts only |
 
-**Season innings.** A pitcher who only started has no season innings cap. Each start still has a per-game limit. A pitcher who only relieved has an innings cap of his card innings, 1.25 times those innings at 60 or more, or 1.5 times at 70 or more, rounded down to an out. A pitcher who did both is a swingman, and his season cap is his actual card innings. The half plan names him rotation or bullpen. While he is bullpen only, and before he has started, he pitches against that reliever cap instead of his actual innings. His first start ends that. He cannot make that start once he has already pitched his actual innings.
+**Season innings.** A pitcher who only started has no season innings cap. A pitcher who only relieved has an innings cap of his card innings, 1.25 times those innings at 60 or more, or 1.5 times at 70 or more, rounded down to an out. A pitcher who did both is a swingman, and his season cap is his actual card innings. The half plan names him rotation or bullpen. While he is bullpen only, and before he has started, he pitches against that reliever cap instead of his actual innings. His first start ends that. He cannot make that start once he has already pitched his actual innings.
 
-**One outing.** The limit is 1.25 times his card-season innings per appearance, rounded up, and then clamped. A start is clamped between 4 and 9 innings. A relief outing is clamped between 1 and 3. A pitcher with five or more starts on his card keeps his starter's outing limit when he relieves. A card with no appearances of that kind gets the floor, 4 or 1.
+**One outing.** The length the page reports is 1.25 times his card-season innings per appearance, rounded up, and then clamped. A start is clamped between 4 and 9 innings. A relief outing is clamped between 1 and 3. A pitcher with five or more starts on his card keeps his starter's outing length when he relieves. A card with no appearances of that kind gets the floor, 4 or 1. Reaching that length leaves him on the mound, and he can face the next batter.
 
 **Rest, inside the series.** A season is 162 games. Each half is eight 4-game series against the other conference, eight 3-game series against the other division, and six 4-game division series, then one extra division game. Rest is counted in games of the series. A starter cannot start within three games of another start: in a four-game series, game 1 blocks games 2, 3, and 4. A reliever cannot pitch three games of the series in a row, and he cannot pitch the game before or the game after an outing of 30 or more pitches in that series.
 
-A play that starts with room for one more out may record two or three, as a double play does. The extra outs count, and they are kept on the appearance as allowance. The next batter is where the limit stops him.
+A play that starts with room for one more out may record two or three, as a double play does. The extra outs count, and they are kept on the appearance as allowance. Season innings, starts, and rest refuse the next batter.
 
 The page shows what is left on the card in front of the manager: plate appearances left, or starts left, season innings left, and innings left in this outing. A player who cannot be brought in is listed and disabled, with the reason beside his name.
 
-When the pitcher on the mound reaches a limit, he has to come out. When nobody on the roster can legally face the next batter, the game pauses. The page shows why every arm was refused. Play resumes when a roster move provides a legal pitcher, or when the commissioner grants an override. An owner can request one from the paused game. The commissioner grants it for one player, one cap, one game, with a reason, and the grant is logged. The override makes that action legal. It does not erase the innings.
+When season innings, starts, or rest refuse the pitcher on the mound, he has to come out. When nobody on the roster can legally face the next batter, the game pauses. The page shows why every arm was refused. Play resumes when a roster move provides a legal pitcher, or when the commissioner grants an override. An owner can request one from the paused game. The commissioner grants it for one player, one cap, one game, with a reason, and the grant is logged. The override makes that action legal. It does not erase the innings.
 
 ### The penalty lines
 
@@ -205,7 +205,7 @@ The ledger keeps a running measure of how far each player is past a season cap. 
 
 More than 10 percent over, the player is ineligible for the playoffs, and the club loses its first-round AA pick. A second player over that line costs the club both of its first-round picks. More than 20 percent over, the player is a free agent at the next open draft, and the club is ineligible for the playoffs.
 
-Per-game limits and rest are not these lines. They stop an outing unless an override covers that game. The penalty lines are the season caps, and an override that carries a player past one of them is how a club gets there. The game will allow the pitch. The standings carry the consequence.
+Rest refuses him in that game unless an override covers it. The outing length the page reports leaves him in. The penalty lines are the season caps, and an override that carries a player past one of them is how a club gets there. The game will allow the pitch. The standings carry the consequence.
 
 ## Playing one
 

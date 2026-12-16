@@ -114,6 +114,18 @@ def counter(player, **fields):
     return row
 
 
+def spend_season(player):
+    """He has no season innings left, so the ledger will not let him pitch."""
+    row = counter(player)
+    cap = usage.season_innings_cap(row)
+    if cap is None:
+        row.innings_cap_outs = 0
+        cap = 0
+    row.outs = cap
+    row.save()
+    return row
+
+
 def seeds(start=1000):
     return itertools.count(start).__next__
 
