@@ -92,7 +92,7 @@ class AutoplayFromTheFirstPitchTestCase(AutoplayTestCase):
         self.assertEqual(road.wins + road.losses, 1)
 
     def test_an_autoplayed_game_never_crosses_a_usage_cap(self):
-        gf.counter(self.home.relievers[0], relief_limit_outs=0)
+        gf.spend_season(self.home.relievers[0])
         log = self.autoplay().log
         pitched = {e.payload["pitcher"] for e in gf.events(log, Event.PLATE_APPEARANCE)}
         self.assertNotIn(self.home.relievers[0].id, pitched)
@@ -146,9 +146,9 @@ class AutoplayFromTheMiddleTestCase(AutoplayTestCase):
         )
 
     def test_a_game_that_pauses_for_a_pitcher_stops_and_says_so(self):
-        gf.counter(self.home.starters[0], start_limit_outs=3)
+        gf.counter(self.home.starters[0], innings_cap_outs=3)
         for pitcher in self.home.starters[1:] + self.home.relievers + [self.home.swingman]:
-            gf.counter(pitcher, relief_limit_outs=0)
+            gf.spend_season(pitcher)
         with self.assertLogs("ulmg.usage", level="WARNING") as logged:
             result = self.autoplay()
         self.assertIn("has no legal pitcher", logged.output[0])
@@ -391,9 +391,9 @@ class AutoplaySeasonCommandTestCase(AutoplayTestCase):
         self.assertEqual(models.GameLog.objects.count(), 2)
 
     def test_it_stops_cleanly_when_a_game_pauses_for_a_pitcher(self):
-        gf.counter(self.home.starters[0], start_limit_outs=3)
+        gf.counter(self.home.starters[0], innings_cap_outs=3)
         for pitcher in self.home.starters[1:] + self.home.relievers + [self.home.swingman]:
-            gf.counter(pitcher, relief_limit_outs=0)
+            gf.spend_season(pitcher)
         with self.assertLogs("ulmg.usage", level="WARNING"):
             output = self.run_command("--team", self.road.team.abbreviation, "--games", "3")
         self.assertIn("paused", output)

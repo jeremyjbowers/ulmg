@@ -55,6 +55,30 @@ class SimGameTestCase(gf.EngineMixin, TestCase):
             self.step(log, user)
         raise AssertionError("the condition never came")
 
+    def pitched_at_least(self, player, outs, side):
+        """True once he is on the mound, his club is in the field, and he has recorded this many outs."""
+
+        def ready(play):
+            if sim_game.fielding_side(play.state) != side:
+                return False
+            if play.state[side].get("pitcher_slot") != str(player.id):
+                return False
+            appearance = models.UsageAppearance.objects.filter(player=player, game=self.game).first()
+            return appearance is not None and appearance.outs >= outs
+
+        return ready
+
+    def bring_in_the_pen(self, log, side):
+        """The computer pulls the man on the mound at his fatigue line and brings in a reliever."""
+        log = gf.refresh(log)
+        play = sim_game.Play(log)
+        pid = sim_game.current_pitcher_id(play.state)
+        fatigue = play.state[side]["fatigue"][str(pid)]
+        fatigue["effort"] = float(fatigue.get("ceiling") or 0)
+        self.assertTrue(sim_game.computer_pitching_change(play))
+        play.save_state()
+        return gf.refresh(log)
+
 
 def _run_value(odds):
     """A linear-weight reading of one matchup, enough to order two parks."""
@@ -673,9 +697,9 @@ class PlayingTestCase(SimGameTestCase):
         self.assertEqual(self.play(log).state[HOME]["pitcher_slot"], str(swingman.id))
 
     def test_a_human_whose_pen_is_spent_is_not_handed_a_rotation_starter(self):
-        gf.counter(self.home.starters[0], start_limit_outs=3)
-        for pitcher in self.home.relievers + [self.home.swingman]:
-            gf.counter(pitcher, relief_limit_outs=0)
+        gf.counter(self.home.starters[0], innings_cap_outs=3)
+        for pitcher in self.home.relievers + [self.home.swingman] + self.home.starters[1:]:
+            gf.spend_season(pitcher)
         log = self.open(user=self.tester, seats=(AWAY, HOME))
         play = self.play(log)
         with self.assertLogs("ulmg.usage", level="WARNING") as logged:
@@ -805,12 +829,12 @@ class PlayingTestCase(SimGameTestCase):
         self.assertIn(self.home.bench[0].name, gf.events(log, Event.DECISION)[-1].text)
 
     def test_the_home_computer_passes_over_a_capped_reliever(self):
-        gf.counter(self.home.starters[0], start_limit_outs=3)
         middle = self.home.swingman
         row = gf.counter(middle)
         gf.counter(middle, outs=usage.season_innings_cap(row))
         log = self.open()
-        self.step_until(log, lambda p: any(e.kind == Event.PITCHING_CHANGE for e in p.events))
+        self.step_until(log, self.pitched_at_least(self.home.starters[0], 3, HOME))
+        log = self.bring_in_the_pen(log, HOME)
         change = gf.events(log, Event.PITCHING_CHANGE)[0]
         self.assertTrue(change.computer)
         self.assertEqual(
@@ -847,9 +871,9 @@ class PlayingTestCase(SimGameTestCase):
         self.assertIn(pa.payload["result"]["outcome"], ("bunt_single", "bunt_sacrifice", "bunt_out"))
 
     def test_a_side_with_no_legal_pitcher_pauses_until_an_override(self):
-        gf.counter(self.home.starters[0], start_limit_outs=3)
+        gf.counter(self.home.starters[0], innings_cap_outs=3)
         for pitcher in self.home.starters[1:] + self.home.relievers + [self.home.swingman]:
-            gf.counter(pitcher, relief_limit_outs=0)
+            gf.spend_season(pitcher)
         log = self.open()
         with self.assertLogs("ulmg.usage", level="WARNING") as logged:
             play = self.step_until(log, lambda p: p.fold.pause is not None)
@@ -862,7 +886,7 @@ class PlayingTestCase(SimGameTestCase):
         self.assertIn("paused", str(refused.exception))
 
         commissioner = models.User.objects.create_superuser(username="commish")
-        usage.grant_override(commissioner, self.home.relievers[0], self.game, models.UsageOverride.GAME_INNINGS, "test")
+        usage.grant_override(commissioner, self.home.relievers[0], self.game, models.UsageOverride.SEASON_INNINGS, "test")
         sim_game.check_pause(log, self.manager, play.sequence, seeds=self.next_seed)
         play = self.play(log)
         self.assertIsNone(play.fold.pause)
@@ -928,9 +952,19 @@ class DecisionsTestCase(SimGameTestCase):
         gf.set_rates(self.road.hitters + self.road.bench + self.home.hitters + self.home.bench, gf.STRIKEOUT_RATES)
 
     def test_win_loss_and_save_in_a_save_situation(self):
-        # The home leadoff man homers in the 1st, 4th and 7th: 3-0, and the starter is done after eight.
+        # The home leadoff man homers in the 1st, 4th and 7th: 3-0. The computer pulls the starter for the 9th.
         gf.set_rates([self.home.hitters[0]], gf.HOME_RUN_RATES)
-        log = gf.play_out(self.open(), self.manager, self.next_seed)
+        starter = self.home.starters[0]
+        models.Card.objects.filter(player=starter).update(
+            fatigue=dict(gf.STARTER_FATIGUE, season_pitches_per_appearance=400.0, career_pitches_per_appearance=400.0)
+        )
+        log = self.open()
+        self.step_until(
+            log,
+            lambda p: p.state["inning"] == 9 and p.state["half"] == "top" and p.state[HOME]["pitcher_slot"] == str(starter.id),
+        )
+        log = self.bring_in_the_pen(log, HOME)
+        log = gf.play_out(log, self.manager, self.next_seed)
         self.assertEqual(log.state["score"], {"away": 0, "home": 3})
         box = box_score.box_score(log)
         self.assertGreater(len(box.pitching[HOME]), 1)
@@ -947,8 +981,11 @@ class DecisionsTestCase(SimGameTestCase):
 
     def test_a_starter_short_of_five_innings_gives_the_win_to_the_most_effective_reliever(self):
         gf.set_rates([self.home.hitters[0]], gf.HOME_RUN_RATES)
-        gf.counter(self.home.starters[0], start_limit_outs=6)
-        log = gf.play_out(self.open(), self.manager, self.next_seed)
+        starter = self.home.starters[0]
+        log = self.open()
+        self.step_until(log, self.pitched_at_least(starter, 6, HOME))
+        log = self.bring_in_the_pen(log, HOME)
+        log = gf.play_out(log, self.manager, self.next_seed)
         box = box_score.box_score(log)
         starter = box.pitching[HOME][0]
         self.assertEqual(starter.outs, 6)
@@ -1013,6 +1050,9 @@ class SeatsTestCase(SimGameTestCase):
             )
 
     def test_a_tester_plays_both_seats_through_a_final(self):
+        # A short season cap is what makes him change pitchers. Outing innings do not.
+        gf.counter(self.home.starters[0], innings_cap_outs=6)
+        gf.counter(self.road.starters[0], innings_cap_outs=6)
         log = self.open(self.tester, seats=(AWAY, HOME))
         log = gf.play_out(log, self.tester, self.next_seed)
         self.assertEqual(log.state["status"], "final")

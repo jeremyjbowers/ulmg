@@ -10,9 +10,9 @@ from ulmg import computer_manager, models, sim_game, usage
 Event = models.GameEvent
 AWAY, HOME = sim_game.AWAY, sim_game.HOME
 
-# A fatigue profile so deep that only the per-game limit and the hook's runs can end an outing.
+# A fatigue profile so deep that only the hook's runs, or a hand to the pen, can end an outing.
 TIRELESS = dict(gf.STARTER_FATIGUE, season_pitches_per_appearance=400.0, career_pitches_per_appearance=400.0)
-# A per-game limit no test reaches, for tests about the hook's other lines.
+# A reported outing length no test reaches, for tests about the hook's other lines.
 NO_LIMIT_OUTS = 60
 SINGLE_RATES = dict(gf.STRIKEOUT_RATES, k=0.0, single=1.0)
 
@@ -68,6 +68,11 @@ class ComputerGameTestCase(SimGameTestCase):
         self.step_until(log, lambda p: len([e for e in p.events if e.kind == Event.PITCHING_CHANGE and e.side == side]) >= count, user=user)
         return changes(log, side)
 
+    def hand_off(self, log, player, outs, side, user=None):
+        """Pitch until he has these outs, then the computer brings in the pen at his fatigue line."""
+        self.step_until(log, self.pitched_at_least(player, outs, side), user=user)
+        return self.bring_in_the_pen(log, side)
+
 
 class BullpenRolesTestCase(ComputerGameTestCase):
     def setUp(self):
@@ -77,9 +82,9 @@ class BullpenRolesTestCase(ComputerGameTestCase):
         gf.set_rates([self.home.hitters[0]], gf.HOME_RUN_RATES)
 
     def test_the_closer_comes_in_for_a_save_in_the_ninth(self):
-        gf.counter(self.home.starters[0], start_limit_outs=24)
-        log = self.open()
-        change = self.until_changes(log, HOME, 1)[0]
+        starter = self.home.starters[0]
+        log = self.hand_off(self.open(), starter, 24, HOME)
+        change = changes(log, HOME)[0]
         self.assertEqual(change.payload["pitcher"], self.home.relievers[0].id)
         self.assertEqual(inning_of(log, change), 9)
         decision = decision_before(log, change)
@@ -90,12 +95,11 @@ class BullpenRolesTestCase(ComputerGameTestCase):
         self.assertIn("save situation", decision.text)
 
     def test_a_capped_closer_is_skipped_for_a_multi_inning_reliever(self):
-        gf.counter(self.home.starters[0], start_limit_outs=24)
         closer = self.home.relievers[0]
         row = gf.counter(closer)
         gf.counter(closer, outs=row.innings_cap_outs)
-        log = self.open()
-        change = self.until_changes(log, HOME, 1)[0]
+        log = self.hand_off(self.open(), self.home.starters[0], 24, HOME)
+        change = changes(log, HOME)[0]
         self.assertEqual(change.payload["pitcher"], self.home.swingman.id)
         decision = decision_before(log, change)
         self.assertEqual(decision.payload["role"], computer_manager.CLOSER)
@@ -104,24 +108,22 @@ class BullpenRolesTestCase(ComputerGameTestCase):
         self.assertIn("no innings left", decision.text)
 
     def test_a_tired_closer_is_skipped(self):
-        gf.counter(self.home.starters[0], start_limit_outs=24)
         closer = self.home.relievers[0]
         next_game = models.ScheduleGame.objects.get(series=self.game.series, day=self.game.day + 1)
         models.UsageAppearance.objects.create(player=closer, game=next_game, batters_faced=9, pitches=40, outs=6)
-        log = self.open()
-        change = self.until_changes(log, HOME, 1)[0]
+        log = self.hand_off(self.open(), self.home.starters[0], 24, HOME)
+        change = changes(log, HOME)[0]
         self.assertEqual(change.payload["pitcher"], self.home.swingman.id)
         decision = decision_before(log, change)
         self.assertEqual(decision.payload["skipped"][0][0], closer.id)
         self.assertIn("40 pitches", decision.text)
 
     def test_a_single_inning_reliever_stays_for_the_next_inning_through_one_and_two_thirds(self):
-        # His card cap would let him pitch three innings. The outing ends at 1.2, after the next inning has started.
-        gf.counter(self.home.starters[0], start_limit_outs=18)
+        # His reported length would let him pitch three innings. The computer's outing ends at 1.2.
         setup = self.home.relievers[1]
         gf.counter(setup, relief_limit_outs=9)
-        log = self.open()
-        first = self.until_changes(log, HOME, 1)[0]
+        log = self.hand_off(self.open(), self.home.starters[0], 18, HOME)
+        first = changes(log, HOME)[0]
         self.assertEqual(first.payload["pitcher"], setup.id)
         self.assertEqual(inning_of(log, first), 7)
         self.assertEqual(decision_before(log, first).payload["role"], computer_manager.SIRP)
@@ -149,12 +151,11 @@ class BullpenRolesTestCase(ComputerGameTestCase):
         self.assertEqual(models.UsageAppearance.objects.get(game=self.game, player=setup).outs, 5)
 
     def test_a_single_inning_reliever_finishes_a_messy_inning_through_one_and_two_thirds(self):
-        # The starter leaves after one out in the 6th. A one-inning cap would pull the reliever at 1.0.
-        gf.counter(self.home.starters[0], start_limit_outs=16)
+        # The starter leaves after one out in the 6th. The computer's single-inning outing runs to 1.2.
         setup = self.home.relievers[1]
         gf.counter(setup, relief_limit_outs=usage.RELIEF_LIMIT_MIN_INNINGS * 3)
-        log = self.open()
-        first = self.until_changes(log, HOME, 1)[0]
+        log = self.hand_off(self.open(), self.home.starters[0], 16, HOME)
+        first = changes(log, HOME)[0]
         self.assertEqual(first.payload["pitcher"], setup.id)
         self.assertEqual(inning_of(log, first), 6)
 
@@ -180,11 +181,10 @@ class BullpenRolesTestCase(ComputerGameTestCase):
         self.assertEqual(appearance.allowance_outs, 0)
 
     def test_a_multi_inning_reliever_is_not_lifted_after_one_inning(self):
-        gf.counter(self.home.starters[0], start_limit_outs=6)
         mirp = self.home.swingman
         gf.counter(mirp, relief_limit_outs=12)
-        log = self.open()
-        first = self.until_changes(log, HOME, 1)[0]
+        log = self.hand_off(self.open(), self.home.starters[0], 6, HOME)
+        first = changes(log, HOME)[0]
         self.assertEqual(first.payload["pitcher"], mirp.id)
         self.assertEqual(inning_of(log, first), 3)
         play = self.step_until(
@@ -196,17 +196,15 @@ class BullpenRolesTestCase(ComputerGameTestCase):
 
     def test_a_single_inning_reliever_comes_in_late_in_a_tie(self):
         gf.set_rates([self.home.hitters[0]], gf.STRIKEOUT_RATES)
-        gf.counter(self.home.starters[0], start_limit_outs=21)
-        log = self.open()
-        change = self.until_changes(log, HOME, 1)[0]
+        log = self.hand_off(self.open(), self.home.starters[0], 21, HOME)
+        change = changes(log, HOME)[0]
         self.assertEqual(change.payload["pitcher"], self.home.relievers[1].id)
         self.assertEqual(inning_of(log, change), 8)
         self.assertEqual(self.play(log).state["score"], {"away": 0, "home": 0})
 
     def test_a_multi_inning_reliever_after_an_early_knockout(self):
-        gf.counter(self.home.starters[0], start_limit_outs=6)
-        log = self.open()
-        change = self.until_changes(log, HOME, 1)[0]
+        log = self.hand_off(self.open(), self.home.starters[0], 6, HOME)
+        change = changes(log, HOME)[0]
         self.assertEqual(change.payload["pitcher"], self.home.swingman.id)
         self.assertEqual(inning_of(log, change), 3)
         self.assertEqual(decision_before(log, change).payload["role"], computer_manager.MIRP)
@@ -215,10 +213,9 @@ class BullpenRolesTestCase(ComputerGameTestCase):
         # One out already in the 3rd, so a 3-inning cap still has an out left at the start of the 6th.
         gf.set_rates([self.home.hitters[0]], gf.STRIKEOUT_RATES)
         mirp = self.home.swingman
-        gf.counter(self.home.starters[0], start_limit_outs=7)
         gf.counter(mirp, relief_limit_outs=9)
-        log = self.open()
-        entered = self.until_changes(log, HOME, 1)[0]
+        log = self.hand_off(self.open(), self.home.starters[0], 7, HOME)
+        entered = changes(log, HOME)[0]
         self.assertEqual(entered.payload["pitcher"], mirp.id)
         self.assertEqual(inning_of(log, entered), 3)
         self.assertEqual(decision_before(log, entered).payload["role"], computer_manager.MIRP)
@@ -235,12 +232,17 @@ class BullpenRolesTestCase(ComputerGameTestCase):
         self.assertTrue(counter.confined_to_relief)
         self.assertEqual(counter.starts, 0)
 
-        left = self.until_changes(log, HOME, 2)[1]
-        self.assertEqual(inning_of(log, left), 6)
-        self.assertIn("limit", decision_before(log, left).text)
-        self.assertEqual(left.payload["pitcher"], self.home.relievers[1].id)
+        play = self.step_until(
+            log,
+            lambda p: (
+                sim_game.fielding_side(p.state) == HOME
+                and p.state[HOME]["pitcher_slot"] == str(mirp.id)
+                and models.UsageAppearance.objects.get(game=self.game, player=mirp).outs >= 9
+            ),
+        )
+        self.assertIsNone(play.need())
         appearance.refresh_from_db()
-        self.assertEqual(appearance.outs, 9)
+        self.assertGreaterEqual(appearance.outs, 9)
         self.assertFalse(appearance.started)
         counter.refresh_from_db()
         self.assertTrue(counter.confined_to_relief)
@@ -253,29 +255,34 @@ class BullpenRolesTestCase(ComputerGameTestCase):
         self.assertFalse(check.legal)
         self.assertIn("confinement", check.reason)
 
-    def test_a_one_inning_multi_inning_reliever_still_leaves_after_one_inning(self):
+    def test_a_one_inning_outing_length_does_not_remove_a_multi_inning_reliever(self):
         gf.set_rates([self.home.hitters[0]], gf.STRIKEOUT_RATES)
         mirp = self.home.swingman
-        gf.counter(self.home.starters[0], start_limit_outs=6)
         gf.counter(mirp, relief_limit_outs=3)
-        log = self.open()
-        entered, left = self.until_changes(log, HOME, 2)
+        log = self.hand_off(self.open(), self.home.starters[0], 6, HOME)
+        entered = changes(log, HOME)[0]
         self.assertEqual(entered.payload["pitcher"], mirp.id)
         self.assertEqual(inning_of(log, entered), 3)
-        self.assertEqual(inning_of(log, left), 4)
-        self.assertIn("limit", decision_before(log, left).text)
+        play = self.step_until(
+            log,
+            lambda p: (
+                sim_game.fielding_side(p.state) == HOME
+                and p.state[HOME]["pitcher_slot"] == str(mirp.id)
+                and models.UsageAppearance.objects.get(game=self.game, player=mirp).outs >= 3
+            ),
+        )
+        self.assertIsNone(play.need())
         appearance = models.UsageAppearance.objects.get(game=self.game, player=mirp)
-        self.assertEqual(appearance.outs, 3)
+        self.assertGreaterEqual(appearance.outs, 3)
         self.assertFalse(appearance.started)
 
     def test_a_multi_inning_reliever_yields_when_the_closer_is_called(self):
         gf.set_rates([self.home.hitters[0]], gf.STRIKEOUT_RATES)
         self.home.file(half=1, bullpen_logic=models.HalfPlan.PROTECT_PEN)
         mirp = self.home.swingman
-        gf.counter(self.home.starters[0], start_limit_outs=18)
         gf.counter(mirp, relief_limit_outs=9)
-        log = self.open()
-        entered = self.until_changes(log, HOME, 1)[0]
+        log = self.hand_off(self.open(), self.home.starters[0], 18, HOME)
+        entered = changes(log, HOME)[0]
         self.assertEqual(entered.payload["pitcher"], mirp.id)
         self.assertEqual(inning_of(log, entered), 7)
         self.assertEqual(self.play(log).state["score"], {"away": 0, "home": 0})
@@ -297,10 +304,10 @@ class BullpenRolesTestCase(ComputerGameTestCase):
         gf.set_rates([self.home.hitters[0]], gf.STRIKEOUT_RATES)
         self.home.file(half=1, bullpen_logic=models.HalfPlan.SAVE_PEN)
         setup = self.home.relievers[1]
-        gf.counter(self.home.starters[0], start_limit_outs=21)
         gf.counter(setup, relief_limit_outs=9)
-        log = self.open()
-        first, second = self.until_changes(log, HOME, 2)
+        log = self.hand_off(self.open(), self.home.starters[0], 21, HOME)
+        first = changes(log, HOME)[0]
+        second = self.until_changes(log, HOME, 2)[1]
         self.assertEqual(first.payload["pitcher"], setup.id)
         self.assertEqual(inning_of(log, first), 8)
         self.assertEqual(decision_before(log, first).payload["role"], computer_manager.SIRP)
@@ -315,9 +322,8 @@ class BullpenRolesTestCase(ComputerGameTestCase):
 
     def test_a_multi_inning_reliever_with_a_big_lead_in_the_seventh(self):
         gf.set_rates(self.home.hitters[:2], gf.HOME_RUN_RATES)
-        gf.counter(self.home.starters[0], start_limit_outs=18)
-        log = self.open()
-        change = self.until_changes(log, HOME, 1)[0]
+        log = self.hand_off(self.open(), self.home.starters[0], 18, HOME)
+        change = changes(log, HOME)[0]
         self.assertEqual(inning_of(log, change), 7)
         self.assertGreater(self.play(log).state["score"]["home"], 3)
         self.assertEqual(change.payload["pitcher"], self.home.swingman.id)
@@ -328,9 +334,8 @@ class BullpenRolesTestCase(ComputerGameTestCase):
     def test_advanced_rules_use_the_multi_inning_reliever_in_the_fireman_hold(self):
         rules = dict(computer_manager.rules_for("fireman"), hold_role=computer_manager.MIRP)
         self.home.file(half=1, bullpen_logic=models.HalfPlan.ADVANCED_PEN, bullpen_rules=rules)
-        gf.counter(self.home.starters[0], start_limit_outs=18)
-        log = self.open()
-        change = self.until_changes(log, HOME, 1)[0]
+        log = self.hand_off(self.open(), self.home.starters[0], 18, HOME)
+        change = changes(log, HOME)[0]
         self.assertEqual(inning_of(log, change), 7)
         self.assertEqual(change.payload["pitcher"], self.home.swingman.id)
         decision = decision_before(log, change)
@@ -340,9 +345,8 @@ class BullpenRolesTestCase(ComputerGameTestCase):
     def test_advanced_rules_leave_single_inning_relief_for_a_low_leverage_inning(self):
         rules = dict(computer_manager.rules_for("fireman"), hold_role=computer_manager.MIRP)
         self.home.file(half=1, bullpen_logic=models.HalfPlan.ADVANCED_PEN, bullpen_rules=rules)
-        gf.counter(self.home.starters[0], start_limit_outs=9)
-        log = self.open()
-        change = self.until_changes(log, HOME, 1)[0]
+        log = self.hand_off(self.open(), self.home.starters[0], 9, HOME)
+        change = changes(log, HOME)[0]
         self.assertEqual(inning_of(log, change), 4)
         self.assertEqual(change.payload["pitcher"], self.home.relievers[1].id)
         self.assertEqual(decision_before(log, change).payload["role"], computer_manager.SIRP)
@@ -352,31 +356,37 @@ class BullpenRolesTestCase(ComputerGameTestCase):
         plan = self.home.file(half=1)
         plan.bullpen_logic = models.HalfPlan.QUICK_PEN
         plan.save(update_fields=["bullpen_logic"])
-        gf.counter(self.home.starters[0], start_limit_outs=21)
-        log = self.open()
-        change = self.until_changes(log, HOME, 1)[0]
+        log = self.hand_off(self.open(), self.home.starters[0], 21, HOME)
+        change = changes(log, HOME)[0]
         self.assertEqual(change.payload["pitcher"], self.home.relievers[0].id)
         self.assertEqual(inning_of(log, change), 8)
         self.assertEqual(decision_before(log, change).payload["role"], computer_manager.CLOSER)
 
-    def test_with_the_multi_inning_reliever_spent_a_single_inning_arm_is_next_then_the_closer(self):
-        gf.counter(self.home.starters[0], start_limit_outs=6)
+    def test_with_the_multi_inning_reliever_spent_a_single_inning_arm_is_next_and_stays(self):
         row = gf.counter(self.home.swingman)
         gf.counter(self.home.swingman, outs=usage.season_innings_cap(row))
-        gf.counter(self.home.relievers[1], relief_limit_outs=3)
-        log = self.open()
-        first, second = self.until_changes(log, HOME, 2)
-        self.assertEqual(first.payload["pitcher"], self.home.relievers[1].id)
+        setup = self.home.relievers[1]
+        gf.counter(setup, relief_limit_outs=3)
+        log = self.hand_off(self.open(), self.home.starters[0], 6, HOME)
+        first = changes(log, HOME)[0]
+        self.assertEqual(first.payload["pitcher"], setup.id)
         self.assertEqual(decision_before(log, first).payload["group"], computer_manager.SIRP)
-        self.assertEqual(second.payload["pitcher"], self.home.relievers[0].id)
-        self.assertEqual(decision_before(log, second).payload["group"], computer_manager.CLOSER)
+        play = self.step_until(
+            log,
+            lambda p: (
+                sim_game.fielding_side(p.state) == HOME
+                and p.state[HOME]["pitcher_slot"] == str(setup.id)
+                and models.UsageAppearance.objects.get(game=self.game, player=setup).outs >= 3
+            ),
+        )
+        self.assertIsNone(play.need())
+        self.assertEqual(play.state[HOME]["pitcher_slot"], str(setup.id))
 
     def test_the_visitors_computer_uses_the_visitors_roles(self):
         self.tireless(*self.road.starters, *self.road.relievers, self.road.swingman)
         gf.set_rates([self.home.hitters[0]], gf.STRIKEOUT_RATES)
-        gf.counter(self.road.starters[0], start_limit_outs=18)
-        log = self.open(self.tester, seats=(HOME,))
-        change = self.until_changes(log, AWAY, 1, user=self.tester)[0]
+        log = self.hand_off(self.open(self.tester, seats=(HOME,)), self.road.starters[0], 18, AWAY, user=self.tester)
+        change = changes(log, AWAY)[0]
         self.assertEqual(change.payload["pitcher"], self.road.relievers[1].id)
         self.assertTrue(change.computer)
         self.assertEqual(inning_of(log, change), 7)
@@ -449,21 +459,23 @@ class StarterHookTestCase(ComputerGameTestCase):
         self.assertEqual(decision.payload["hook"], "slow")
         self.assertIn("fatigue ceiling", decision.text)
 
-    def test_the_per_game_limit_comes_first_under_any_hook(self):
+    def test_outing_innings_do_not_pull_the_starter_ahead_of_his_hook(self):
         self.file_hook("slow")
         self.tireless(self.home.starters[0])
         gf.counter(self.home.starters[0], start_limit_outs=12)
+        starter = self.home.starters[0]
         log = self.open()
-        change = self.until_changes(log, HOME, 1)[0]
-        self.assertEqual(inning_of(log, change), 5)
-        self.assertIn("limit", decision_before(log, change).text)
+        play = self.step_until(log, self.pitched_at_least(starter, 12, HOME))
+        self.assertEqual(play.state[HOME]["pitcher_slot"], str(starter.id))
+        self.assertFalse(changes(log, HOME))
+        self.assertIsNone(play.need())
 
     def test_a_hook_with_no_available_arm_leaves_the_starter_in_and_says_so_once(self):
         self.file_hook("quick")
         self.tireless(self.home.starters[0])
         gf.set_rates(self.road.hitters[:6], gf.HOME_RUN_RATES)
         for pitcher in [*self.home.relievers, self.home.swingman, *self.home.starters[1:]]:
-            gf.counter(pitcher, relief_limit_outs=0)
+            gf.spend_season(pitcher)
         log = self.open()
         self.step_until(log, lambda p: p.state["outs"] == 1)
         self.assertFalse(changes(log, HOME))
@@ -548,7 +560,6 @@ class RelieverHookTestCase(ComputerGameTestCase):
     def file_pen(self, hook):
         swingman = self.home.swingman
         self.home.file(half=1, reliever_hooks={str(swingman.id): hook})
-        gf.counter(self.home.starters[0], start_limit_outs=3)
         gf.counter(swingman, relief_limit_outs=NO_LIMIT_OUTS)
         self.tireless(self.home.starters[0], swingman, *self.home.relievers)
         gf.set_rates(self.road.hitters[:3], gf.STRIKEOUT_RATES)
@@ -556,9 +567,10 @@ class RelieverHookTestCase(ComputerGameTestCase):
 
     def test_a_quick_hook_pulls_a_reliever_at_four_runs(self):
         self.file_pen("quick")
-        log = self.open()
-        first, second = self.until_changes(log, HOME, 2)
-        self.assertIn("limit", decision_before(log, first).text)
+        log = self.hand_off(self.open(), self.home.starters[0], 3, HOME)
+        first = changes(log, HOME)[0]
+        self.assertEqual(first.payload["pitcher"], self.home.swingman.id)
+        second = self.until_changes(log, HOME, 2)[1]
         decision = decision_before(log, second)
         self.assertEqual(decision.payload["need"], "hook")
         self.assertEqual(decision.payload["hook"], "quick")
@@ -567,16 +579,21 @@ class RelieverHookTestCase(ComputerGameTestCase):
 
     def test_an_advanced_hook_wears_a_lopsided_game(self):
         self.file_pen({"within": 0, "runs": 1, "fatigue": 100})
-        log = self.open()
-        self.until_changes(log, HOME, 1)
+        log = self.hand_off(self.open(), self.home.starters[0], 3, HOME)
         self.step_until(log, lambda play: play.state["score"]["away"] >= 4)
         self.assertEqual(self.play(log).state[HOME]["pitcher_slot"], str(self.home.swingman.id))
-        self.assertFalse([event for event in gf.events(log, Event.DECISION) if event.payload.get("need") == "hook"])
+        self.assertFalse(
+            [
+                event
+                for event in gf.events(log, Event.DECISION)
+                if event.payload.get("need") == "hook" and event.payload.get("pitcher") == self.home.swingman.id
+            ]
+        )
 
     def test_an_advanced_hook_pulls_a_reliever_sooner_in_a_close_game(self):
         self.file_pen({"within": 5, "runs": 2, "fatigue": 100})
-        log = self.open()
-        _first, second = self.until_changes(log, HOME, 2)
+        log = self.hand_off(self.open(), self.home.starters[0], 3, HOME)
+        second = self.until_changes(log, HOME, 2)[1]
         decision = decision_before(log, second)
         self.assertEqual(decision.payload["need"], "hook")
         self.assertEqual(decision.payload["hook"], "advanced")
