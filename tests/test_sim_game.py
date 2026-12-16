@@ -956,7 +956,7 @@ class DecisionsTestCase(SimGameTestCase):
         gf.set_rates([self.home.hitters[0]], gf.HOME_RUN_RATES)
         starter = self.home.starters[0]
         models.Card.objects.filter(player=starter).update(
-            fatigue=dict(gf.STARTER_FATIGUE, season_pitches_per_appearance=400.0, career_pitches_per_appearance=400.0)
+            fatigue=dict(gf.STARTER_FATIGUE, start_batters=110.0, relief_batters=110.0)
         )
         log = self.open()
         self.step_until(
@@ -1196,18 +1196,18 @@ class ErrorBoxScoreTest(SimGameTestCase):
 
 
 class PitcherCardFatigueTestCase(TestCase):
-    def test_the_engine_card_pads_historical_pitches_and_leaves_the_stored_card_alone(self):
+    def test_the_engine_card_carries_the_stored_batters_as_they_are(self):
         player = SimpleNamespace(id=1, name="Ace")
-        stored = dict(gf.STARTER_FATIGUE)
+        stored = dict(gf.STARTER_FATIGUE, start_batters=22.1, relief_batters=4.1)
         card = SimpleNamespace(pitcher_rates={"k": 1.0}, fatigue=stored, pitcher_batted_balls=None)
         built = sim_game.pitcher_card(player, card)
-        cushion = sim_game.FATIGUE_APPEARANCE_CUSHION
-        self.assertEqual(cushion, 1.25)
-        self.assertEqual(built["fatigue"]["season_pitches_per_appearance"], stored["season_pitches_per_appearance"] * cushion)
-        self.assertEqual(built["fatigue"]["career_pitches_per_appearance"], stored["career_pitches_per_appearance"] * cushion)
-        self.assertEqual(built["fatigue"]["role"], "starter")
-        self.assertEqual(stored["season_pitches_per_appearance"], 100.0)
-        self.assertEqual(card.fatigue["career_pitches_per_appearance"], 100.0)
+        self.assertEqual(built["fatigue"], stored)
+        self.assertIsNot(built["fatigue"], stored)
+
+    def test_a_card_from_before_batters_faced_is_flagged(self):
+        old = {"role": "starter", "age": 28, "season_pitches_per_appearance": 95.0}
+        self.assertEqual(sim_game.fatigue_problem(old), "an incomplete fatigue profile")
+        self.assertIsNone(sim_game.fatigue_problem(dict(gf.STARTER_FATIGUE)))
 
 
 class PlatoonEdgeSimTestCase(SimGameTestCase):

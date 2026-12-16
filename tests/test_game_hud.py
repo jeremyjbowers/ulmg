@@ -127,7 +127,7 @@ class CardTest(GameHudTestCase):
         self.assertIn(f"On deck: <b>{self.road.hitters[1].name}</b>", card)
         self.assertIn(f"In the hole: <b>{self.road.hitters[2].name}</b>", card)
 
-    def test_the_pitcher_card_shows_his_role_pitch_count_and_innings_left(self):
+    def test_the_pitcher_card_shows_his_role_batters_faced_and_innings_left(self):
         self.post("open", seats="away,home")
         self.post("step", expected=self.expected())
         card = self.section(self.page(), 'class="hud-card hud-pitcher"', 'class="hud-controls"')
@@ -135,8 +135,12 @@ class CardTest(GameHudTestCase):
         fatigue = self.log().state[HOME]["fatigue"][str(starter.id)]
         self.assertIn(starter.name, card)
         self.assertIn("Starter · throws right", card)
-        self.assertIn(f"<b>{fatigue['pitches']}</b> pitches · tires near <b>{round(fatigue['ceiling'])}</b>", card)
+        self.assertEqual(fatigue["batters"], 1)
+        self.assertIn(
+            f"<b>1</b> batters ({fatigue['pitches']} pitches) · tires near <b>{round(fatigue['ceiling'])}</b> batters", card
+        )
         self.assertIn("IP left this outing: <b>", card)
+        self.assertNotIn("Gassed", card)
 
     def test_the_plate_appearance_odds_sit_with_the_batter_when_the_manager_is_hitting(self):
         self.post("open", seats="away,home")

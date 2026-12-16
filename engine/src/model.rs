@@ -207,13 +207,16 @@ impl Park {
 /// Sample the fatigue line is drawn from. Not an outcome rating.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FatigueProfile {
+    /// Shown on the card. The line follows how he enters the game: the starter takes his start line, anyone else his relief line.
     pub role: PitcherRole,
     pub age: u8,
-    /// Pitches per appearance this season.
-    pub season_pitches_per_appearance: f64,
-    /// Career pitches per appearance.
-    pub career_pitches_per_appearance: f64,
-    pub season_appearances: u32,
+    /// Batters faced per start, already regressed toward the league for a thin sample.
+    /// A profile without one reads as 0 and draws the league's line (`fatigue::base_ceiling`).
+    #[serde(default)]
+    pub start_batters: f64,
+    /// Batters faced per relief appearance, already regressed toward the league for a thin sample.
+    #[serde(default)]
+    pub relief_batters: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -668,16 +671,19 @@ pub struct Score {
     pub home: u32,
 }
 
-/// Effort spent against the drawn pitch ceiling. Ordinary pitches cost 1, so the ceiling is in pitch units.
+/// Effort spent against the drawn ceiling. A batter of ordinary effort costs 1, so the ceiling is in batters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FatigueState {
     pub effort: f64,
     pub ceiling: f64,
     pub pitches: u32,
+    /// Batters faced this outing.
+    #[serde(default)]
+    pub batters: u32,
     pub outs_recorded: u32,
     pub runs_allowed: u32,
     /// Plate appearances already started after effort reached the ceiling.
-    /// The next one is the first at one and a half, and every one after that is doubled, until he leaves.
+    /// Each one past the line makes him easier to hit, until he leaves (`fatigue::tired_odds_factor`).
     #[serde(default)]
     pub batters_past_warning: u32,
 }

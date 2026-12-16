@@ -1,4 +1,4 @@
-# ABOUTME: Tests the fatigue stay-in penalty: the coach's warning, the 50% then 100% bump, and a clean pitching change.
+# ABOUTME: Tests the fatigue stay-in penalty: the coach's warning, the per-batter ramp past the line, and a clean pitching change.
 # ABOUTME: Plays a real game on the real engine. A pitcher past his line stays in, and nobody is injured or forced out.
 
 from django.test import TestCase
@@ -98,7 +98,13 @@ class FatigueStayTest(gf.EngineMixin, TestCase):
     def assert_rate(self, odds, label, percent):
         self.assertAlmostEqual(odds[label], percent, places=4)
 
-    def test_leaving_him_in_warns_and_bumps_the_next_two_batters(self):
+    def assert_tired(self, before, after):
+        """Past the line, the next batter gets more hits off him and strikes out less than the one before."""
+        self.assertGreater(after["Single"], before["Single"])
+        self.assertLess(after["Strikeout"], before["Strikeout"])
+        self.assertLess(after["Out in play"], before["Out in play"])
+
+    def test_leaving_him_in_warns_and_each_batter_past_the_line_hits_harder(self):
         log = self.prepare(self.open(), HOME)
         fresh = self.odds(log)
         self.assert_rate(fresh, "Single", 20.0)
@@ -109,13 +115,12 @@ class FatigueStayTest(gf.EngineMixin, TestCase):
         said = escape(WARNING)
         self.assertIn("Pitching coach", html)
         self.assertIn(said, html)
+        self.assertIn("<b>Gassed</b>", html)
         self.assertIn('id="hud-play"', html)
         self.assertNotIn('id="hud-play" disabled', html)
         self.assertNotIn("must come out", html)
         first = self.odds(log)
-        self.assert_rate(first, "Single", 30.0)
-        self.assert_rate(first, "Strikeout", 30.0)
-        self.assert_rate(first, "Out in play", 40.0)
+        self.assert_tired(fresh, first)
 
         starter = self.home.starters[0]
         log = self.step(log)
@@ -125,9 +130,7 @@ class FatigueStayTest(gf.EngineMixin, TestCase):
         self.assertFalse(models.PlayerStatSeason.objects.filter(player=starter, is_injured=True).exists())
         self.assertIsNone(self.play(log).need())
         second = self.odds(log)
-        self.assert_rate(second, "Single", 40.0)
-        self.assert_rate(second, "Strikeout", 40.0)
-        self.assert_rate(second, "Out in play", 20.0)
+        self.assert_tired(first, second)
         self.assertIn(said, self.page())
 
         play = self.play(log)
@@ -142,8 +145,7 @@ class FatigueStayTest(gf.EngineMixin, TestCase):
 
         log = self.spend(log, HOME)
         relief = self.odds(log)
-        self.assert_rate(relief, "Single", 30.0)
-        self.assert_rate(relief, "Strikeout", 30.0)
+        self.assertEqual(relief, first, "a reliever past his own line starts the same ramp")
         self.assertIn(escape(WARNING), self.page())
         self.assertEqual(log.state[HOME]["pitcher_slot"], str(self.home.relievers[0].id))
         self.assertFalse(
@@ -190,13 +192,12 @@ class FatigueStayTest(gf.EngineMixin, TestCase):
         log = self.spend(log, HOME)
         starter = self.home.starters[0]
         first = self.odds(log)
-        self.assert_rate(first, "Single", 30.0)
         log = self.step(log)
         self.assertEqual(log.state[HOME]["pitcher_slot"], str(starter.id))
         self.assertNotIn(str(starter.id), state_unavailable(log))
         self.assertFalse(models.PlayerStatSeason.objects.filter(player=starter, is_injured=True).exists())
         self.assertIsNone(self.play(log).need())
-        self.assert_rate(self.odds(log), "Single", 40.0)
+        self.assert_tired(first, self.odds(log))
 
 
 def state_unavailable(log):

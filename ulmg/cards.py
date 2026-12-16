@@ -689,39 +689,74 @@ def batted_ball_rates(stats):
     return {key: count / total for key, count in counts.items()}
 
 
-def _pitches_per_appearance(stats):
-    games = _number(stats, "g")
-    pitches = _number(stats, "pitches")
-    if games <= 0 or pitches <= 0:
-        return None
-    return pitches / games
+# 2026 MLB (FanGraphs): the median batters faced per start among the 99 pitchers who only
+# started (10 or more starts), and per appearance among the 197 who only relieved (20 or more).
+LEAGUE_BATTERS_PER_START = 22.8
+LEAGUE_BATTERS_PER_RELIEF = 4.1
+# Starts (or relief appearances) it takes for his own rate to stand alone. Fewer lean on the league.
+FULL_SAMPLE_OUTINGS = 10
+# A starter in the bullpen is the long man. Until he has relief outings of his own, his relief
+# line leans on this share of his start line instead of the one-inning league rate. Half a start
+# is a little longer than MLB uses its long men, so clubs built for Strat-O-Matic usage have arms.
+STARTER_RELIEF_SHARE = 0.5
 
 
-def fatigue_profile(pitch_stats, career_pitch_stats=None):
+def _batters_by_role(pitch_stats, starts, relief_appearances):
     """
-    The sample the engine draws the fatigue line from.
-    A pitcher who started at least half his games is a starter.
-    When no career pitch count is stored, the card season stands in for career.
+    His batters faced in starts and in relief. FanGraphs splits innings by role, not
+    batters, so batters follow his innings. With no innings split, a pitcher who did
+    both gets the league rate for each relief appearance and the rest go to his starts.
+    """
+    batters = _number(pitch_stats, "tbf")
+    start_innings = fg_innings(pitch_stats.get("start_minusip"))
+    relief_innings = fg_innings(pitch_stats.get("relief_minusip"))
+    if start_innings + relief_innings > 0:
+        start_batters = batters * start_innings / (start_innings + relief_innings)
+    elif not relief_appearances:
+        start_batters = batters
+    elif not starts:
+        start_batters = 0.0
+    else:
+        start_batters = max(batters - relief_appearances * LEAGUE_BATTERS_PER_RELIEF, 0.0)
+    return start_batters, batters - start_batters
+
+
+def _stamina(batters, outings, prior):
+    """Batters per outing, regressed toward the prior until he has a full sample of outings."""
+    if outings <= 0:
+        return round(prior, 2)
+    weight = min(outings / FULL_SAMPLE_OUTINGS, 1.0)
+    return round(prior * (1 - weight) + batters / outings * weight, 2)
+
+
+def fatigue_profile(pitch_stats):
+    """
+    The sample the engine draws the fatigue line from, in batters faced.
+    start_batters is his batters per start and relief_batters his batters per relief
+    appearance, so a swingman's relief outings do not shorten his starts, an opener's
+    short starts stay short, and a bulk reliever keeps his long relief outings. A starter
+    with few relief outings is a long man in relief: half his start line.
+    A pitcher who started at least half his games is shown as a starter.
     """
     if not pitch_stats:
         return None
 
     games = int(_number(pitch_stats, "g"))
-    games_started = int(_number(pitch_stats, "gs"))
-    season_ppa = _pitches_per_appearance(pitch_stats) or 0.0
-
-    career_ppa = None
-    if career_pitch_stats:
-        career_ppa = _pitches_per_appearance(career_pitch_stats)
-    if career_ppa is None:
-        career_ppa = season_ppa
+    starts = int(_number(pitch_stats, "gs"))
+    relief_appearances = max(games - starts, 0)
+    start_batters, relief_batters = _batters_by_role(pitch_stats, starts, relief_appearances)
+    start_stamina = _stamina(start_batters, starts, LEAGUE_BATTERS_PER_START)
+    relief_prior = LEAGUE_BATTERS_PER_RELIEF
+    if starts:
+        relief_prior = max(relief_prior, STARTER_RELIEF_SHARE * start_stamina)
 
     return {
-        "role": "starter" if games > 0 and games_started * 2 >= games else "reliever",
+        "role": "starter" if games > 0 and starts * 2 >= games else "reliever",
         "age": int(_number(pitch_stats, "age")),
-        "season_pitches_per_appearance": season_ppa,
-        "career_pitches_per_appearance": career_ppa,
-        "season_appearances": games,
+        "starts": starts,
+        "relief_appearances": relief_appearances,
+        "start_batters": start_stamina,
+        "relief_batters": _stamina(relief_batters, relief_appearances, relief_prior),
     }
 
 

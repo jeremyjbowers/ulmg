@@ -535,7 +535,8 @@ const LINEUP_POSITIONS: [Position; 9] = [
     Position::Second,
 ];
 
-fn league_pitcher_card(id: String, role: PitcherRole, pitches: f64) -> PitcherCard {
+/// 2026 MLB medians: 22.8 batters per start among pitchers who only started, 4.1 per relief appearance among those who only relieved.
+fn league_pitcher_card(id: String, role: PitcherRole) -> PitcherCard {
     PitcherCard {
         id: id.clone(),
         name: id,
@@ -547,9 +548,8 @@ fn league_pitcher_card(id: String, role: PitcherRole, pitches: f64) -> PitcherCa
         fatigue: FatigueProfile {
             role,
             age: 28,
-            season_pitches_per_appearance: pitches,
-            career_pitches_per_appearance: pitches,
-            season_appearances: 30,
+            start_batters: 22.8,
+            relief_batters: 4.1,
         },
         batted_balls: BattedBallRates::default(),
     }
@@ -572,17 +572,9 @@ fn league_team(id: &str) -> TeamFixture {
             batted_balls: BattedBallRates::default(),
         })
         .collect();
-    let mut pitchers = vec![league_pitcher_card(
-        format!("{id}-sp"),
-        PitcherRole::Starter,
-        95.0,
-    )];
+    let mut pitchers = vec![league_pitcher_card(format!("{id}-sp"), PitcherRole::Starter)];
     for index in 0..10 {
-        pitchers.push(league_pitcher_card(
-            format!("{id}-rp{index}"),
-            PitcherRole::Reliever,
-            25.0,
-        ));
+        pitchers.push(league_pitcher_card(format!("{id}-rp{index}"), PitcherRole::Reliever));
     }
     TeamFixture {
         id: id.into(),

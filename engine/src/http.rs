@@ -673,8 +673,7 @@ mod tests {
             "defense": { "rating": 0, "measured_at": "P" },
             "rates": { "k": 0.3, "bb": 0.08, "hbp": 0.01, "hr": 0.02, "h": 0.17 },
             "fatigue": {
-                "role": "reliever", "age": 29, "season_pitches_per_appearance": 18,
-                "career_pitches_per_appearance": 18, "season_appearances": 60
+                "role": "reliever", "age": 29, "start_batters": 5, "relief_batters": 5
             }
         })
     }

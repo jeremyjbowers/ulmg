@@ -11,7 +11,7 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 
-use crate::fatigue::{draw_ceiling, effort_per_pitch};
+use crate::fatigue::{draw_ceiling, effort_per_batter, tired_pitcher_rates};
 use crate::model::{
     Base, BaserunningEvent, Bases, BatterCard, CallNote, DefenseRating, FatigueState, Fielder,
     GameFixture, Half, LineScore, LogEntry, PaInput, PaResult, PitcherCard, PlayerId, Position,
@@ -291,21 +291,20 @@ impl Game {
         let batters_past = fatigue.batters_past_warning;
         let effort = fatigue.effort;
         let ceiling = fatigue.ceiling;
-        // The first plate appearance past the line is one and a half. Every one after that is doubled.
-        let rates = if spent {
-            let factor = if batters_past == 0 { 1.5 } else { 2.0 };
-            crate::sim::scale_offensive_rates(&batter.rates, factor)
+        // Past the line the pitcher's own card wears down a little more with each batter. The hitter's card is untouched.
+        let pitcher_rates = if spent {
+            tired_pitcher_rates(&pitcher.rates, batters_past)
         } else {
-            batter.rates
+            pitcher.rates
         };
         Ok(PaInput {
             hitter_id: batter.id,
             hitter_name: batter.name,
-            rates,
+            rates: batter.rates,
             wrc_plus: batter.wrc_plus,
             pitcher_id: pitcher.id.clone(),
             pitcher_name: pitcher.name,
-            pitcher: pitcher.rates,
+            pitcher: pitcher_rates,
             hitter_batted_balls: batter.batted_balls,
             pitcher_batted_balls: pitcher.batted_balls,
             defense: self.defense_rating(fielding),
@@ -412,7 +411,7 @@ impl Game {
         let batter = self.club(batting).lineup[self.club(batting).batter_index].clone();
         let pitcher_id = self.club(fielding).pitcher_slot.clone().unwrap();
         let already_spent = self.pitcher_is_spent(fielding, &pitcher_id);
-        let cost = effort_per_pitch(self.leverage(), batter.wrc_plus);
+        let cost = effort_per_batter(self.leverage(), batter.wrc_plus);
         let pitches = result.pitches.len() as u32;
         let inning = self.inning;
         let half = self.half;
@@ -421,13 +420,16 @@ impl Game {
         self.bases = result.change.bases.clone();
         self.add_runs(result.change.runs_scored);
         if let Some(state) = self.club_mut(fielding).fatigue.get_mut(&pitcher_id) {
-            state.effort += cost * f64::from(pitches);
             state.pitches += pitches;
             state.outs_recorded += u32::from(result.change.outs_added);
             state.runs_allowed += u32::from(result.change.runs_scored);
             // A steal, caught stealing, or pickoff has not faced a batter. The plate appearance is the later play.
-            if already_spent && !result.baserunning_only && !result.held_for_second_steal {
-                state.batters_past_warning = state.batters_past_warning.saturating_add(1);
+            if !result.baserunning_only && !result.held_for_second_steal {
+                state.effort += cost;
+                state.batters += 1;
+                if already_spent {
+                    state.batters_past_warning = state.batters_past_warning.saturating_add(1);
+                }
             }
         }
 
@@ -539,7 +541,7 @@ impl Game {
             .unwrap()
             .fatigue
             .clone();
-        let ceiling = draw_ceiling(&profile, rng);
+        let ceiling = draw_ceiling(&profile, false, rng);
         let name = self.pitcher_name(side, player);
         let club = self.club_mut(side);
         club.available.retain(|id| id != player);
@@ -556,6 +558,7 @@ impl Game {
                 effort: 0.0,
                 ceiling,
                 pitches: 0,
+                batters: 0,
                 outs_recorded: 0,
                 runs_allowed: 0,
                 batters_past_warning: 0,
@@ -1104,8 +1107,9 @@ fn seat_club(team: TeamFixture, rng: &mut impl Rng) -> Club {
                 pitcher.id.clone(),
                 FatigueState {
                     effort: 0.0,
-                    ceiling: draw_ceiling(&pitcher.fatigue, rng),
+                    ceiling: draw_ceiling(&pitcher.fatigue, true, rng),
                     pitches: 0,
+                    batters: 0,
                     outs_recorded: 0,
                     runs_allowed: 0,
                     batters_past_warning: 0,
@@ -1308,8 +1312,8 @@ fn check_pitcher_card(pitcher: &PitcherCard) -> Result<(), GameError> {
         }
     }
     check_batted_balls(&pitcher.batted_balls, &pitcher.id)?;
-    if pitcher.fatigue.season_pitches_per_appearance <= 0.0
-        || pitcher.fatigue.career_pitches_per_appearance <= 0.0
+    if pitcher.fatigue.start_batters <= 0.0
+        || pitcher.fatigue.relief_batters <= 0.0
         || pitcher.fatigue.age == 0
     {
         return Err(GameError::InvalidFixture(format!(

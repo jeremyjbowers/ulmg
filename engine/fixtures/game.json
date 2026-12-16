@@ -215,9 +215,8 @@
         "fatigue": {
           "role": "starter",
           "age": 28,
-          "season_pitches_per_appearance": 102,
-          "career_pitches_per_appearance": 102,
-          "season_appearances": 32
+          "start_batters": 28,
+          "relief_batters": 28
         }
       },
       {
@@ -237,9 +236,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 30,
-          "season_pitches_per_appearance": 42,
-          "career_pitches_per_appearance": 42,
-          "season_appearances": 40
+          "start_batters": 11,
+          "relief_batters": 11
         }
       },
       {
@@ -259,9 +257,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 27,
-          "season_pitches_per_appearance": 40,
-          "career_pitches_per_appearance": 40,
-          "season_appearances": 36
+          "start_batters": 11,
+          "relief_batters": 11
         }
       },
       {
@@ -281,9 +278,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 33,
-          "season_pitches_per_appearance": 38,
-          "career_pitches_per_appearance": 38,
-          "season_appearances": 28
+          "start_batters": 10,
+          "relief_batters": 10
         }
       },
       {
@@ -303,9 +299,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 26,
-          "season_pitches_per_appearance": 24,
-          "career_pitches_per_appearance": 24,
-          "season_appearances": 30
+          "start_batters": 6,
+          "relief_batters": 6
         }
       },
       {
@@ -325,9 +320,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 24,
-          "season_pitches_per_appearance": 22,
-          "career_pitches_per_appearance": 22,
-          "season_appearances": 22
+          "start_batters": 6,
+          "relief_batters": 6
         }
       },
       {
@@ -347,9 +341,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 36,
-          "season_pitches_per_appearance": 22,
-          "career_pitches_per_appearance": 22,
-          "season_appearances": 45
+          "start_batters": 6,
+          "relief_batters": 6
         }
       },
       {
@@ -369,9 +362,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 29,
-          "season_pitches_per_appearance": 20,
-          "career_pitches_per_appearance": 20,
-          "season_appearances": 18
+          "start_batters": 5,
+          "relief_batters": 5
         }
       },
       {
@@ -391,9 +383,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 31,
-          "season_pitches_per_appearance": 20,
-          "career_pitches_per_appearance": 20,
-          "season_appearances": 25
+          "start_batters": 5,
+          "relief_batters": 5
         }
       },
       {
@@ -413,9 +404,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 25,
-          "season_pitches_per_appearance": 18,
-          "career_pitches_per_appearance": 18,
-          "season_appearances": 15
+          "start_batters": 5,
+          "relief_batters": 5
         }
       },
       {
@@ -435,9 +425,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 38,
-          "season_pitches_per_appearance": 18,
-          "career_pitches_per_appearance": 18,
-          "season_appearances": 50
+          "start_batters": 5,
+          "relief_batters": 5
         }
       }
     ]
@@ -646,9 +635,8 @@
         "fatigue": {
           "role": "starter",
           "age": 34,
-          "season_pitches_per_appearance": 100,
-          "career_pitches_per_appearance": 100,
-          "season_appearances": 28
+          "start_batters": 27,
+          "relief_batters": 27
         }
       },
       {
@@ -668,9 +656,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 29,
-          "season_pitches_per_appearance": 44,
-          "career_pitches_per_appearance": 44,
-          "season_appearances": 42
+          "start_batters": 12,
+          "relief_batters": 12
         }
       },
       {
@@ -690,9 +677,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 32,
-          "season_pitches_per_appearance": 40,
-          "career_pitches_per_appearance": 40,
-          "season_appearances": 33
+          "start_batters": 11,
+          "relief_batters": 11
         }
       },
       {
@@ -712,9 +698,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 26,
-          "season_pitches_per_appearance": 36,
-          "career_pitches_per_appearance": 36,
-          "season_appearances": 20
+          "start_batters": 10,
+          "relief_batters": 10
         }
       },
       {
@@ -734,9 +719,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 23,
-          "season_pitches_per_appearance": 24,
-          "career_pitches_per_appearance": 24,
-          "season_appearances": 12
+          "start_batters": 6,
+          "relief_batters": 6
         }
       },
       {
@@ -756,9 +740,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 37,
-          "season_pitches_per_appearance": 22,
-          "career_pitches_per_appearance": 22,
-          "season_appearances": 48
+          "start_batters": 6,
+          "relief_batters": 6
         }
       },
       {
@@ -778,9 +761,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 28,
-          "season_pitches_per_appearance": 22,
-          "career_pitches_per_appearance": 22,
-          "season_appearances": 26
+          "start_batters": 6,
+          "relief_batters": 6
         }
       },
       {
@@ -800,9 +782,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 30,
-          "season_pitches_per_appearance": 20,
-          "career_pitches_per_appearance": 20,
-          "season_appearances": 19
+          "start_batters": 5,
+          "relief_batters": 5
         }
       },
       {
@@ -822,9 +803,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 22,
-          "season_pitches_per_appearance": 20,
-          "career_pitches_per_appearance": 20,
-          "season_appearances": 8
+          "start_batters": 5,
+          "relief_batters": 5
         }
       },
       {
@@ -844,9 +824,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 35,
-          "season_pitches_per_appearance": 18,
-          "career_pitches_per_appearance": 18,
-          "season_appearances": 40
+          "start_batters": 5,
+          "relief_batters": 5
         }
       },
       {
@@ -866,9 +845,8 @@
         "fatigue": {
           "role": "reliever",
           "age": 27,
-          "season_pitches_per_appearance": 18,
-          "career_pitches_per_appearance": 18,
-          "season_appearances": 16
+          "start_batters": 5,
+          "relief_batters": 5
         }
       }
     ]

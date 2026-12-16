@@ -165,7 +165,7 @@
     </p>
     {% endif %}
     {% if card.pitcher_rates %}
-    <p class="text-xs text-gray-600 mb-1">Pitching allowed, {{ card.batters_faced }} BF &middot; {{ card.fatigue.role|title }}</p>
+    <p class="text-xs text-gray-600 mb-1">Pitching allowed, {{ card.batters_faced }} BF &middot; {{ card.fatigue.role|title }}{% if card.fatigue.start_batters %} &middot; stamina {{ card.fatigue.start_batters|floatformat:1 }} BF a start, {{ card.fatigue.relief_batters|floatformat:1 }} in relief{% endif %}</p>
     <div class="overflow-x-auto">
     <table class="w-full text-xs border-collapse min-w-max mb-2">
         <thead>

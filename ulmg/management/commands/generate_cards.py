@@ -29,7 +29,7 @@ class Command(BaseCommand):
             help="Do nothing when the card season already has a league platoon line (safe to run on every deploy)",
         )
 
-    def card_fields(self, pss, career_pitch_stats, platoon=None, factors=None):
+    def card_fields(self, pss, platoon=None, factors=None):
         # factors (park.neutral_factors) take his real home park out of the counts the rates read.
         fields = {
             "plate_appearances": None,
@@ -75,7 +75,7 @@ class Command(BaseCommand):
         if fields["pitcher_rates"]:
             fields["batters_faced"] = int(pss.pitch_stats.get("tbf"))
             fields["pitcher_batted_balls"] = cards.batted_ball_rates(pss.pitch_stats)
-            fields["fatigue"] = cards.fatigue_profile(pss.pitch_stats, career_pitch_stats)
+            fields["fatigue"] = cards.fatigue_profile(pss.pitch_stats)
 
         return fields
 
@@ -108,11 +108,6 @@ class Command(BaseCommand):
                 season=season, classification="1-mlb", is_career=False, player__isnull=False
             ).select_related("player").order_by("player__name")
         )
-        career_pitching = dict(
-            models.PlayerStatSeason.objects.filter(
-                classification="1-mlb", is_career=True, player__in=[pss.player for pss in stat_seasons]
-            ).values_list("player_id", "pitch_stats")
-        )
 
         cells = cards.league_platoon_cells((pss.player.bats, pss.split_stats) for pss in stat_seasons)
         if not dry_run:
@@ -132,7 +127,7 @@ class Command(BaseCommand):
         for idx, pss in enumerate(stat_seasons, start=1):
             venue = park.venue_for_mlb_org(self.stat_line_club(pss), venues)
             factors = park.neutral_factors(venue)
-            fields = self.card_fields(pss, career_pitching.get(pss.player_id), platoon, factors)
+            fields = self.card_fields(pss, platoon, factors)
             if not fields["hitter_rates"] and not fields["pitcher_rates"]:
                 self.stdout.write(f"[{idx}/{total}] {pss.player}: no PA or TBF, skipped")
                 continue

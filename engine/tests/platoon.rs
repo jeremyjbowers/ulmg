@@ -138,7 +138,7 @@ fn team(id: &str, batter_hands: &[char; 9], pitcher_hand: char) -> TeamFixture {
             batted_balls: BattedBallRates::default(),
         })
         .collect();
-    let pitcher = |name: String, role, pitches| PitcherCard {
+    let pitcher = |name: String, role, batters| PitcherCard {
         id: format!("{name}-{pitcher_hand}"),
         name,
         defense: DefenseRating {
@@ -149,18 +149,17 @@ fn team(id: &str, batter_hands: &[char; 9], pitcher_hand: char) -> TeamFixture {
         fatigue: FatigueProfile {
             role,
             age: 28,
-            season_pitches_per_appearance: pitches,
-            career_pitches_per_appearance: pitches,
-            season_appearances: 30,
+            start_batters: batters,
+            relief_batters: batters,
         },
         batted_balls: BattedBallRates::default(),
     };
-    let mut pitchers = vec![pitcher(format!("{id}-sp"), PitcherRole::Starter, 95.0)];
+    let mut pitchers = vec![pitcher(format!("{id}-sp"), PitcherRole::Starter, 26.0)];
     for index in 0..10 {
         pitchers.push(pitcher(
             format!("{id}-rp{index}"),
             PitcherRole::Reliever,
-            25.0,
+            7.0,
         ));
     }
     TeamFixture {

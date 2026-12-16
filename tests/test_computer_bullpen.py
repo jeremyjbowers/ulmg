@@ -11,7 +11,7 @@ Event = models.GameEvent
 AWAY, HOME = sim_game.AWAY, sim_game.HOME
 
 # A fatigue profile so deep that only the hook's runs, or a hand to the pen, can end an outing.
-TIRELESS = dict(gf.STARTER_FATIGUE, season_pitches_per_appearance=400.0, career_pitches_per_appearance=400.0)
+TIRELESS = dict(gf.STARTER_FATIGUE, start_batters=110.0, relief_batters=110.0)
 # A reported outing length no test reaches, for tests about the hook's other lines.
 NO_LIMIT_OUTS = 60
 SINGLE_RATES = dict(gf.STRIKEOUT_RATES, k=0.0, single=1.0)
@@ -535,7 +535,7 @@ class StarterHookTestCase(ComputerGameTestCase):
     def test_an_advanced_hook_wears_fatigue_in_a_blowout_until_the_engine_line(self):
         self.file_hook({"within": 0, "runs": 1, "fatigue": 50})
         # A short ceiling, so the engine's line arrives during the game even when a blowout makes each pitch cheaper.
-        short = dict(gf.STARTER_FATIGUE, season_pitches_per_appearance=30.0, career_pitches_per_appearance=30.0)
+        short = dict(gf.STARTER_FATIGUE, start_batters=9.0, relief_batters=12.0)
         models.Card.objects.filter(player=self.home.starters[0]).update(fatigue=short)
         gf.set_rates([self.road.hitters[0]], gf.HOME_RUN_RATES)
         log = self.open()

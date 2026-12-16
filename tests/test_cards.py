@@ -445,26 +445,79 @@ class FatigueProfileTestCase(SimpleTestCase):
             {
                 "role": "starter",
                 "age": 30,
-                "season_pitches_per_appearance": 95.0,
-                "career_pitches_per_appearance": 95.0,
-                "season_appearances": 32,
+                "starts": 32,
+                "relief_appearances": 0,
+                "start_batters": 25.0,
+                "relief_batters": 12.5,
             },
         )
 
     def test_reliever_when_games_started_are_under_half_of_games(self):
-        fatigue = cards.fatigue_profile(processed(FG_PITCHER_ROW, G=60, GS=2, Pitches=960))
+        row = processed(FG_PITCHER_ROW, G=60, GS=0, IP=60.0, TBF=250, **{"Start-IP": None, "Relief-IP": 60.0})
+        fatigue = cards.fatigue_profile(row)
         self.assertEqual(fatigue["role"], "reliever")
-        self.assertEqual(fatigue["season_pitches_per_appearance"], 16.0)
-        self.assertEqual(fatigue["season_appearances"], 60)
+        self.assertAlmostEqual(fatigue["relief_batters"], 250 / 60, places=2)
+        self.assertEqual(fatigue["start_batters"], cards.LEAGUE_BATTERS_PER_START)
+        self.assertEqual(fatigue["relief_appearances"], 60)
 
-    def test_career_pitch_count_is_used_when_present(self):
-        fatigue = cards.fatigue_profile(processed(FG_PITCHER_ROW), {"g": 100, "gs": 100, "pitches": 9000})
-        self.assertEqual(fatigue["career_pitches_per_appearance"], 90.0)
-        self.assertEqual(fatigue["season_pitches_per_appearance"], 95.0)
+    def test_a_swingman_splits_batters_by_innings_so_relief_does_not_drag_his_starts(self):
+        # 560 batters over 130 innings: 110 innings in 20 starts, 20 innings in 10 relief outings.
+        row = processed(
+            FG_PITCHER_ROW, G=30, GS=20, IP=130.0, TBF=560, **{"Start-IP": 110.0, "Relief-IP": 20.0}
+        )
+        fatigue = cards.fatigue_profile(row)
+        self.assertEqual(fatigue["role"], "starter")
+        self.assertAlmostEqual(fatigue["start_batters"], 560 * 110 / 130 / 20, places=2)
+        self.assertAlmostEqual(fatigue["relief_batters"], 560 * 20 / 130 / 10, places=2)
+        self.assertGreater(fatigue["start_batters"], 560 / 30, "a per-appearance average would drag him down")
 
-    def test_career_row_without_pitches_falls_back_to_card_season(self):
-        fatigue = cards.fatigue_profile(processed(FG_PITCHER_ROW), {"g": 100, "gs": 100, "ip": 600})
-        self.assertEqual(fatigue["career_pitches_per_appearance"], 95.0)
+    def test_a_bulk_reliever_keeps_his_long_relief_line(self):
+        # Two times through the order behind an opener: 12 relief outings of about 18 batters.
+        row = processed(FG_PITCHER_ROW, G=12, GS=0, IP=51.0, TBF=216, **{"Start-IP": None, "Relief-IP": 51.0})
+        fatigue = cards.fatigue_profile(row)
+        self.assertAlmostEqual(fatigue["relief_batters"], 18.0, places=2)
+
+    def test_a_thin_sample_leans_on_the_league(self):
+        # An opener: four short starts and ten relief outings.
+        row = processed(
+            FG_PITCHER_ROW, G=14, GS=4, IP=20.0, TBF=88, **{"Start-IP": 6.0, "Relief-IP": 14.0}
+        )
+        fatigue = cards.fatigue_profile(row)
+        own_start = 88 * 6 / 20 / 4
+        self.assertAlmostEqual(
+            fatigue["start_batters"], 0.6 * cards.LEAGUE_BATTERS_PER_START + 0.4 * own_start, places=2
+        )
+        self.assertAlmostEqual(fatigue["relief_batters"], 88 * 14 / 20 / 10, places=2)
+
+    def test_fangraphs_innings_thirds_are_read_as_outs(self):
+        # 100.2 is 100 and two thirds. All of it in starts, so every batter is a start batter.
+        row = processed(FG_PITCHER_ROW, G=20, GS=20, IP=100.2, TBF=440, **{"Start-IP": 100.2})
+        self.assertAlmostEqual(cards.fatigue_profile(row)["start_batters"], 22.0, places=2)
+
+    def test_without_innings_by_role_relief_gets_the_league_rate_and_starts_get_the_rest(self):
+        row = processed(FG_PITCHER_ROW, G=30, GS=20, IP=130.0, TBF=560, **{"Start-IP": None})
+        fatigue = cards.fatigue_profile(row)
+        relief = 10 * cards.LEAGUE_BATTERS_PER_RELIEF
+        self.assertAlmostEqual(fatigue["relief_batters"], cards.LEAGUE_BATTERS_PER_RELIEF, places=2)
+        self.assertAlmostEqual(fatigue["start_batters"], (560 - relief) / 20, places=2)
+
+    def test_a_starter_with_no_relief_outings_is_a_long_man_in_relief(self):
+        fatigue = cards.fatigue_profile(processed(FG_PITCHER_ROW))
+        self.assertEqual(fatigue["start_batters"], 25.0)
+        self.assertEqual(fatigue["relief_batters"], 12.5, "half his start: a long man, not a one-inning arm")
+
+    def test_a_starters_few_relief_outings_lean_toward_the_long_man_line(self):
+        # 20 starts of 22 batters, 2 relief outings of 5 batters: relief leans 80% on half his start.
+        row = processed(
+            FG_PITCHER_ROW, G=22, GS=20, IP=110.0, TBF=450, **{"Start-IP": 107.8, "Relief-IP": 2.2}
+        )
+        fatigue = cards.fatigue_profile(row)
+        own_relief = 450 * (2 + 2 / 3) / 110 / 2
+        long_man = cards.STARTER_RELIEF_SHARE * fatigue["start_batters"]
+        self.assertAlmostEqual(fatigue["relief_batters"], 0.8 * long_man + 0.2 * own_relief, places=1)
+
+    def test_no_pitching_line_is_no_profile(self):
+        self.assertIsNone(cards.fatigue_profile(None))
 
 
 class PositionRatingTestCase(SimpleTestCase):
@@ -1215,6 +1268,7 @@ class CardDisplayTestCase(TestCase):
         content = response.content.decode()
         self.assertIn("2025 Card", content)
         self.assertIn("800 BF", content)
+        self.assertIn("stamina 25.0 BF a start, 12.5 in relief", content)
         self.assertIn(".226", content)
         self.assertIn(".288", content)
         self.assertNotIn("Steal success", content)

@@ -74,8 +74,8 @@ fn scripted_team(id: &str, name: &str) -> TeamFixture {
         })
         .collect();
     let pitchers = vec![
-        scripted_pitcher(&format!("{id}-sp"), "Starter", PitcherRole::Starter, 200.0),
-        scripted_pitcher(&format!("{id}-rp"), "Reliever", PitcherRole::Reliever, 40.0),
+        scripted_pitcher(&format!("{id}-sp"), "Starter", PitcherRole::Starter, 54.0),
+        scripted_pitcher(&format!("{id}-rp"), "Reliever", PitcherRole::Reliever, 11.0),
     ];
     TeamFixture {
         id: id.into(),
@@ -86,7 +86,7 @@ fn scripted_team(id: &str, name: &str) -> TeamFixture {
     }
 }
 
-fn scripted_pitcher(id: &str, name: &str, role: PitcherRole, ppa: f64) -> PitcherCard {
+fn scripted_pitcher(id: &str, name: &str, role: PitcherRole, batters: f64) -> PitcherCard {
     PitcherCard {
         id: id.into(),
         name: name.into(),
@@ -104,9 +104,8 @@ fn scripted_pitcher(id: &str, name: &str, role: PitcherRole, ppa: f64) -> Pitche
         fatigue: FatigueProfile {
             role,
             age: 28,
-            season_pitches_per_appearance: ppa,
-            career_pitches_per_appearance: ppa,
-            season_appearances: 30,
+            start_batters: batters,
+            relief_batters: batters,
         },
         batted_balls: BattedBallRates::default(),
     }

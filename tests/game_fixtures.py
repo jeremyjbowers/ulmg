@@ -19,16 +19,18 @@ HITTER_RATES["bip_out"] = 1 - sum(HITTER_RATES.values())
 STARTER_FATIGUE = {
     "role": "starter",
     "age": 28,
-    "season_pitches_per_appearance": 100.0,
-    "career_pitches_per_appearance": 100.0,
-    "season_appearances": 32,
+    "starts": 32,
+    "relief_appearances": 0,
+    "start_batters": 38.0,
+    "relief_batters": 41.0,
 }
 RELIEVER_FATIGUE = {
     "role": "reliever",
     "age": 30,
-    "season_pitches_per_appearance": 18.0,
-    "career_pitches_per_appearance": 18.0,
-    "season_appearances": 60,
+    "starts": 0,
+    "relief_appearances": 60,
+    "start_batters": 4.0,
+    "relief_batters": 7.0,
 }
 
 # Rates a hitter can only strike out or homer with: they make a game's runs certain.
