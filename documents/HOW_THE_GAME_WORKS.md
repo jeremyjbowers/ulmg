@@ -49,7 +49,7 @@ The engine is handed finished numbers. It does not compute a rating from raw sta
 
 **Defense.** One number per position, in fielding runs, regressed toward average with 600 innings of regression and scaled to a 1,300-inning season. Catcher is rated only from innings actually caught; a player who never caught has no catcher rating and cannot be filed at catcher. First base and catcher do not travel. A player who only played those positions is rated only there: scooping does not make a first baseman a third baseman, and catching does not make a catcher a first baseman. Innings at second, third, or short anchor the infield, and innings in the outfield anchor the outfield and first base. Shortstop is the baseline. Second base is credited 12 runs from there, center field 13, third base 15, right field 16, left field 17, and first base 18. An outfield rating does not make him a second baseman, a third baseman, or a shortstop. Innings he actually played at one of those do, and that rating slides to the other two. Innings he did play at another outfield spot pull that slot toward what he actually did there. A left-handed thrower cannot be filed at catcher, second, third, or short. The engine wants a smaller unit, so the site divides those runs by 10 before sending them. The pitcher's own fielding number is sent as zero.
 
-**Fatigue sample.** For a pitcher, the card also carries his age, whether he started at least half his appearances, his pitches per appearance that season and in his career, and how many appearances the season sample is. That sample is what the engine draws a fatigue line from. It is not an outcome rating, and it does not change his strikeouts or his hits. The usage ledger classifies pitchers separately, from starts and relief appearances. A pitcher can be a starter for fatigue and a swingman for usage.
+**Fatigue sample.** For a pitcher, the card also carries his age, whether he started at least half his appearances, and his stamina in batters faced: batters per start and batters per relief appearance. FanGraphs splits a season's innings by role, so his batters follow those innings. A swingman's short relief outings do not shorten his starts, an opener's short starts stay short, and a bulk reliever keeps his long relief outings. Fewer than 10 starts (or relief appearances) lean on the league, 22.8 batters a start and 4.1 a relief appearance (2026 medians). That sample is what the engine draws a fatigue line from. It is not an outcome rating, and it does not change his strikeouts or his hits. The usage ledger classifies pitchers separately, from starts and relief appearances. A pitcher can be a starter for fatigue and a swingman for usage.
 
 **Park.** The home club's field. Singles, doubles, triples and home runs each have a score, and 100 is average, so 115 is a factor of 1.15. `load_park_factors` reads those scores from the Statcast park-factor leaderboard. An event with no score uses the park's overall factor, the wOBA index, or the runs index when that is all the park has. A club with no field plays at 100. A high set of scores, Coors Field, produces more hits and more home runs than a low set, Tropicana Field. The dimensions, the ground rules and the field plate are stored on the same field for the art. Until a plate has been written, the page draws a generic park.
 
@@ -97,9 +97,9 @@ When the batting side is the computer, and the plate appearance was not sent in 
 
 The outcome is drawn first. The engine then builds a legal pitch sequence that ends in that outcome. Balls and strikes come from a short-count distribution, a two-strike count adds zero, one, or two fouls, and the last pitch is the kind the outcome needs. An intentional walk is four balls. A caught stealing is one pitch. A league-average game throws 15 to 16 pitches an inning.
 
-Those pitches are what the log prints, what fatigue charges, and what the usage ledger stores as the pitch count. They are a telling of a result that has already been decided. The count does not cause the out or the hit.
+Those pitches are what the log prints and what the usage ledger stores as the pitch count. Fatigue does not read them: it counts batters. They are a telling of a result that has already been decided. The count does not cause the out or the hit.
 
-Past his fatigue line, the plate appearance uses the stay-in rates below. Before the line, fatigue does not change the draw. The hitter's wRC+ prices how hard each pitch was. Weather is accepted and ignored. The postseason flag only changes whether extra innings place a runner on second.
+Past his fatigue line, the plate appearance uses the stay-in rates below. Before the line, fatigue does not change the draw. The hitter's wRC+ prices how hard each batter was. Weather is accepted and ignored. The postseason flag only changes whether extra innings place a runner on second.
 
 ## The game on the field
 
@@ -115,13 +115,13 @@ The box score is computed from the log alone: the line score, the batting and pi
 
 Fatigue is separate from the constitution's innings. Before the drawn line, his rates on a late pitch are his rates on the first.
 
-When a pitcher enters, the engine draws the line he can pitch to. The draw blends three numbers: a prior (95 pitches for a starter, 18 for a reliever), his pitches per appearance that season, and his career pitches per appearance. A season with fewer than 10 appearances leans on the prior. The blend is two thirds the regressed season and one third the career, then multiplied by 1.18 for a starter and 1.10 for a reliever. When the season and the career are both 102 pitches an appearance, the line is 120.
+When a pitcher enters, the engine draws the line he can pitch to, in batters faced. The game's starter gets his batters per start plus 3, a little more rope than MLB gives, for a league that grew up on Strat-O-Matic workloads. Anyone who enters in relief gets his batters per relief appearance. A starter who faced 22.1 batters a start has a line of 25.1.
 
-Age sets the window around that line. Through age 30 the window is 6 pitches either way. From 38 on it runs from 14 percent under the line to 4 percent over it. Ages 31 through 37 sit on a straight line between those two windows.
+Age sets the window around that line. Through age 30 the window is 8 percent either way, never less than one batter. From 38 on it runs from 14 percent under the line to 4 percent over it. Ages 31 through 37 sit on a straight line between those two windows.
 
-Each pitch then costs effort. An ordinary pitch costs 1, so the line is in pitch units. The cost depends on a leverage number the engine computes from the inning, the score, the outs, and how many runners are on:
+Each batter then costs effort. An ordinary batter costs 1, so the line is in batters. Pitches do not matter: a nine-pitch walk costs what a first-pitch groundout does. The cost depends on a leverage number the engine computes from the inning, the score, the outs, and how many runners are on:
 
-| Situation | Effort per pitch |
+| Situation | Effort per batter |
 | --- | --- |
 | Leverage under 0.7, hitter under 85 wRC+ | 0.90 |
 | Ordinary | 1.00 |
@@ -131,7 +131,7 @@ Each pitch then costs effort. An ordinary pitch costs 1, so the line is in pitch
 
 The weak-hitter discount replaces the other rows. It is the mop-up price.
 
-When the effort spent reaches the line, the warning fires and he stays on the mound. The next batter's offensive rates are multiplied by 1.5, and every batter after that by 2, with no rate above 1. A new pitcher starts that count over. The computer brings in a reliever when one is available. A human can leave him in.
+When the effort spent reaches the line, the warning fires and he stays on the mound. Before the line there is no penalty: a starter's times through the order are already in his season line. Past it, his own card wears down one batter at a time. For the first batter past the line his odds of allowing a walk, a hit, or a home run are multiplied by 1.12 and his strikeout odds divided by 1.12. The second batter is 1.24, the fourth 1.48, and so on until 2, where it stays. Against a league-average hitter that is roughly a .354 wOBA for the first batter, .387 for the second, about .450 by the fourth, and about .580 at the cap. The hitter's card is untouched, so a good hitter gains more from a tired arm than a weak one. A new pitcher starts that count over. The computer brings in a reliever when one is available. A human can leave him in and pay for it.
 
 On top of the line, a computer-managed pitcher has a hook from the half plan. A quick hook pulls him at 85 percent of his line or at 4 runs. A normal hook pulls him at 95 percent or at 5 runs. A slow hook pulls him at 6 runs or at the line. If the hook wants him out and no legal reliever is available, he stays, and the log says so. A human stays until his manager takes him out. The hook is the computer's opinion.
 

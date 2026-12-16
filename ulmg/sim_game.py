@@ -179,8 +179,8 @@ def fatigue_problem(fatigue):
     if not fatigue:
         return "no fatigue profile"
     if (
-        (fatigue.get("season_pitches_per_appearance") or 0) <= 0
-        or (fatigue.get("career_pitches_per_appearance") or 0) <= 0
+        (fatigue.get("start_batters") or 0) <= 0
+        or (fatigue.get("relief_batters") or 0) <= 0
         or not fatigue.get("age")
     ):
         return "an incomplete fatigue profile"
@@ -222,28 +222,13 @@ def batter_card(player, card, position):
     return data
 
 
-# The engine ceiling sits just above historical pitches per appearance, and a
-# pitch often costs more than one unit of effort. Padding the sample lets the
-# usage outing cap, not that ceiling, end a normal start or relief outing.
-FATIGUE_APPEARANCE_CUSHION = 1.25
-
-
-def _cushioned_fatigue(fatigue):
-    padded = dict(fatigue)
-    for key in ("season_pitches_per_appearance", "career_pitches_per_appearance"):
-        value = padded.get(key)
-        if value:
-            padded[key] = float(value) * FATIGUE_APPEARANCE_CUSHION
-    return padded
-
-
 def pitcher_card(player, card):
     data = {
         "id": str(player.id),
         "name": player.name,
         "defense": dict(PITCHER_DEFENSE),
         "rates": dict(card.pitcher_rates),
-        "fatigue": _cushioned_fatigue(card.fatigue),
+        "fatigue": dict(card.fatigue),
     }
     if card.pitcher_batted_balls:
         data["batted_balls"] = dict(card.pitcher_batted_balls)

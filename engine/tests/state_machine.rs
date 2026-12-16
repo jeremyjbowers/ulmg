@@ -3,7 +3,7 @@
 use baseball_engine::{
     load_json, play_game, Base, BaserunningEvent, Bases, BattedBallRates, CallNote,
     ComputerManager, Game, GameError, GameFixture, Governance, Half, PaResult, PlateOutcome,
-    Position, Side, Sim, Status,
+    Position, Side, Sim, Status, tired_pitcher_rates,
 };
 
 fn game(postseason: bool) -> Game {
@@ -118,7 +118,7 @@ fn a_pitcher_left_in_past_the_fatigue_line_keeps_pitching() {
 }
 
 #[test]
-fn the_state_machine_spends_effort_from_the_returned_pitches() {
+fn the_state_machine_spends_effort_per_batter_faced() {
     let mut ordinary = game(false);
     let pitcher = ordinary.home.pitcher_slot.clone().unwrap();
     ordinary
@@ -126,9 +126,11 @@ fn the_state_machine_spends_effort_from_the_returned_pitches() {
         .unwrap();
     let spent = ordinary.home.fatigue[&pitcher].effort;
     assert!(
-        (spent - 4.0).abs() < 1e-9,
-        "ordinary leverage should cost 1 per pitch, spent {spent}"
+        (spent - 1.0).abs() < 1e-9,
+        "an ordinary batter costs 1 however many pitches he sees, spent {spent}"
     );
+    assert_eq!(ordinary.home.fatigue[&pitcher].batters, 1);
+    assert_eq!(ordinary.home.fatigue[&pitcher].pitches, 4);
 
     let mut high = game(false);
     high.inning = 9;
@@ -146,7 +148,7 @@ fn the_state_machine_spends_effort_from_the_returned_pitches() {
         .unwrap();
     let spent = high.home.fatigue[&pitcher].effort;
     assert!(
-        (spent - 2.8).abs() < 1e-9,
+        (spent - 1.4).abs() < 1e-9,
         "leverage 2+ and a good hitter should cost 1.40, spent {spent}"
     );
 
@@ -160,7 +162,7 @@ fn the_state_machine_spends_effort_from_the_returned_pitches() {
         .unwrap();
     let spent = low.home.fatigue[&pitcher].effort;
     assert!(
-        (spent - 9.0).abs() < 1e-9,
+        (spent - 0.9).abs() < 1e-9,
         "low leverage against a weak hitter should cost 0.90, spent {spent}"
     );
 }
@@ -661,8 +663,10 @@ fn a_held_steal_does_not_count_as_a_batter_past_the_line() {
     let next = game
         .plate_appearance_input(baseball_engine::PrePaCalls::default())
         .unwrap();
-    assert!(
-        (next.rates.single - 0.30).abs() < 1e-9,
+    assert_eq!(game.home.fatigue[&starter].batters, 0);
+    assert_eq!(
+        next.pitcher,
+        tired_pitcher_rates(&game.home.pitchers[0].rates, 0),
         "the at-bat after a stolen second is still the first batter past the line"
     );
 }
@@ -698,9 +702,10 @@ fn a_caught_stealing_or_pickoff_does_not_count_as_a_batter_past_the_line() {
             let next = game
                 .plate_appearance_input(baseball_engine::PrePaCalls::default())
                 .unwrap();
-            assert!(
-                (next.rates.single - 0.30).abs() < 1e-9,
-                "{outcome:?} leaves the next plate appearance at one and a half"
+            assert_eq!(
+                next.pitcher,
+                tired_pitcher_rates(&game.home.pitchers[0].rates, 0),
+                "{outcome:?} leaves the next plate appearance as the first past the line"
             );
         }
     }
@@ -711,7 +716,7 @@ fn play_outs(outcome: PlateOutcome) -> u8 {
 }
 
 #[test]
-fn a_pitcher_left_in_past_the_line_boosts_the_next_two_batters_and_stays() {
+fn a_pitcher_left_in_past_the_line_wears_down_by_batter_and_stays() {
     let mut game = game(false);
     let reliever = game.home.available[0].clone();
     game.home.available.clear();
@@ -719,18 +724,20 @@ fn a_pitcher_left_in_past_the_line_boosts_the_next_two_batters_and_stays() {
         batter.rates = two_hundred();
     }
     let starter = game.home.pitcher_slot.clone().unwrap();
+    let fresh = game.home.pitchers[0].rates.clone();
+    let before = game
+        .plate_appearance_input(baseball_engine::PrePaCalls::default())
+        .unwrap();
+    assert_eq!(before.pitcher, fresh, "before the line his card is his card");
     spend(&mut game, Side::Home);
 
     let first = game
         .plate_appearance_input(baseball_engine::PrePaCalls::default())
         .unwrap();
-    assert!(
-        (first.rates.single - 0.30).abs() < 1e-9,
-        "the first batter past the line is a .300 hitter"
-    );
-    assert!((first.rates.k - 0.30).abs() < 1e-9);
-    assert!((first.rates.bip_out - 0.40).abs() < 1e-9);
-    assert!((baseball_engine::card_batting_average(&first.rates) - 0.30).abs() < 1e-9);
+    assert_eq!(first.rates, two_hundred(), "the hitter's card is untouched");
+    assert_eq!(first.pitcher, tired_pitcher_rates(&fresh, 0));
+    assert!(first.pitcher.h > fresh.h && first.pitcher.bb > fresh.bb && first.pitcher.hr > fresh.hr);
+    assert!(first.pitcher.k < fresh.k, "a tired arm strikes out fewer, not more");
 
     game.apply_plate_appearance(baseball_engine::harness::pitches_only(1))
         .unwrap();
@@ -744,34 +751,36 @@ fn a_pitcher_left_in_past_the_line_boosts_the_next_two_batters_and_stays() {
     let second = game
         .plate_appearance_input(baseball_engine::PrePaCalls::default())
         .unwrap();
-    assert!(
-        (second.rates.single - 0.40).abs() < 1e-9,
-        "the batter after that is a .400 hitter"
-    );
-    assert!((second.rates.k - 0.40).abs() < 1e-9);
-    assert!((second.rates.bip_out - 0.20).abs() < 1e-9);
-    assert!((baseball_engine::card_batting_average(&second.rates) - 0.40).abs() < 1e-9);
+    assert_eq!(second.pitcher, tired_pitcher_rates(&fresh, 1));
+    assert!(second.pitcher.h > first.pitcher.h, "each batter past the line is worse");
+    assert!(second.pitcher.k < first.pitcher.k);
 
     game.home.available.push(reliever.clone());
     ComputerManager::from_seed(4)
         .choose(&mut game, &reliever)
         .unwrap();
+    let relief_card = game
+        .home
+        .pitchers
+        .iter()
+        .find(|card| card.id == reliever)
+        .unwrap()
+        .rates
+        .clone();
     let cleared = game
         .plate_appearance_input(baseball_engine::PrePaCalls::default())
         .unwrap();
-    assert!(
-        (cleared.rates.single - 0.20).abs() < 1e-9,
-        "a new pitcher clears the bump"
-    );
+    assert_eq!(cleared.pitcher, relief_card, "a new pitcher starts fresh");
     assert_eq!(game.home.fatigue[&reliever].batters_past_warning, 0);
 
     spend(&mut game, Side::Home);
     let relief = game
         .plate_appearance_input(baseball_engine::PrePaCalls::default())
         .unwrap();
-    assert!(
-        (relief.rates.single - 0.30).abs() < 1e-9,
-        "a reliever past his own line is the same bump"
+    assert_eq!(
+        relief.pitcher,
+        tired_pitcher_rates(&relief_card, 0),
+        "a reliever past his own line starts the same ramp"
     );
     assert_eq!(game.home.pitcher_slot.as_deref(), Some(reliever.as_str()));
     assert!(!game.home.unavailable.contains(&reliever));
