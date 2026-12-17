@@ -10,6 +10,7 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 
 from ulmg.mcp_app import games as game_reads
+from ulmg.mcp_app import jobs as job_ops
 from ulmg.mcp_app import manager as manager_ops
 from ulmg.mcp_app import services
 from ulmg.mcp_app import staff as staff_ops
@@ -43,10 +44,13 @@ INSTRUCTIONS = (
 
 
 STAFF_INSTRUCTIONS = (
-    "ULMG staff debug tools. You are acting as ULMG staff, not a club manager. "
-    "These tools explain why a manager sees a lineup, rotation, bullpen, "
+    "ULMG staff tools. You are acting as ULMG staff, not a club manager. "
+    "Debug tools explain why a manager sees a lineup, rotation, bullpen, "
     "computer-manager, or roster-move problem. They do not change the club. "
-    "Do not use them to set a lineup, rotation, bullpen, or roster. "
+    "staff_schedule_job queues a one-off or recurring management command on "
+    "the existing scheduler, and staff_job_status reads running and finished "
+    "jobs. Scheduling needs a read-write key. "
+    "Do not use the debug tools to set a lineup, rotation, bullpen, or roster. "
     "A club manager uses the default ULMG server for that."
 )
 
@@ -106,6 +110,10 @@ def _manager_error(exc: manager_ops.ManagerError) -> dict:
 
 
 def _staff_error(exc: staff_ops.StaffError) -> dict:
+    return {"error": exc.message, "status": exc.status}
+
+
+def _job_error(exc: job_ops.JobError) -> dict:
     return {"error": exc.message, "status": exc.status}
 
 
@@ -1060,6 +1068,55 @@ def _register_local_staff_tools(mcp: FastMCP) -> None:
             return _dump(_manager_error(exc))
         return _dump(data)
 
+    @mcp.tool()
+    async def staff_schedule_job(
+        name: str,
+        command: str,
+        mode: str,
+        args: Optional[str] = None,
+        cron: Optional[str] = None,
+        run_at: Optional[str] = None,
+        enabled: Optional[bool] = None,
+        max_runtime_minutes: Optional[int] = None,
+    ) -> str:
+        """ULMG staff tool, not a club-manager tool. Schedule a one-off or recurring management command on the existing scheduler. mode is once or recurring. A one-off needs run_at. A recurring job needs a five-field cron rule in Eastern time. This call does not start the command. Needs a read-write key. Use only while acting as ULMG staff."""
+        if not current_token_allows_write():
+            return _dump(_READ_ONLY)
+        owner = require_current_owner()
+        kwargs = {"name": name, "command": command, "mode": mode}
+        if args is not None:
+            kwargs["args"] = args
+        if cron is not None:
+            kwargs["cron"] = cron
+        if run_at is not None:
+            kwargs["run_at"] = run_at
+        if enabled is not None:
+            kwargs["enabled"] = enabled
+        if max_runtime_minutes is not None:
+            kwargs["max_runtime_minutes"] = max_runtime_minutes
+        try:
+            data = await db_sync(job_ops.schedule_job, owner, **kwargs)
+        except job_ops.JobError as exc:
+            return _dump(_job_error(exc))
+        except staff_ops.StaffError as exc:
+            return _dump(_staff_error(exc))
+        return _dump(data)
+
+    @mcp.tool()
+    async def staff_job_status(job_id: Optional[int] = None) -> str:
+        """ULMG staff tool, not a club-manager tool. Read scheduled jobs, including which are running and which have finished. Pass job_id for one job. Use only while acting as ULMG staff."""
+        owner = require_current_owner()
+        kwargs = {}
+        if job_id is not None:
+            kwargs["job_id"] = job_id
+        try:
+            data = await db_sync(job_ops.job_status, owner, **kwargs)
+        except job_ops.JobError as exc:
+            return _dump(_job_error(exc))
+        except staff_ops.StaffError as exc:
+            return _dump(_staff_error(exc))
+        return _dump(data)
+
 
 def _manager_body(**values) -> dict:
     body = {}
@@ -1300,3 +1357,26 @@ def _register_remote_staff_tools(mcp: FastMCP) -> None:
             player_id=player_id, direction=direction,
         )
         return _dump(_http_json("POST", "/api/mcp/v1/staff/roster-move/", body=body))
+
+    @mcp.tool()
+    def staff_schedule_job(
+        name: str,
+        command: str,
+        mode: str,
+        args: Optional[str] = None,
+        cron: Optional[str] = None,
+        run_at: Optional[str] = None,
+        enabled: Optional[bool] = None,
+        max_runtime_minutes: Optional[int] = None,
+    ) -> str:
+        """ULMG staff tool, not a club-manager tool. Schedule a one-off or recurring management command on the existing scheduler. mode is once or recurring. A one-off needs run_at. A recurring job needs a five-field cron rule in Eastern time. This call does not start the command. Needs a read-write key. Use only while acting as ULMG staff."""
+        body = _manager_body(
+            name=name, command=command, mode=mode, args=args, cron=cron,
+            run_at=run_at, enabled=enabled, max_runtime_minutes=max_runtime_minutes,
+        )
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/jobs/", body=body))
+
+    @mcp.tool()
+    def staff_job_status(job_id: Optional[int] = None) -> str:
+        """ULMG staff tool, not a club-manager tool. Read scheduled jobs, including which are running and which have finished. Pass job_id for one job. Use only while acting as ULMG staff."""
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/job-status/", body=_manager_body(job_id=job_id)))

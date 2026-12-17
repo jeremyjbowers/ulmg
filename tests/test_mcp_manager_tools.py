@@ -40,6 +40,8 @@ STAFF_TOOLS = {
     "staff_explain_bullpen",
     "staff_explain_computer",
     "staff_explain_roster_move",
+    "staff_schedule_job",
+    "staff_job_status",
 }
 
 _MCP_HEADERS = {

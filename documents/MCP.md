@@ -215,6 +215,31 @@ Naming for agents:
 - `on_mlb_30man` — Major League active roster
 - `on_40man_protect` — Open Draft protection list (`is_ulmg_35man_roster` in the DB)
 
+## Scheduled jobs
+
+These tools are on the staff server, `/mcp/staff`, with the debug tools. A
+club-manager token is refused. The account must be staff or a superuser.
+Scheduling needs a read-write key. Reading status works with a read-only key.
+
+`staff_schedule_job` creates a row the existing scheduler runs. It does not
+start the command. `bin/run_scheduled_jobs.sh` still runs due jobs. `mode` is
+`once` or `recurring`. A one-off needs `run_at`. A recurring job needs a
+five-field `cron` rule in Eastern time, the same rule the admin uses.
+`staff_job_status` reads running and finished jobs. Pass `job_id` for one job.
+A failed job's error text is `The job failed.` The stored log, including a
+traceback, stays in the admin and is not sent.
+
+| Tool | What it does |
+|------|----------------|
+| `staff_schedule_job` | Queue a one-off or recurring management command |
+| `staff_job_status` | Read jobs, including a run that is still going and runs that have finished |
+
+The stdio bridge includes them when `ULMG_MCP_TOOLSET=staff`. JSON twins, same
+Bearer auth: `POST /api/mcp/v1/staff/jobs/` to schedule and
+`POST /api/mcp/v1/staff/job-status/` to read. A schedule body is `name`,
+`command`, `mode`, and `run_at` or `cron`, plus optional `args`, `enabled`,
+and `max_runtime_minutes`.
+
 ## Deploy note (commissioner)
 
 `/mcp` is ASGI (uvicorn). The JSON API under `/api/mcp/v1/` also works on plain WSGI,

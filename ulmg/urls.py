@@ -93,6 +93,8 @@ urlpatterns = [
     path("api/mcp/v1/staff/bullpen/", views.mcp.staff_bullpen),
     path("api/mcp/v1/staff/computer-manager/", views.mcp.staff_computer),
     path("api/mcp/v1/staff/roster-move/", views.mcp.staff_roster_move),
+    path("api/mcp/v1/staff/jobs/", views.mcp.staff_schedule_job),
+    path("api/mcp/v1/staff/job-status/", views.mcp.staff_job_status),
     path("teams/csv/", views.csv.all_csv),
     path("teams/<str:abbreviation>/csv/", views.csv.team_csv),
     path("teams/<str:abbreviation>/other/", views.site.team_other),
