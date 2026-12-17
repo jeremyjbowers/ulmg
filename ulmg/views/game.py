@@ -128,7 +128,8 @@ def _act(request, game, action):
         raise sim_game.GameRefused("This game has not been opened.")
     expected = request.POST.get("expected")
     if action == "step":
-        sim_game.step(log, user, expected, call=request.POST.get("call") or None)
+        posted_targets = request.POST.getlist("steal_targets") if "steal_set" in request.POST else None
+        sim_game.step(log, user, expected, call=request.POST.get("call") or None, steal_targets=posted_targets)
     elif action == "pitcher":
         player = _posted_player(request, "player")
         if player is None:

@@ -1,5 +1,5 @@
-{# ABOUTME: The game HUD's script: rolls the dice and animates the plate appearance just played, opens the substitution panel, and the keyboard calls. #}
-{# ABOUTME: Everything works without it; the server renders the end state and every action is a form. Expects `last_play`. #}
+{# ABOUTME: The game HUD's script: rolls the dice, animates the plate appearance just played, opens the substitution panel, and the keyboard calls. #}
+{# ABOUTME: A trail steal's box stays disabled until this script sees the runner ahead checked. Expects `last_play`. #}
 {% if last_play %}{{ last_play|json_script:"hud-last-play" }}{% endif %}
 <script>
 (function () {
@@ -310,6 +310,36 @@
     var confirm = form.querySelector('[data-confirm]');
     if (confirm && !form.querySelector('input[name=player]:checked')) confirm.disabled = true;
   });
+
+  /* A trail steal stays unchecked until the runner who occupies his next base is checked. Home is never held for occupancy. */
+  var stealForm = document.querySelector('.hud-confirm form.hud-steal');
+  if (stealForm) {
+    var stealBoxes = stealForm.querySelectorAll('input[name="steal_targets"]');
+    function stealBox(value) {
+      for (var i = 0; i < stealBoxes.length; i++) {
+        if (stealBoxes[i].value === value) return stealBoxes[i];
+      }
+      return null;
+    }
+    function applySteals() {
+      ['home', 'third', 'second'].forEach(function (value) {
+        var box = stealBox(value);
+        if (!box) return;
+        var needs = box.getAttribute('data-needs');
+        if (!needs) {
+          box.disabled = false;
+          return;
+        }
+        var lead = stealBox(needs);
+        var open = lead && lead.checked && !lead.disabled;
+        box.disabled = !open;
+        if (box.disabled) box.checked = false;
+      });
+    }
+    stealBoxes.forEach(function (box) {
+      box.addEventListener('change', applySteals);
+    });
+  }
 
   /* Keys: Space plays, B S H I P make the calls, Esc closes the panel. A confirmation is answered with its own buttons. */
   document.addEventListener('keydown', function (event) {

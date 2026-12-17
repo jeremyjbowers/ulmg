@@ -414,7 +414,7 @@ def controls(play, user, need, can_step, teams):
     batting, fielding = sim_game.batting_side(state), sim_game.fielding_side(state)
     bases = state["bases"]
     batter = play.player(sim_game.current_batter_id(state))
-    steal_ok = bool((bases.get("first") and not bases.get("second")) or (bases.get("second") and not bases.get("third")))
+    steal_ok = any(bases.get(base) for base in sim_game.BASES)
     on_base = any(bases.get(base) for base in sim_game.BASES)
     first_pitch = fold.first_pitch
     blocked = None
@@ -462,7 +462,7 @@ def controls(play, user, need, can_step, teams):
     if not first_pitch:
         offense_why.append("Pinch hitters and runners can go in after the first pitch; change the lineup below until then.")
     if not steal_ok:
-        offense_why.append("Steal needs a runner with the next base open.")
+        offense_why.append("Steal needs a runner on base.")
     if not bases.get("first"):
         offense_why.append("Hit & run needs a runner on first.")
     if first_pitch and not on_base:
@@ -492,9 +492,9 @@ def confirmation(play, user, call):
     """
     The question asked before a strategic call is sent.
 
-    None when this manager cannot make that call right now. A steal names the
-    runner the engine would send and the rate he makes it at. A bunt or a
-    hit-and-run names the batter's grade, or says the card has none.
+    None when this manager cannot make that call right now. A steal lists every
+    occupied base, the rate that runner draws, and a box for each destination.
+    A bunt or a hit-and-run names the batter's grade, or says the card has none.
     """
     from ulmg import sim_game
 
@@ -514,11 +514,7 @@ def confirmation(play, user, call):
     bases = state["bases"]
     batter = play.player(sim_game.current_batter_id(state))
     if call == "steal":
-        runner = _steal_runner(play, bases)
-        if runner is None:
-            return None
-        player, base, nxt = runner
-        return _confirm(call, _send_him(f"{player.name}, on {base}, steals {nxt}", play, player), "Send him")
+        return _steal_modal(play, bases)
     if call == "hit_and_run" and not bases.get("first"):
         return None
     if call == "hit_and_run":
@@ -570,13 +566,48 @@ def _confirm(call, text, yes):
     return {"call": call, "label": sim_game.CALL_LABELS[call], "text": text, "yes": yes}
 
 
-def _steal_runner(play, bases):
-    """The runner a steal sends, the base he leaves, and the base he takes. None when no base ahead is open."""
-    if bases.get("first") and not bases.get("second"):
-        return play.player(bases["first"]), "first", "second"
-    if bases.get("second") and not bases.get("third"):
-        return play.player(bases["second"]), "second", "third"
-    return None
+def _steal_modal(play, bases):
+    """One row per occupied base. A trail box stays off until the runner on his next base is checked."""
+    from ulmg import sim_game
+
+    rows = []
+    if bases.get("first"):
+        player = play.player(bases["first"])
+        needs = "third" if bases.get("second") else None
+        rows.append(_steal_row(
+            "second",
+            needs,
+            f"{player.name}, on first, steals second {_steal_pct(play, player)} of the time.",
+        ))
+    if bases.get("second"):
+        player = play.player(bases["second"])
+        needs = "home" if bases.get("third") else None
+        rows.append(_steal_row(
+            "third",
+            needs,
+            f"{player.name}, on second, steals third {_steal_pct(play, player)} of the time.",
+        ))
+    if bases.get("third"):
+        player = play.player(bases["third"])
+        rows.append(_steal_row(
+            "home",
+            None,
+            f"{player.name}, on third, steals home {percent(cards.HOME_STEAL_SUCCESS_RATE)} of the time. "
+            "A steal of home is usually caught.",
+        ))
+    if not rows:
+        return None
+    return {
+        "call": "steal",
+        "label": sim_game.CALL_LABELS["steal"],
+        "text": f"Pitchers pick off a runner who goes {percent(cards.PICKOFF_ON_STEAL)} of the time.",
+        "yes": "Send them",
+        "rows": rows,
+    }
+
+
+def _steal_row(destination, needs, text):
+    return {"to": destination, "needs": needs, "enabled": needs is None, "text": text}
 
 
 def _play_grade(play, player, which):
