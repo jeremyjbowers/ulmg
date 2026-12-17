@@ -10,6 +10,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from ulmg.mcp_app.auth import require_owner_api_token
 from ulmg.mcp_app import games as game_reads
+from ulmg.mcp_app import jobs as job_ops
 from ulmg.mcp_app import manager as manager_ops
 from ulmg.mcp_app import services
 from ulmg.mcp_app import staff as staff_ops
@@ -481,6 +482,29 @@ def roster_moves(request):
     return _read_or_write(request, read, write)
 
 
+_SCHEDULE_FIELDS = (
+    "name",
+    "command",
+    "mode",
+    "args",
+    "cron",
+    "run_at",
+    "enabled",
+    "max_runtime_minutes",
+)
+
+
+def _job_call(fn, request, **kwargs):
+    try:
+        return JsonResponse(fn(request.mcp_owner, **kwargs))
+    except job_ops.JobError as exc:
+        return JsonResponse({"error": exc.message, "status": exc.status}, status=exc.status)
+    except staff_ops.StaffError as exc:
+        return JsonResponse({"error": exc.message, "status": exc.status}, status=exc.status)
+    except Exception:
+        return _unexpected_error()
+
+
 def _staff_call(fn, request, **kwargs):
     try:
         return JsonResponse(fn(request.mcp_owner, **kwargs))
@@ -559,6 +583,30 @@ def staff_roster_move(request):
         staff_ops.explain_roster_move, request,
         "player_up", "player_down", "player_id", "direction",
     )
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token(write=True)
+def staff_schedule_job(request):
+    body = _json_body(request)
+    if body is None:
+        return JsonResponse({"error": "Body must be a JSON object"}, status=400)
+    kwargs = {name: body.get(name) for name in _SCHEDULE_FIELDS if name in body}
+    return _job_call(job_ops.schedule_job, request, **kwargs)
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token
+def staff_job_status(request):
+    body = _json_body(request)
+    if body is None:
+        return JsonResponse({"error": "Body must be a JSON object"}, status=400)
+    kwargs = {}
+    if body.get("job_id") not in (None, ""):
+        kwargs["job_id"] = body.get("job_id")
+    return _job_call(job_ops.job_status, request, **kwargs)
 
 
 _ROUTE_CONVERTER = re.compile(r"<(?:[^:>]+:)?([^>]+)>")
