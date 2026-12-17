@@ -340,6 +340,7 @@ def apply_engine_event(state, event):
             catcher_cs=inputs.get("catcher_cs"),
             steal_attempt_rate=inputs.get("steal_attempt_rate"),
             hold_second_steal=bool(inputs.get("hold_second_steal")),
+            steal_targets=inputs.get("steal_targets"),
         )["state"]
     if event.kind == Event.PITCHING_CHANGE:
         return engine_client.bring_in_pitcher(state, payload["card"], event.seed)
@@ -2328,7 +2329,7 @@ def answer_second_steal(play, user, call):
     return HOLD_RUNNER
 
 
-def plate_appearance_inputs(play, call):
+def plate_appearance_inputs(play, call, steal_targets=None):
     """The batter, pitcher and everything the engine's step is given for the next plate appearance."""
     state = play.state
     batting, fielding = batting_side(state), fielding_side(state)
@@ -2346,7 +2347,7 @@ def plate_appearance_inputs(play, call):
         engine_call = NO_CALL
     else:
         engine_call = None
-    return batter, pitcher, {
+    inputs = {
         "call": engine_call,
         "pitch_around": call == PITCH_AROUND,
         "hitter_rates": hitter_rates,
@@ -2366,9 +2367,38 @@ def plate_appearance_inputs(play, call):
         "catcher_cs": catcher_throwing(play),
         "steal_attempt_rate": play.season_attempt_rate(),
     }
+    if steal_targets:
+        inputs["steal_targets"] = list(steal_targets)
+    return batter, pitcher, inputs
 
 
-def step(log, user, expected, call=None, seeds=engine_client.new_seed):
+def checked_steal_targets(bases, targets):
+    """The destinations a manager checked. An empty set is never mind. A trail runner into an occupied base is refused."""
+    chosen = []
+    for target in targets or []:
+        if target not in ("second", "third", "home"):
+            raise GameRefused(f"{target} is not a base a runner can steal.")
+        if target in chosen:
+            raise GameRefused(f"{target.capitalize()} is listed twice.")
+        chosen.append(target)
+    if not chosen:
+        return []
+    if "home" in chosen and not bases.get("third"):
+        raise GameRefused("A steal of home needs a runner on third.")
+    if "third" in chosen:
+        if not bases.get("second"):
+            raise GameRefused("A steal of third needs a runner on second.")
+        if bases.get("third") and "home" not in chosen:
+            raise GameRefused("Third is occupied, and the runner there is not going.")
+    if "second" in chosen:
+        if not bases.get("first"):
+            raise GameRefused("A steal of second needs a runner on first.")
+        if bases.get("second") and "third" not in chosen:
+            raise GameRefused("Second is occupied, and the runner there is not going.")
+    return chosen
+
+
+def step(log, user, expected, call=None, seeds=engine_client.new_seed, steal_targets=None):
     """
     Play one plate appearance. expected is the log position the page was
     showing; a duplicate or stale request plays nothing. The usage ledger
@@ -2391,6 +2421,13 @@ def step(log, user, expected, call=None, seeds=engine_client.new_seed):
             settle(play)
             play.save_state()
             return
+        chosen = None
+        if steal_targets is not None:
+            # Nobody checked is never mind: no engine call and no hold line.
+            chosen = checked_steal_targets(play.state["bases"], steal_targets)
+            if not chosen:
+                return
+            call = "steal"
         batting, fielding = batting_side(play.state), fielding_side(play.state)
         if call is not None:
             if call in OFFENSE_CALLS:
@@ -2410,7 +2447,7 @@ def step(log, user, expected, call=None, seeds=engine_client.new_seed):
             )
         elif not play.fold.is_human(batting):
             call = computer_steal(play, batting)
-        play_plate_appearance(play, call, user=user)
+        play_plate_appearance(play, call, user=user, steal_targets=chosen)
         settle(play)
         play.save_state()
 
@@ -2450,7 +2487,7 @@ def _answer_pending_steal(play, user, call):
     raise GameRefused(SECOND_STEAL_THEIRS)
 
 
-def play_plate_appearance(play, call, *, user=None, computer=False):
+def play_plate_appearance(play, call, *, user=None, computer=False, steal_targets=None):
     """
     Play the next plate appearance through the engine and append it, with
     the usage ledger counted in the same transaction. The caller has checked
@@ -2464,7 +2501,7 @@ def play_plate_appearance(play, call, *, user=None, computer=False):
                 entered(play.game, play.player(entry["id"]))
             entered(play.game, play.player(play.state[side]["pitcher_slot"]))
 
-    batter, pitcher, inputs = plate_appearance_inputs(play, call)
+    batter, pitcher, inputs = plate_appearance_inputs(play, call, steal_targets=steal_targets)
     seed = play.seeds()
     before = situation(play.state)
     stepped = engine_client.step(
@@ -2477,6 +2514,7 @@ def play_plate_appearance(play, call, *, user=None, computer=False):
         catcher_cs=inputs.get("catcher_cs"),
         steal_attempt_rate=inputs.get("steal_attempt_rate"),
         hold_second_steal=bool(inputs.get("hold_second_steal")),
+        steal_targets=inputs.get("steal_targets"),
     )
     result = stepped["result"]
     completed = result["batter_completed"]

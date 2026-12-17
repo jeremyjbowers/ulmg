@@ -43,6 +43,25 @@
     {% if confirmation %}
     <div class="hud-confirm" role="dialog" aria-labelledby="hud-confirm-title">
         <p id="hud-confirm-title" class="hud-eyebrow">{{ confirmation.label }}</p>
+        {% if confirmation.rows %}
+        <form method="post" action="/games/{{ game.id }}/step/" class="hud-steal">
+            {% csrf_token %}
+            <input type="hidden" name="expected" value="{{ expected }}">
+            <input type="hidden" name="steal_set" value="1">
+            <input type="hidden" name="call" value="{{ confirmation.call }}">
+            {% for row in confirmation.rows %}
+            <label class="hud-steal-row">
+                <input type="checkbox" name="steal_targets" value="{{ row.to }}"{% if row.needs %} data-needs="{{ row.needs }}"{% endif %}{% if not row.enabled %} disabled{% endif %}>
+                {{ row.text }}
+            </label>
+            {% endfor %}
+            <p>{{ confirmation.text }}</p>
+            <div class="hud-confirm-actions">
+                <button type="submit" class="hud-btn live">{{ confirmation.yes }}</button>
+                <a class="hud-btn" href="?" data-cancel>Never mind</a>
+            </div>
+        </form>
+        {% else %}
         <p>{{ confirmation.text }}</p>
         <form method="post" action="/games/{{ game.id }}/step/">
             {% csrf_token %}
@@ -56,6 +75,7 @@
             <a class="hud-btn" href="?" data-cancel>Never mind</a>
             {% endif %}
         </form>
+        {% endif %}
     </div>
     {% endif %}
 

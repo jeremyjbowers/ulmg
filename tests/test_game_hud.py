@@ -327,7 +327,8 @@ class ControlsTest(GameHudTestCase):
         offense = self.group(self.page(), "offense")
         self.assertIn('class="hud-btn" disabled data-key="S">Steal', offense)
         self.assertIn('class="hud-btn" disabled data-key="H">Hit &amp; run', offense)
-        self.assertIn("Steal needs a runner with the next base open.", offense)
+        self.assertIn("Steal needs a runner on base.", offense)
+        self.assertNotIn("next base open", offense)
         self.assertIn("Hit &amp; run needs a runner on first.", offense)
 
     def test_a_runner_on_first_lights_steal_and_the_call_still_posts(self):
@@ -365,13 +366,15 @@ class ControlsTest(GameHudTestCase):
         self.post("step", expected=self.expected())
         html = self.client.get(self.url + "?confirm=steal").content.decode()
         dialog = self.section(html, 'class="hud-confirm"', "</form>")
-        self.assertIn(
-            f"{leadoff.name}, on first, steals second 45% of the time. "
-            "Pitchers pick off a runner who goes 4% of the time. Send him?",
-            dialog,
-        )
+        self.assertIn(f"{leadoff.name}, on first, steals second 45% of the time.", dialog)
+        self.assertIn("Pitchers pick off a runner who goes 4% of the time.", dialog)
+        self.assertNotIn("Send him?", dialog)
+        self.assertIn('name="steal_targets" value="second"', dialog)
         self.assertIn('name="call" value="steal"', dialog)
-        self.assertIn(">Send him<", dialog)
+        self.assertIn('name="steal_set"', dialog)
+        self.assertIn(">Send them<", dialog)
+        self.assertIn(">Never mind<", dialog)
+        self.assertNotIn('id="hud-play" disabled', html)
 
     def test_a_steal_with_no_success_rate_shows_the_engine_default(self):
         leadoff = self.road.hitters[0]
@@ -380,11 +383,11 @@ class ControlsTest(GameHudTestCase):
         self.post("open", seats="away,home")
         self.post("step", expected=self.expected())
         html = self.client.get(self.url + "?confirm=steal").content.decode()
-        self.assertIn(
-            f"{leadoff.name}, on first, steals second 54% of the time. "
-            "Pitchers pick off a runner who goes 4% of the time. Send him?",
-            self.section(html, 'class="hud-confirm"', "</form>"),
-        )
+        dialog = self.section(html, 'class="hud-confirm"', "</form>")
+        self.assertIn(f"{leadoff.name}, on first, steals second 54% of the time.", dialog)
+        self.assertIn("Pitchers pick off a runner who goes 4% of the time.", dialog)
+        self.assertNotIn("Send him?", dialog)
+        self.assertNotIn("75%", dialog)
 
     def test_bunt_and_hit_and_run_confirms_name_the_grade(self):
         leadoff = self.road.hitters[0]
@@ -1106,3 +1109,207 @@ class CallTextTest(GameHudTestCase):
         self.assertNotIn("Hit-and-run succeeded", text)
         self.assertNotIn("Hit-and-run failed", text)
         self.assertIn("Hit-and-run.", self._book(html))
+
+
+TRIPLE = {"k": 0.0, "bb": 0.0, "hbp": 0.0, "single": 0.0, "double": 0.0, "triple": 1.0, "hr": 0.0, "bip_out": 0.0}
+
+
+class StealModalTest(GameHudTestCase):
+    """Steal asks with one modal for every occupied base, then sends that set before the batter."""
+
+    def dialog(self):
+        html = self.client.get(self.url + "?confirm=steal").content.decode()
+        self.assertIn('class="hud-confirm"', html)
+        return html, self.section(html, 'class="hud-confirm"', "</form>")
+
+    def _walks(self, count):
+        self.post("open", seats="away,home")
+        gf.set_rates(self.road.hitters[:count], WALK)
+        for _ in range(count):
+            self.post("step", expected=self.expected())
+
+    def test_a_runner_on_third_lights_steal_and_quotes_the_home_rate(self):
+        third = self.road.hitters[0]
+        models.Card.objects.filter(player=third).update(steal_success=0.99)
+        self.post("open", seats="away,home")
+        gf.set_rates([third], TRIPLE)
+        self.post("step", expected=self.expected())
+        offense = self.group(self.page(), "offense")
+        self.assertIn('href="?confirm=steal" class="hud-btn live"', offense)
+        self.assertNotIn("Steal needs a runner", offense)
+        html, dialog = self.dialog()
+        self.assertIn(
+            f"{third.name}, on third, steals home 27% of the time. A steal of home is usually caught.",
+            dialog,
+        )
+        self.assertNotIn("99%", dialog)
+        self.assertNotIn("75%", dialog)
+        self.assertNotIn("71%", dialog)
+        self.assertIn("Pitchers pick off a runner who goes 4% of the time.", dialog)
+        self.assertEqual(dialog.count("pick off"), 1)
+        self.assertEqual(
+            re.findall(r'<input type="checkbox"[^>]*>', dialog),
+            ['<input type="checkbox" name="steal_targets" value="home">'],
+        )
+        self.assertIn(">Send them<", dialog)
+        self.assertNotIn('id="hud-play" disabled', html)
+        self.assertIn('href="#sub-ph"', offense)
+
+    def test_a_double_steal_lists_both_runners_and_leaves_both_checks_open(self):
+        on_third, on_first = self.road.hitters[0], self.road.hitters[1]
+        models.Card.objects.filter(player=on_first).update(steal_success=0.62)
+        models.Card.objects.filter(player=on_third).update(steal_success=0.99)
+        self.post("open", seats="away,home")
+        gf.set_rates([on_third], TRIPLE)
+        self.post("step", expected=self.expected())
+        gf.set_rates([on_first], WALK)
+        self.post("step", expected=self.expected())
+        _html, dialog = self.dialog()
+        self.assertIn(f"{on_first.name}, on first, steals second 45% of the time.", dialog)
+        self.assertIn(
+            f"{on_third.name}, on third, steals home 27% of the time. A steal of home is usually caught.",
+            dialog,
+        )
+        self.assertNotIn("steals third", dialog)
+        self.assertEqual(
+            re.findall(r'<input type="checkbox"[^>]*>', dialog),
+            [
+                '<input type="checkbox" name="steal_targets" value="second">',
+                '<input type="checkbox" name="steal_targets" value="home">',
+            ],
+        )
+        self.assertEqual(dialog.count("pick off"), 1)
+
+    def test_a_trail_runner_stays_disabled_until_the_runner_ahead_is_checked(self):
+        on_second, on_first = self.road.hitters[0], self.road.hitters[1]
+        models.Card.objects.filter(player=on_first).update(steal_success=0.62)
+        models.Card.objects.filter(player=on_second).update(steal_success=0.80)
+        self._walks(2)
+        _html, dialog = self.dialog()
+        self.assertIn(f"{on_first.name}, on first, steals second 45% of the time.", dialog)
+        self.assertIn(f"{on_second.name}, on second, steals third 58% of the time.", dialog)
+        self.assertIn(
+            '<input type="checkbox" name="steal_targets" value="second" data-needs="third" disabled>',
+            dialog,
+        )
+        self.assertIn('<input type="checkbox" name="steal_targets" value="third">', dialog)
+        self.assertNotIn('value="third" disabled', dialog)
+        script = open("ulmg/templates/includes/game_script.html").read()
+        self.assertIn('input[name="steal_targets"]', script)
+        self.assertIn("data-needs", script)
+
+    def test_the_bases_loaded_lists_home_and_holds_both_trail_checks(self):
+        on_third, on_second, on_first = self.road.hitters[:3]
+        models.Card.objects.filter(player=on_first).update(steal_success=0.62)
+        models.Card.objects.filter(player=on_second).update(steal_success=0.80)
+        models.Card.objects.filter(player=on_third).update(steal_success=0.99)
+        self._walks(3)
+        _html, dialog = self.dialog()
+        self.assertIn(f"{on_first.name}, on first, steals second 45% of the time.", dialog)
+        self.assertIn(f"{on_second.name}, on second, steals third 58% of the time.", dialog)
+        self.assertIn(
+            f"{on_third.name}, on third, steals home 27% of the time. A steal of home is usually caught.",
+            dialog,
+        )
+        self.assertNotIn("71%", dialog)
+        self.assertNotIn("99%", dialog)
+        self.assertIn(
+            '<input type="checkbox" name="steal_targets" value="second" data-needs="third" disabled>',
+            dialog,
+        )
+        self.assertIn(
+            '<input type="checkbox" name="steal_targets" value="third" data-needs="home" disabled>',
+            dialog,
+        )
+        self.assertIn('<input type="checkbox" name="steal_targets" value="home">', dialog)
+        self.assertEqual(dialog.count("pick off"), 1)
+        self.assertIn(">Send them<", dialog)
+        self.assertIn(">Never mind<", dialog)
+
+    def test_nobody_checked_plays_nothing_and_writes_no_hold(self):
+        self._walks(1)
+        before = self.expected()
+        calls = len(gf.events(self.log(), Event.CALL))
+        html = self.post("step", expected=before, call="steal", steal_set="1").content.decode()
+        self.assertEqual(self.expected(), before)
+        self.assertEqual(len(gf.events(self.log(), Event.CALL)), calls)
+        self.assertEqual(len(gf.events(self.log(), Event.PLATE_APPEARANCE)), 1)
+        self.assertNotIn("holds him", html)
+        self.assertNotIn("calls steal", self.section(html, 'class="game-play-by-play', "</ol>"))
+
+    def test_a_trail_runner_sent_alone_into_an_occupied_base_is_refused(self):
+        self._walks(2)
+        before = self.expected()
+        bases = sim_game.Play(self.log()).state["bases"]
+        html = self.post(
+            "step", expected=before, call="steal", steal_set="1", steal_targets=["second"]
+        ).content.decode()
+        self.assertIn("Second is occupied, and the runner there is not going.", html)
+        self.assertEqual(self.expected(), before)
+        self.assertEqual(sim_game.Play(self.log()).state["bases"], bases)
+        self.assertNotIn("holds him", html)
+
+    def test_sending_them_resolves_the_set_before_the_batter_and_leaves_play_up(self):
+        runner = self.road.hitters[0]
+        batter = self.road.hitters[1]
+        models.Card.objects.filter(player=runner).update(steal_success=1.0)
+        self.post("open", seats="away,home")
+        gf.set_rates([runner], SINGLE)
+        self.post("step", expected=self.expected())
+        gf.set_rates([batter], gf.STRIKEOUT_RATES)
+        log = self.log()
+        for seed in range(40):
+            mark = transaction.savepoint()
+            sim_game.step(
+                gf.refresh(log),
+                self.tester,
+                sim_game.Play(gf.refresh(log)).sequence,
+                call="steal",
+                steal_targets=["second"],
+                seeds=lambda s=seed: s,
+            )
+            event = gf.events(gf.refresh(log), Event.PLATE_APPEARANCE)[-1]
+            result = event.payload["result"]
+            kinds = [next(iter(item)) for item in result.get("baserunning") or []]
+            if "StolenBase" in kinds and "PickedOff" not in kinds:
+                break
+            transaction.savepoint_rollback(mark)
+        else:
+            self.fail("a certain steal of second was picked off every time")
+        html = self.page()
+        self.assertTrue(event.payload["result"]["baserunning_only"])
+        self.assertFalse(event.payload["result"].get("held_for_second_steal"))
+        self.assertEqual(event.payload["result"]["pitches"], [])
+        self.assertFalse(event.payload["result"]["batter_completed"])
+        self.assertEqual(event.payload["inputs"]["steal_targets"], ["second"])
+        self.assertNotIn("He steals third", html)
+        self.assertNotIn(">Hold him<", html)
+        self.assertNotIn("holds him", html)
+        self.assertNotIn(f"{batter.name} struck out.", self.section(html, 'class="game-play-by-play', "</ol>"))
+        self.assertNotIn('id="hud-play" disabled', html)
+        self.assertIn('href="?confirm=steal"', html)
+        self.assertIn('href="#sub-ph"', html)
+        self.assertIn('href="#sub-pr"', html)
+        self.assertIn(f"{game_field.last_name(batter)} swings away", html)
+        state = sim_game.Play(self.log()).state
+        self.assertEqual(state["bases"]["second"], str(runner.id))
+        self.assertEqual(state[AWAY]["batter_index"], 1)
+        replayed = sim_game.replay(list(self.log().events.order_by("sequence")))
+        self.assertEqual(replayed["bases"], state["bases"])
+
+    def test_the_page_posts_a_checked_set(self):
+        runner = self.road.hitters[0]
+        models.Card.objects.filter(player=runner).update(steal_success=1.0)
+        self.post("open", seats="away,home")
+        gf.set_rates([runner], SINGLE)
+        self.post("step", expected=self.expected())
+        html = self.post(
+            "step", expected=self.expected(), call="steal", steal_set="1", steal_targets=["second"]
+        ).content.decode()
+        event = gf.events(self.log(), Event.PLATE_APPEARANCE)[-1]
+        self.assertEqual(event.payload["inputs"]["steal_targets"], ["second"])
+        self.assertTrue(event.payload["result"]["baserunning_only"])
+        self.assertFalse(event.payload["result"].get("held_for_second_steal"))
+        self.assertNotIn("He steals third", html)
+        self.assertNotIn('id="hud-play" disabled', html)
+        self.assertIn('href="#sub-ph"', html)
