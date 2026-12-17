@@ -165,8 +165,8 @@ _LINE_STAT = {
 }
 INTENTIONAL_WALK = "intentional_walk"
 BASE_WORDS = {
-    "First": "1st", "Second": "2nd", "Third": "3rd",
-    "first": "1st", "second": "2nd", "third": "3rd",
+    "First": "1st", "Second": "2nd", "Third": "3rd", "Home": "home",
+    "first": "1st", "second": "2nd", "third": "3rd", "home": "home",
 }
 
 
@@ -517,7 +517,7 @@ def box_score(log, events=None, *, season=None):
         by_inning[bats].setdefault(before["inning"], 0)
 
         if result.get("baserunning_only") or result.get("held_for_second_steal"):
-            # A steal, caught stealing, or pickoff. The batter has not been faced, so this is not a plate appearance.
+            # A steal, caught stealing, pickoff, or run scored on the steal. The batter has not been faced.
             outs_added = change["outs_added"]
             if score[fields] > score[bats]:
                 pitcher.lead_outs += outs_added
@@ -530,6 +530,17 @@ def box_score(log, events=None, *, season=None):
                 elif kind == "CaughtStealing":
                     batting[bats][runner].cs += 1
                     _mark("CS", batting[bats][runner].player, f"{_base_word(body)} base by {pitcher.player.name}")
+                elif kind == "Scored":
+                    charged = responsible.get(runner, pitcher_id)
+                    # Same earned-run rules as a plate appearance, including the placed extra-inning runner. Not an RBI.
+                    earned = runner not in unearned and phantom < 3
+                    score[bats] += 1
+                    by_inning[bats][before["inning"]] += 1
+                    batting[bats][runner].r += 1
+                    pitching[fields][charged].r += 1
+                    if earned:
+                        pitching[fields][charged].er += 1
+                    runs.append(Run(bats, runner, charged, earned, index, pitcher_id, dict(score)))
             phantom += outs_added
             responsible = {rid: responsible.get(rid, pitcher_id) for rid in _bases(change["bases"])}
             if before["outs"] + outs_added >= 3:

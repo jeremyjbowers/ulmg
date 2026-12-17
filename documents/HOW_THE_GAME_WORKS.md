@@ -85,7 +85,7 @@ Both platoon splits go into the draw against the one league line, so the platoon
 A human plays it straight, or makes one call. The batting seat can bunt, steal, or hit and run. The fielding seat can call an intentional walk or pitch around.
 
 - A **bunt** is a single 15 percent of the time, a sacrifice 60 percent of the time when a runner is on and there are fewer than two outs, and an out the rest of the time.
-- A **steal** sends the lead runner when a base ahead of him is open. He makes it at his card's success rate, or at 75 percent with no rate. Caught with the third out, the plate appearance ends before the batter finishes it: no at-bat, and the out counts for the pitcher.
+- A **steal** is the runners checked in the modal. Second and third use the card draw: his success rate, or 75 percent with no rate. Home is 864 safe out of 3228 after the 4 percent pickoff. The tries return before the batter, with no pitches. An out on the steal is not a plate appearance, and it counts for the pitcher.
 - A **hit-and-run** cuts the strikeout rate in half and moves that probability onto hits and outs in play, in the proportion the matchup already had. On a single, the runner from first always takes the extra base.
 - An **intentional walk** is four balls. It is not drawn.
 - **Pitch around** doubles the hitter's walk rate for this plate appearance, up to a ceiling of 1, and shrinks his other rates so they still sum to 1. The probabilities printed on the page are the straight matchup. The doubled walk rate is what gets drawn.
@@ -95,7 +95,7 @@ When the batting side is the computer, and the plate appearance was not sent in 
 
 ### The count
 
-The outcome is drawn first. The engine then builds a legal pitch sequence that ends in that outcome. Balls and strikes come from a short-count distribution, a two-strike count adds zero, one, or two fouls, and the last pitch is the kind the outcome needs. An intentional walk is four balls. A caught stealing is one pitch. A league-average game throws 15 to 16 pitches an inning.
+The outcome is drawn first. The engine then builds a legal pitch sequence that ends in that outcome. Balls and strikes come from a short-count distribution, a two-strike count adds zero, one, or two fouls, and the last pitch is the kind the outcome needs. An intentional walk is four balls. A steal throws no pitches. A league-average game throws 15 to 16 pitches an inning.
 
 Those pitches are what the log prints and what the usage ledger stores as the pitch count. Fatigue does not read them: it counts batters. They are a telling of a result that has already been decided. The count does not cause the out or the hit.
 
@@ -163,7 +163,7 @@ The computer manager does not have opinions beyond the plan. Every choice walks 
 - A reliever is chosen by the situation and by the bullpen usage on the plan. Traditional closer is the default. The closer works the 9th or later in a save situation as MLB rule 9.19 describes it (a lead of three or fewer with a full inning left to pitch, or the tying run on base, at bat, or on deck). SIRP works one inning from the 6th on when the game is within three runs either way. MIRP works before the 6th, or later when the game is not that close. Highest leverage, fireman, protect the lead, and save the pen move those same three columns earlier or later. The computer tries the group the situation calls for, then any group it has not tried yet, in the order multi-inning, single-inning, the closer, then any other pitcher on the game roster.
 - At the start of a half inning, a reliever whose role no longer fits the inning gives way to an available arm who fits it.
 - A bench replacement is the first legal player in bench order.
-- A steal is attempted with a runner on first, second base open, and fewer than two outs. The runner is rolled once per stay on first. Average sends him at the 2024 major-league rate of attempts per time reaching first, about 11 percent. The Computer page can send him from a quarter of that rate to twice it. His card still decides whether he is safe. The roll, the rate and the notch are in the log either way, sent or held. Pinch-hitting, defensive substitutions and taking an extra base are set on that same page and sent with every plate appearance. The computer still pinch-hits and replaces a fielder only when the player has to come out, and the engine still takes the extra base from the runner's speed.
+- The computer holds the runner at third. With fewer than two outs it sends a runner whose next base is open, once per stay on that base, and a trail runner only when the runner ahead was sent. Average sends him at the 2024 major-league rate of attempts per time reaching first, about 11 percent. The Computer page can send him from a quarter of that rate to twice it. His card still decides whether he is safe on second or third. The roll, the rate and the notch are in the log either way, sent or held. Pinch-hitting, defensive substitutions and taking an extra base are set on that same page and sent with every plate appearance. The computer still pinch-hits and replaces a fielder only when the player has to come out, and the engine still takes the extra base from the runner's speed.
 
 A seat with a human in it makes these choices on the page. The computer runs the seats nobody took, and any seat a manager leaves.
 
