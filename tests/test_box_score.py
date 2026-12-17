@@ -21,6 +21,7 @@ from ulmg.box_score import (
     holds,
     line_score_cells,
 )
+from ulmg.season_record import Totals
 
 Event = models.GameEvent
 
@@ -97,6 +98,24 @@ def _bases(occupied=None):
     if occupied:
         bases.update(occupied)
     return bases
+
+
+def _change(side, pitcher):
+    event = _event(Event.PITCHING_CHANGE, {"pitcher": pitcher.id})
+    event.side = side
+    return event
+
+
+def _pinch_run(side, index, runner, replaced, position):
+    event = _event(Event.SUBSTITUTION, {
+        "index": index,
+        "player": runner.id,
+        "replaced": replaced.id,
+        "position": position,
+        "role": "pinch_runner",
+    })
+    event.side = side
+    return event
 
 
 def _pa(batting, batter, pitcher, outcome, *, inning=1, half="top", outs=0, bases=None, after=None, outs_added=0, runs=0, baserunning=None, completed=True, held=False, runner_only=False):
@@ -241,6 +260,252 @@ class BoxScoreNotesTest(TestCase):
         self.assertEqual(burke.outs, 2)
         self.assertEqual(burke.bf, 0)
         self.assertEqual(len(box.notes and [note for note in box.notes if note.label == "SB"]), 1)
+
+    def test_a_steal_of_home_counts_the_run_and_not_the_batter(self):
+        events = [
+            self.start(),
+            _pa(
+                AWAY, self.tatis, self.burke, "held_steal", completed=False, runner_only=True,
+                bases={"first": self.acuna.id, "third": self.soto.id},
+                after={"second": self.acuna.id}, runs=1,
+                baserunning=[
+                    {"StolenBase": {"runner": str(self.soto.id), "to": "Home"}},
+                    {"Scored": {"runner": str(self.soto.id)}},
+                    {"StolenBase": {"runner": str(self.acuna.id), "to": "Second"}},
+                ],
+            ),
+            _pa(
+                AWAY, self.tatis, self.burke, "caught_stealing", completed=False, runner_only=True,
+                bases={"third": self.soto.id}, outs_added=1,
+                baserunning=[{"CaughtStealing": {"runner": str(self.soto.id), "at": "Home"}}],
+            ),
+            _pa(
+                AWAY, self.tatis, self.burke, "picked_off", completed=False, runner_only=True, outs=1,
+                bases={"third": self.acuna.id}, outs_added=1,
+                baserunning=[{"PickedOff": {"runner": str(self.acuna.id), "at": "Home"}}],
+            ),
+        ]
+        box = self.box(events)
+        soto = next(line for line in box.batting[AWAY] if line.player == self.soto)
+        acuna = next(line for line in box.batting[AWAY] if line.player == self.acuna)
+        tatis = next(line for line in box.batting[AWAY] if line.player == self.tatis)
+        burke = next(line for line in box.pitching[HOME] if line.player == self.burke)
+        notes = dict(_notes(box))
+        self.assertEqual(soto.sb, 1)
+        self.assertEqual(soto.r, 1)
+        self.assertEqual(soto.rbi, 0)
+        self.assertEqual(soto.pa, 0)
+        self.assertEqual(acuna.sb, 1)
+        self.assertEqual(acuna.cs, 0)
+        self.assertEqual(acuna.r, 0)
+        self.assertEqual(tatis.pa, 0)
+        self.assertEqual(tatis.ab, 0)
+        self.assertEqual(tatis.rbi, 0)
+        self.assertEqual(burke.r, 1)
+        self.assertEqual(burke.er, 1)
+        self.assertEqual(burke.bf, 0)
+        self.assertEqual(burke.outs, 2)
+        self.assertEqual(burke.pitches, 0)
+        self.assertEqual(box.totals[AWAY]["r"], 1)
+        self.assertEqual(notes["SB"], "Juan Soto (1, home base off Sean Burke); Ronald Acuna Jr (1, 2nd base off Sean Burke)")
+        self.assertEqual(notes["CS"], "Juan Soto (1, home base by Sean Burke)")
+        self.assertEqual(notes["LOB"], "ATL 0, CHI 0")
+        totals = Totals()
+        totals.add(box)
+        self.assertEqual(totals.batting[self.soto.id]["sb"], 1)
+        self.assertEqual(totals.batting[self.soto.id]["cs"], 1)
+        self.assertEqual(totals.batting[self.soto.id]["r"], 1)
+        self.assertEqual(totals.batting[self.soto.id]["rbi"], 0)
+        self.assertEqual(totals.batting[self.soto.id]["pa"], 0)
+        self.assertEqual(totals.batting[self.tatis.id]["pa"], 0)
+        self.assertEqual(totals.pitching[self.burke.id]["r"], 1)
+        self.assertEqual(totals.pitching[self.burke.id]["er"], 1)
+        self.assertEqual(totals.pitching[self.burke.id]["tbf"], 0)
+
+    def test_the_run_is_charged_to_the_pitcher_who_put_him_on_and_the_win_stays_with_the_last_batter_faced(self):
+        jansen = _player("Kenley Jansen")
+        chapman = _player("Aroldis Chapman")
+        events = [self.start()]
+        for n in range(15):
+            events.append(_pa(
+                AWAY, self.soto, self.burke, "strikeout",
+                inning=1 + n // 3, outs=n % 3, outs_added=1,
+            ))
+        events.append(_change(HOME, jansen))
+        events.append(_pa(AWAY, self.soto, jansen, "strikeout", inning=6, outs_added=1))
+        events.append(_pa(
+            HOME, self.olson, self.sale, "triple", inning=6, half="bottom",
+            after={"third": self.olson.id},
+            baserunning=[],
+        ))
+        events.append(_change(AWAY, chapman))
+        events.append(_pa(
+            HOME, self.swanson, chapman, "held_steal", completed=False, runner_only=True,
+            inning=6, half="bottom", bases={"third": self.olson.id}, runs=1,
+            baserunning=[
+                {"StolenBase": {"runner": str(self.olson.id), "to": "Home"}},
+                {"Scored": {"runner": str(self.olson.id)}},
+            ],
+        ))
+        events.append(_event(Event.FINAL, {}))
+        box = self.box(events)
+        sale = next(line for line in box.pitching[AWAY] if line.player == self.sale)
+        relief = next(line for line in box.pitching[AWAY] if line.player == chapman)
+        olson = next(line for line in box.batting[HOME] if line.player == self.olson)
+        swanson = next(line for line in box.batting[HOME] if line.player == self.swanson)
+        self.assertEqual(box.win, jansen)
+        self.assertEqual(box.loss, self.sale)
+        self.assertEqual(sale.r, 1)
+        self.assertEqual(sale.er, 1)
+        self.assertEqual(sale.bf, 1)
+        self.assertEqual(relief.r, 0)
+        self.assertEqual(relief.er, 0)
+        self.assertEqual(relief.bf, 0)
+        self.assertEqual(relief.outs, 0)
+        self.assertEqual(olson.r, 1)
+        self.assertEqual(olson.sb, 1)
+        self.assertEqual(olson.rbi, 0)
+        self.assertEqual(swanson.pa, 0)
+        self.assertEqual(swanson.ab, 0)
+        self.assertEqual(swanson.rbi, 0)
+        self.assertEqual(dict(_notes(box))["SB"], "Matt Olson (1, home base off Aroldis Chapman)")
+
+    def test_the_extra_inning_ghost_scores_unearned_on_a_steal_of_home(self):
+        pinch = _player("Jarren Duran")
+        relief = _player("Kenley Jansen")
+        events = [
+            self.start(),
+            _pa(
+                AWAY, self.tatis, self.burke, "held_steal", completed=False, runner_only=True,
+                inning=10, bases={"second": self.soto.id}, after={"third": self.soto.id},
+                baserunning=[{"StolenBase": {"runner": str(self.soto.id), "to": "Third"}}],
+            ),
+            _pinch_run(AWAY, 0, pinch, self.soto, "RF"),
+            _change(HOME, relief),
+            _pa(
+                AWAY, self.tatis, relief, "held_steal", completed=False, runner_only=True,
+                inning=10, bases={"third": pinch.id}, runs=1,
+                baserunning=[
+                    {"StolenBase": {"runner": str(pinch.id), "to": "Home"}},
+                    {"Scored": {"runner": str(pinch.id)}},
+                ],
+            ),
+        ]
+        box = self.box(events)
+        duran = next(line for line in box.batting[AWAY] if line.player == pinch)
+        soto = next(line for line in box.batting[AWAY] if line.player == self.soto)
+        tatis = next(line for line in box.batting[AWAY] if line.player == self.tatis)
+        burke = next(line for line in box.pitching[HOME] if line.player == self.burke)
+        jansen = next(line for line in box.pitching[HOME] if line.player == relief)
+        self.assertEqual(duran.r, 1)
+        self.assertEqual(duran.sb, 1)
+        self.assertEqual(duran.rbi, 0)
+        self.assertEqual(soto.r, 0)
+        self.assertEqual(soto.sb, 1)
+        self.assertEqual(burke.r, 1)
+        self.assertEqual(burke.er, 0)
+        self.assertEqual(jansen.r, 0)
+        self.assertEqual(jansen.bf, 0)
+        self.assertEqual(tatis.pa, 0)
+        self.assertEqual(tatis.rbi, 0)
+        self.assertEqual(box.totals[AWAY]["r"], 1)
+        self.assertEqual(box.line[AWAY][9], 1)
+
+    def test_a_runner_who_reached_on_an_error_scores_unearned_when_he_steals_home(self):
+        events = [
+            self.start(),
+            _pa(AWAY, self.soto, self.burke, "reached_on_error", after={"third": self.soto.id}),
+            _pa(
+                AWAY, self.tatis, self.burke, "held_steal", completed=False, runner_only=True,
+                bases={"third": self.soto.id}, runs=1,
+                baserunning=[
+                    {"StolenBase": {"runner": str(self.soto.id), "to": "Home"}},
+                    {"Scored": {"runner": str(self.soto.id)}},
+                ],
+            ),
+        ]
+        box = self.box(events)
+        soto = next(line for line in box.batting[AWAY] if line.player == self.soto)
+        tatis = next(line for line in box.batting[AWAY] if line.player == self.tatis)
+        burke = next(line for line in box.pitching[HOME] if line.player == self.burke)
+        self.assertEqual(soto.r, 1)
+        self.assertEqual(soto.pa, 1)
+        self.assertEqual(soto.rbi, 0)
+        self.assertEqual(tatis.pa, 0)
+        self.assertEqual(tatis.rbi, 0)
+        self.assertEqual(burke.r, 1)
+        self.assertEqual(burke.er, 0)
+        self.assertEqual(burke.bf, 1)
+
+    def test_a_steal_of_home_after_the_missed_third_out_is_unearned(self):
+        on_third = {"third": self.soto.id}
+        events = [
+            self.start(),
+            _pa(AWAY, self.tatis, self.burke, "ground_out", outs=0, bases=on_third, after=on_third, outs_added=1),
+            _pa(AWAY, self.acuna, self.burke, "fly_out", outs=1, bases=on_third, after=on_third, outs_added=1),
+            _pa(
+                AWAY, self.tatis, self.burke, "reached_on_error", outs=2,
+                bases=on_third, after={"first": self.tatis.id, "third": self.soto.id},
+            ),
+            _pa(
+                AWAY, self.acuna, self.burke, "held_steal", completed=False, runner_only=True, outs=2,
+                bases={"first": self.tatis.id, "third": self.soto.id},
+                after={"first": self.tatis.id}, runs=1,
+                baserunning=[
+                    {"StolenBase": {"runner": str(self.soto.id), "to": "Home"}},
+                    {"Scored": {"runner": str(self.soto.id)}},
+                ],
+            ),
+        ]
+        box = self.box(events)
+        burke = next(line for line in box.pitching[HOME] if line.player == self.burke)
+        acuna = next(line for line in box.batting[AWAY] if line.player == self.acuna)
+        self.assertEqual(burke.r, 1)
+        self.assertEqual(burke.er, 0)
+        self.assertEqual(acuna.pa, 1)
+        self.assertEqual(acuna.rbi, 0)
+
+    def test_a_third_out_on_the_trail_runner_scores_the_lead_and_leaves_whoever_remains(self):
+        albies = _player("Ozzie Albies")
+        occupied = {"first": albies.id, "second": self.acuna.id, "third": self.soto.id}
+        events = [
+            _start(
+                [(self.soto, "RF"), (self.tatis, "SS"), (self.acuna, "LF"), (albies, "2B")],
+                [(self.olson, "1B"), (self.swanson, "SS")],
+                self.sale,
+                self.burke,
+            ),
+            _pa(AWAY, self.tatis, self.burke, "ground_out", outs=0, bases=occupied, after=occupied, outs_added=1),
+            _pa(AWAY, self.tatis, self.burke, "fly_out", outs=1, bases=occupied, after=occupied, outs_added=1),
+            _pa(
+                AWAY, self.tatis, self.burke, "caught_stealing", completed=False, runner_only=True, outs=2,
+                bases=occupied, after={"first": albies.id}, outs_added=1, runs=1,
+                baserunning=[
+                    {"StolenBase": {"runner": str(self.soto.id), "to": "Home"}},
+                    {"Scored": {"runner": str(self.soto.id)}},
+                    {"CaughtStealing": {"runner": str(self.acuna.id), "at": "Third"}},
+                ],
+            ),
+        ]
+        box = self.box(events)
+        soto = next(line for line in box.batting[AWAY] if line.player == self.soto)
+        acuna = next(line for line in box.batting[AWAY] if line.player == self.acuna)
+        tatis = next(line for line in box.batting[AWAY] if line.player == self.tatis)
+        first = next(line for line in box.batting[AWAY] if line.player == albies)
+        burke = next(line for line in box.pitching[HOME] if line.player == self.burke)
+        self.assertEqual(soto.r, 1)
+        self.assertEqual(soto.sb, 1)
+        self.assertEqual(soto.rbi, 0)
+        self.assertEqual(acuna.cs, 1)
+        self.assertEqual(first.pa, 0)
+        self.assertEqual(tatis.pa, 2)
+        self.assertEqual(tatis.rbi, 0)
+        self.assertEqual(burke.r, 1)
+        self.assertEqual(burke.er, 1)
+        self.assertEqual(burke.outs, 3)
+        self.assertEqual(burke.bf, 2)
+        self.assertEqual(box.totals[AWAY]["r"], 1)
+        self.assertEqual(dict(_notes(box))["LOB"], "ATL 1, CHI 0")
 
     def test_the_number_is_the_season_total_through_that_play(self):
         season = SeasonSoFar(batting={self.tatis.id: {"2b": 6}, self.soto.id: {"hr": 7}})
