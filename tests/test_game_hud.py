@@ -1009,23 +1009,30 @@ class CallTextTest(GameHudTestCase):
                 seeds=lambda s=seed: s,
             )
             events = gf.events(gf.refresh(log), Event.PLATE_APPEARANCE)
-            held = any(event.payload["result"].get("held_for_second_steal") for event in events)
+            decisions = [
+                event.payload.get("to")
+                for event in gf.events(gf.refresh(log), Event.DECISION)
+                if event.payload.get("need") == "steal" and event.payload.get("runner") == runner.id
+            ]
             finished = events and events[-1].payload["result"]["batter_completed"]
             bundled = any(
                 event.payload["result"]["batter_completed"] and self._stole_third(event)
                 for event in events
             )
-            if held and finished and not bundled:
+            if decisions == ["second", "third"] and finished and not bundled:
                 break
             transaction.savepoint_rollback(mark)
         else:
-            self.fail("the computer should steal second and then finish the at-bat")
+            self.fail("the computer should steal second, draw third, and then finish the at-bat")
         html = self.page()
         self.assertNotIn("He steals third", html)
         self.assertNotIn('class="hud-confirm"', html)
         decision = gf.events(self.log(), Event.DECISION)[-1]
-        self.assertEqual(decision.payload["need"], "steal_third")
+        self.assertEqual(decision.payload["need"], "steal")
+        self.assertEqual(decision.payload["to"], "third")
         self.assertTrue(decision.computer)
+        thirds = [event for event in gf.events(self.log(), Event.DECISION) if event.payload.get("need") == "steal_third"]
+        self.assertFalse(thirds)
         self.assertIn(f"{batter.name} singled.", self._book(html))
 
     def test_the_draw_uses_the_catcher_arm_and_the_season_attempt_rate(self):
