@@ -277,11 +277,53 @@ class ScheduledJobMcpIntegrationTests(TestCase):
         self.assertIsNotNone(by_name["All done"]["runs"][0]["finished_at"])
 
         self.assertEqual(by_name["It failed"]["last_status"], "failed")
+        self.assertEqual(by_name["It failed"]["last_error"], "The job failed.")
         self.assertEqual(by_name["It failed"]["runs"][0]["status"], "failed")
-        self.assertEqual(by_name["It failed"]["runs"][0]["error"], "boom")
+        self.assertEqual(by_name["It failed"]["runs"][0]["error"], "The job failed.")
+        self.assertNotIn("boom", json.dumps(payload))
 
         one = jobs.job_status(self.staff, job_id=running.pk)
         self.assertEqual([row["id"] for row in one["jobs"]], [running.pk])
+
+    def test_a_stored_traceback_is_not_sent_to_the_client(self):
+        now = timezone.now().replace(microsecond=0)
+        traceback_text = (
+            "Traceback (most recent call last):\n"
+            '  File "/app/ulmg/scheduler.py", line 147, in run_job\n'
+            "    call_command(job.command)\n"
+            "RuntimeError: secret-internal-detail\n"
+        )
+        job = models.ScheduledJob.objects.create(
+            name="Traced",
+            command="shell",
+            mode=models.ScheduledJob.ONCE,
+            enabled=False,
+            is_running=False,
+            last_status=models.JobRun.FAILED,
+            last_error=traceback_text,
+            last_started=now,
+            last_finished=now,
+            next_run=now,
+            run_at=now,
+        )
+        models.JobRun.objects.create(
+            job=job,
+            status=models.JobRun.FAILED,
+            started_at=now,
+            finished_at=now,
+            error=traceback_text,
+        )
+
+        payload = jobs.job_status(self.staff, job_id=job.pk)
+        rendered = json.dumps(payload)
+        self.assertNotIn("Traceback", rendered)
+        self.assertNotIn("/app/ulmg/scheduler.py", rendered)
+        self.assertNotIn("secret-internal-detail", rendered)
+        self.assertNotIn("call_command", rendered)
+        row = payload["jobs"][0]
+        self.assertEqual(row["last_error"], "The job failed.")
+        self.assertEqual(row["runs"][0]["error"], "The job failed.")
+        self.assertEqual(models.JobRun.objects.get(job=job).error, traceback_text)
 
     def test_a_missing_job_is_a_404_and_a_manager_cannot_read_status(self):
         with self.assertRaises(jobs.JobError) as missing:

@@ -226,6 +226,8 @@ start the command. `bin/run_scheduled_jobs.sh` still runs due jobs. `mode` is
 `once` or `recurring`. A one-off needs `run_at`. A recurring job needs a
 five-field `cron` rule in Eastern time, the same rule the admin uses.
 `staff_job_status` reads running and finished jobs. Pass `job_id` for one job.
+A failed job's error text is `The job failed.` The stored log, including a
+traceback, stays in the admin and is not sent.
 
 | Tool | What it does |
 |------|----------------|

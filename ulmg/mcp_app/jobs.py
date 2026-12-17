@@ -130,13 +130,20 @@ def _iso(value):
     return value.isoformat()
 
 
+def _client_error(status):
+    """A failed run's stored log can be a traceback. The client gets a fixed sentence."""
+    if status == models.JobRun.FAILED:
+        return "The job failed."
+    return ""
+
+
 def _run_payload(run):
     return {
         "id": run.pk,
         "status": run.status,
         "started_at": _iso(run.started_at),
         "finished_at": _iso(run.finished_at),
-        "error": run.error,
+        "error": _client_error(run.status),
     }
 
 
@@ -156,7 +163,7 @@ def _job_payload(job, *, runs):
         "last_started": _iso(job.last_started),
         "last_finished": _iso(job.last_finished),
         "last_status": job.last_status,
-        "last_error": job.last_error,
+        "last_error": _client_error(job.last_status),
         "runs": [_run_payload(run) for run in runs],
     }
 
