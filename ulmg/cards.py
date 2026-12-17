@@ -28,6 +28,10 @@ PICKOFF_ON_STEAL = 0.04
 # Steal success when the card has no rate. The same constant as STEAL_SUCCESS_RATE in the engine.
 STEAL_SUCCESS_RATE = 0.75
 
+# Steal of home: 864 safe and 2,364 caught. The same fraction as HOME_STEAL_SUCCESS_RATE in the engine.
+# It is not the 0.72 prior and it is not the card. The draw stays in the engine.
+HOME_STEAL_SUCCESS_RATE = 864 / 3228
+
 # Caught stealing against a league catcher, 2024 MLB: 961 / (3,617 + 961).
 # The same totals as computer_manager's league steal rate, and LEAGUE_CATCHER_CS_RATE in the engine.
 LEAGUE_CATCHER_CS_RATE = 961 / (3617 + 961)

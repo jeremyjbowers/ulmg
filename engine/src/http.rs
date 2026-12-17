@@ -24,7 +24,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::game::{Game, GameError, PositionChange, SubstituteRole};
-use crate::model::{BaseRunners, BatterCard, GameFixture, PitcherCard, PrePaCalls, Running, Side};
+use crate::model::{
+    BaseRunners, BatterCard, GameFixture, PitcherCard, PrePaCalls, Running, Side, StealTarget,
+};
 use crate::service::{self, Matchup, Stepped};
 
 /// A finished extra-inning game is a few hundred kilobytes. This leaves room without being unbounded.
@@ -68,6 +70,9 @@ struct StepRequest {
     /// Stop after a successful steal of second when third is open, before the batter.
     #[serde(default)]
     hold_second_steal: bool,
+    /// Bases the manager checked: "second", "third", "home". Omitted, a steal uses the single open base.
+    #[serde(default)]
+    steal_targets: Vec<StealTarget>,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +127,7 @@ async fn step(body: Bytes) -> Result<Json<Stepped>, HttpError> {
         catcher_cs: request.catcher_cs,
         steal_attempt_rate: request.steal_attempt_rate,
         hold_second_steal: request.hold_second_steal,
+        steal_targets: request.steal_targets,
     };
     service::step(request.state, call, request.seed, &running)
         .map(Json)
@@ -164,8 +170,8 @@ async fn positions(body: Bytes) -> Result<Json<Value>, HttpError> {
 
 fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, HttpError> {
     let mut deserializer = serde_json::Deserializer::from_slice(body);
-    let value = T::deserialize(&mut deserializer)
-        .map_err(|err| HttpError::BadRequest(err.to_string()))?;
+    let value =
+        T::deserialize(&mut deserializer).map_err(|err| HttpError::BadRequest(err.to_string()))?;
     // A body is one JSON value. Trailing data is a bad request.
     deserializer
         .end()
@@ -526,6 +532,69 @@ mod tests {
             }
             assert!(saw, "steal_success {steal_success} was always a pickoff");
         }
+    }
+
+    #[tokio::test]
+    async fn a_checked_steal_of_home_is_a_runner_play() {
+        let mut opening = game(&started(2).await);
+        let runner = opening.away.lineup[8].id.clone();
+        opening.bases.third = Some(runner.clone());
+        let state = serde_json::to_value(&opening).unwrap();
+        let mut safe = false;
+        for seed in 0..40u64 {
+            let (status, body) = post(
+                "/step",
+                json!({
+                    "state": state,
+                    "call": "steal",
+                    "seed": seed,
+                    "steal_targets": ["home"],
+                }),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let result = &body["result"];
+            assert_eq!(result["baserunning_only"], true, "{body}");
+            // False flags are omitted. A checked steal does not offer third.
+            assert_ne!(result["held_for_second_steal"], true, "{body}");
+            assert_eq!(result["batter_completed"], false, "{body}");
+            assert!(result["pitches"].as_array().unwrap().is_empty(), "{body}");
+            if result["change"]["runs_scored"] == 1 {
+                let events = baserunning(&body);
+                assert!(events.iter().any(|event| {
+                    event
+                        .get("StolenBase")
+                        .is_some_and(|body| body["to"] == "Home" && body["runner"] == runner)
+                }));
+                assert!(events.iter().any(|event| event.get("Scored").is_some()));
+                safe = true;
+                break;
+            }
+        }
+        assert!(safe, "a checked steal of home should score");
+    }
+
+    #[tokio::test]
+    async fn a_steal_into_an_occupied_base_is_rejected() {
+        let mut opening = game(&started(2).await);
+        opening.bases.first = Some(opening.away.lineup[7].id.clone());
+        opening.bases.second = Some(opening.away.lineup[8].id.clone());
+        let state = serde_json::to_value(&opening).unwrap();
+        let (status, body) = post(
+            "/step",
+            json!({
+                "state": state,
+                "call": "steal",
+                "seed": 1,
+                "steal_targets": ["second"],
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(
+            body["error"].as_str().unwrap_or("").contains("occupied"),
+            "{body}"
+        );
     }
 
     #[tokio::test]

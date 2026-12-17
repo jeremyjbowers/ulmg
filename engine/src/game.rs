@@ -23,6 +23,7 @@ fn base_name(base: Base) -> &'static str {
         Base::First => "first",
         Base::Second => "second",
         Base::Third => "third",
+        Base::Home => "home",
     }
 }
 
