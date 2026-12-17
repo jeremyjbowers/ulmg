@@ -89,6 +89,58 @@ pub enum Base {
     First,
     Second,
     Third,
+    /// The plate. A stolen base here scores the runner.
+    Home,
+}
+
+/// A base a checked steal sends a runner toward. The wire names are second, third, and home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StealTarget {
+    Second,
+    Third,
+    Home,
+}
+
+/// A non-empty set is the bases the manager checked. Empty is not a checked steal.
+/// A runner can take an occupied base only when the runner on that base is also going.
+pub fn validate_steal_targets(targets: &[StealTarget], bases: &Bases) -> Result<(), String> {
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let mut seen = [false; 3];
+    for target in targets {
+        let index = match target {
+            StealTarget::Second => 0,
+            StealTarget::Third => 1,
+            StealTarget::Home => 2,
+        };
+        if seen[index] {
+            return Err(format!("{:?} is listed twice", target));
+        }
+        seen[index] = true;
+    }
+    let going = |target: StealTarget| targets.contains(&target);
+    if going(StealTarget::Home) && bases.third.is_none() {
+        return Err("a steal of home needs a runner on third".to_string());
+    }
+    if going(StealTarget::Third) {
+        if bases.second.is_none() {
+            return Err("a steal of third needs a runner on second".to_string());
+        }
+        if bases.third.is_some() && !going(StealTarget::Home) {
+            return Err("third is occupied, and the runner there is not going".to_string());
+        }
+    }
+    if going(StealTarget::Second) {
+        if bases.first.is_none() {
+            return Err("a steal of second needs a runner on first".to_string());
+        }
+        if bases.second.is_some() && !going(StealTarget::Third) {
+            return Err("second is occupied, and the runner there is not going".to_string());
+        }
+    }
+    Ok(())
 }
 
 /// Hitter outcomes per plate appearance. The eight rates sum to 1.
@@ -356,8 +408,12 @@ pub struct Running {
     #[serde(default)]
     pub steal_attempt_rate: Option<f64>,
     /// A successful steal of second, with third open, stops before the batter.
+    /// A checked set ignores this and does not offer third.
     #[serde(default)]
     pub hold_second_steal: bool,
+    /// Destinations the manager checked. Empty keeps the single open-base steal.
+    #[serde(default)]
+    pub steal_targets: Vec<StealTarget>,
 }
 
 impl Running {
@@ -406,7 +462,7 @@ impl Running {
                 return Err("steal_attempt_rate must be a number of at least 0".to_string());
             }
         }
-        Ok(())
+        validate_steal_targets(&self.steal_targets, bases)
     }
 }
 

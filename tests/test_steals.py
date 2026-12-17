@@ -1,6 +1,8 @@
 # ABOUTME: Steal draws against the real engine: catcher arm, attempt-rate haircut, and pickoffs.
 # ABOUTME: Rates come from real stat lines. The same state is stepped at many seeds; nothing is mocked.
 
+import copy
+
 from django.test import TestCase
 
 from tests.game_fixtures import EngineMixin
@@ -101,3 +103,121 @@ class StealDrawTest(EngineMixin, TestCase):
         _stay_stolen, _stay_caught, staying = self._count(call="none", attempt=0.11)
         self.assertGreater(going, staying)
         self.assertEqual(staying, 0)
+
+
+class HomeStealRateTest(TestCase):
+    def test_the_home_rate_is_864_safe_out_of_3228_and_under_the_break_even(self):
+        self.assertEqual(864 + 2364, 3228)
+        self.assertEqual(cards.HOME_STEAL_SUCCESS_RATE, 864 / 3228)
+        self.assertLess(cards.HOME_STEAL_SUCCESS_RATE, cards.STEAL_PRIOR_SUCCESS_RATE)
+        self.assertLess(cards.HOME_STEAL_SUCCESS_RATE, 0.67)
+
+
+class CheckedStealTest(EngineMixin, TestCase):
+    def setUp(self):
+        state = engine_client.start(load_fixture(), seed=2)
+        lineup = state["away"]["lineup"]
+        self.ids = {
+            "first": lineup[6]["id"],
+            "second": lineup[7]["id"],
+            "third": lineup[8]["id"],
+        }
+        self.state = state
+
+    def _occupy(self, rates):
+        state = copy.deepcopy(self.state)
+        state["bases"] = {"first": None, "second": None, "third": None}
+        runners = {}
+        for base, rate in rates.items():
+            state["bases"][base] = self.ids[base]
+            runners[base] = {"id": self.ids[base], "steal_success": rate, "spd": 7.5}
+        return state, runners
+
+    def _step(self, rates, targets, seed, **kwargs):
+        state, runners = self._occupy(rates)
+        return engine_client.step(
+            state,
+            seed=seed,
+            call="steal",
+            runners=runners,
+            steal_targets=targets,
+            **kwargs,
+        )
+
+    def test_a_steal_of_home_uses_the_historical_rate_not_the_card(self):
+        stolen = caught = picked = 0
+        for seed in range(DRAWS):
+            result = self._step(
+                {"third": 0.99},
+                ["home"],
+                seed,
+                catcher_cs=0.05,
+                steal_attempt_rate=0.40,
+            )["result"]
+            self.assertTrue(result["baserunning_only"])
+            self.assertFalse(result.get("held_for_second_steal", False))
+            self.assertEqual(result["pitches"], [])
+            self.assertFalse(result["batter_completed"])
+            self.assertLessEqual(result["change"]["outs_added"], 1)
+            kinds = [next(iter(event)) for event in result["baserunning"]]
+            if "PickedOff" in kinds:
+                picked += 1
+                self.assertEqual(result["change"]["runs_scored"], 0)
+            elif "StolenBase" in kinds:
+                stolen += 1
+                self.assertEqual(result["change"]["runs_scored"], 1)
+                self.assertTrue(any("Scored" in event for event in result["baserunning"]))
+            elif "CaughtStealing" in kinds:
+                caught += 1
+                self.assertEqual(result["change"]["runs_scored"], 0)
+            else:
+                self.fail(result["baserunning"])
+        safe = stolen / (stolen + caught)
+        self.assertAlmostEqual(safe, cards.HOME_STEAL_SUCCESS_RATE, delta=0.12)
+        self.assertLess(safe, 0.45)
+        self.assertGreater(picked, 0)
+
+    def test_a_failed_lead_runner_leaves_the_trail_where_he_was(self):
+        for seed in range(20):
+            result = self._step(
+                {"first": 1.0, "second": 0.0},
+                ["third", "second"],
+                seed,
+            )["result"]
+            self.assertEqual(result["change"]["outs_added"], 1)
+            self.assertEqual(result["change"]["bases"]["first"], self.ids["first"])
+            self.assertIsNone(result["change"]["bases"]["second"])
+            runners = []
+            for event in result["baserunning"]:
+                body = next(iter(event.values()))
+                runners.append(body["runner"])
+            self.assertNotIn(self.ids["first"], runners)
+            self.assertIn(self.ids["second"], runners)
+
+    def test_two_certain_runners_both_steal_when_neither_is_picked_off(self):
+        clean = False
+        for seed in range(40):
+            result = self._step(
+                {"first": 1.0, "second": 1.0},
+                ["second", "third"],
+                seed,
+            )["result"]
+            self.assertTrue(result["baserunning_only"])
+            self.assertFalse(result.get("held_for_second_steal", False))
+            self.assertEqual(result["pitches"], [])
+            kinds = [next(iter(event)) for event in result["baserunning"]]
+            if "PickedOff" in kinds or "CaughtStealing" in kinds:
+                continue
+            self.assertEqual(result["change"]["outs_added"], 0)
+            self.assertEqual(result["change"]["bases"]["second"], self.ids["first"])
+            self.assertEqual(result["change"]["bases"]["third"], self.ids["second"])
+            self.assertIsNone(result["change"]["bases"]["first"])
+            clean = True
+            break
+        self.assertTrue(clean)
+
+    def test_a_steal_into_an_occupied_base_is_refused(self):
+        with self.assertRaises(engine_client.EngineError) as caught:
+            self._step({"first": 0.8, "second": 0.8}, ["second"], seed=1)
+        self.assertEqual(caught.exception.status, 422)
+        self.assertIn("occupied", str(caught.exception))

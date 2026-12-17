@@ -1,9 +1,9 @@
 //! Layer A. Exact state-machine cases. These do not need the simulator.
 
 use baseball_engine::{
-    load_json, play_game, Base, BaserunningEvent, Bases, BattedBallRates, CallNote,
-    ComputerManager, Game, GameError, GameFixture, Governance, Half, PaResult, PlateOutcome,
-    Position, Side, Sim, Status, tired_pitcher_rates,
+    load_json, play_game, service, tired_pitcher_rates, Base, BaserunningEvent, Bases,
+    BattedBallRates, CallNote, ComputerManager, Game, GameError, GameFixture, Governance, Half,
+    PaResult, PlateOutcome, Position, PrePaCalls, Running, Side, Sim, Status, StealTarget,
 };
 
 fn game(postseason: bool) -> Game {
@@ -659,7 +659,10 @@ fn a_held_steal_does_not_count_as_a_batter_past_the_line() {
     held.held_for_second_steal = true;
     game.apply_plate_appearance(held).unwrap();
     assert_eq!(game.home.fatigue[&starter].batters_past_warning, 0);
-    assert_eq!(game.home.fatigue[&starter].effort, game.home.fatigue[&starter].ceiling);
+    assert_eq!(
+        game.home.fatigue[&starter].effort,
+        game.home.fatigue[&starter].ceiling
+    );
     let next = game
         .plate_appearance_input(baseball_engine::PrePaCalls::default())
         .unwrap();
@@ -691,13 +694,20 @@ fn a_caught_stealing_or_pickoff_does_not_count_as_a_batter_past_the_line() {
         play.batter_completed = false;
         play.pitches.clear();
         play.baserunning_only = true;
-        play.change.outs_added = if outcome == PlateOutcome::HeldSteal { 0 } else { 1 };
+        play.change.outs_added = if outcome == PlateOutcome::HeldSteal {
+            0
+        } else {
+            1
+        };
         game.apply_plate_appearance(play).unwrap();
         assert_eq!(
             game.home.fatigue[&starter].batters_past_warning, 0,
             "{outcome:?} with {outs_before} outs is not a batter"
         );
-        assert_eq!(game.home.fatigue[&starter].effort, game.home.fatigue[&starter].ceiling);
+        assert_eq!(
+            game.home.fatigue[&starter].effort,
+            game.home.fatigue[&starter].ceiling
+        );
         if outs_before + play_outs(outcome) < 3 {
             let next = game
                 .plate_appearance_input(baseball_engine::PrePaCalls::default())
@@ -712,7 +722,11 @@ fn a_caught_stealing_or_pickoff_does_not_count_as_a_batter_past_the_line() {
 }
 
 fn play_outs(outcome: PlateOutcome) -> u8 {
-    if outcome == PlateOutcome::HeldSteal { 0 } else { 1 }
+    if outcome == PlateOutcome::HeldSteal {
+        0
+    } else {
+        1
+    }
 }
 
 #[test]
@@ -728,7 +742,10 @@ fn a_pitcher_left_in_past_the_line_wears_down_by_batter_and_stays() {
     let before = game
         .plate_appearance_input(baseball_engine::PrePaCalls::default())
         .unwrap();
-    assert_eq!(before.pitcher, fresh, "before the line his card is his card");
+    assert_eq!(
+        before.pitcher, fresh,
+        "before the line his card is his card"
+    );
     spend(&mut game, Side::Home);
 
     let first = game
@@ -736,8 +753,13 @@ fn a_pitcher_left_in_past_the_line_wears_down_by_batter_and_stays() {
         .unwrap();
     assert_eq!(first.rates, two_hundred(), "the hitter's card is untouched");
     assert_eq!(first.pitcher, tired_pitcher_rates(&fresh, 0));
-    assert!(first.pitcher.h > fresh.h && first.pitcher.bb > fresh.bb && first.pitcher.hr > fresh.hr);
-    assert!(first.pitcher.k < fresh.k, "a tired arm strikes out fewer, not more");
+    assert!(
+        first.pitcher.h > fresh.h && first.pitcher.bb > fresh.bb && first.pitcher.hr > fresh.hr
+    );
+    assert!(
+        first.pitcher.k < fresh.k,
+        "a tired arm strikes out fewer, not more"
+    );
 
     game.apply_plate_appearance(baseball_engine::harness::pitches_only(1))
         .unwrap();
@@ -752,7 +774,10 @@ fn a_pitcher_left_in_past_the_line_wears_down_by_batter_and_stays() {
         .plate_appearance_input(baseball_engine::PrePaCalls::default())
         .unwrap();
     assert_eq!(second.pitcher, tired_pitcher_rates(&fresh, 1));
-    assert!(second.pitcher.h > first.pitcher.h, "each batter past the line is worse");
+    assert!(
+        second.pitcher.h > first.pitcher.h,
+        "each batter past the line is worse"
+    );
     assert!(second.pitcher.k < first.pitcher.k);
 
     game.home.available.push(reliever.clone());
@@ -805,4 +830,80 @@ fn the_computer_still_pulls_a_spent_pitcher_when_someone_can_pitch() {
     .unwrap();
     assert_eq!(game.home.pitcher_slot.as_deref(), Some(reliever.as_str()));
     assert_ne!(game.home.pitcher_slot.as_deref(), Some(starter.as_str()));
+}
+
+fn bottom_of_the_ninth() -> Game {
+    let mut game = game(false);
+    game.half = Half::Bottom;
+    game.inning = 9;
+    game.outs = 0;
+    game.score.away = 0;
+    game.score.home = 0;
+    game.bases = Bases::empty();
+    game.bases.third = Some(game.home.lineup[8].id.clone());
+    game
+}
+
+#[test]
+fn a_steal_of_home_scores_before_the_batter_and_can_walk_off() {
+    let start = bottom_of_the_ninth();
+    let runner = start.bases.third.clone().unwrap();
+    let batter_index = start.home.batter_index;
+    let pitcher = start.away.pitcher_slot.clone().unwrap();
+    let mut calls = PrePaCalls::default();
+    calls.steal = true;
+    let running = Running {
+        steal_targets: vec![StealTarget::Home],
+        ..Running::default()
+    };
+    let mut safe = false;
+    let mut out = false;
+    for seed in 0..80 {
+        let stepped = service::step(start.clone(), Some(calls), seed, &running).unwrap();
+        let result = &stepped.result;
+        assert!(
+            result.baserunning.iter().any(|event| match event {
+                BaserunningEvent::StolenBase { runner: id, .. }
+                | BaserunningEvent::CaughtStealing { runner: id, .. }
+                | BaserunningEvent::PickedOff { runner: id, .. }
+                | BaserunningEvent::Scored { runner: id } => id == &runner,
+                _ => false,
+            }),
+            "{result:?}"
+        );
+        assert!(result.baserunning_only, "{result:?}");
+        assert!(!result.batter_completed);
+        assert!(result.pitches.is_empty());
+        assert!(!result.held_for_second_steal);
+        assert_eq!(stepped.state.home.batter_index, batter_index);
+        assert_eq!(stepped.state.away.fatigue[&pitcher].batters, 0);
+        if result.change.runs_scored == 1 {
+            assert_eq!(stepped.state.score.home, 1);
+            assert_eq!(stepped.state.status, Status::Final);
+            let stole = stepped
+                .state
+                .log
+                .iter()
+                .find(|entry| entry.text.contains("stole home"))
+                .unwrap_or_else(|| panic!("{:?}", stepped.state.log));
+            assert!(stole.text.contains("0-0"), "{}", stole.text);
+            assert!(!stole.text.contains("pitch"), "{}", stole.text);
+            assert!(stepped
+                .state
+                .log
+                .iter()
+                .any(|entry| entry.text.contains("Walk-off")));
+            safe = true;
+        } else {
+            assert_eq!(stepped.state.score.home, 0);
+            assert_eq!(stepped.state.status, Status::InProgress);
+            assert_eq!(result.change.outs_added, 1);
+            out = true;
+        }
+    }
+    assert!(
+        safe,
+        "a steal of home in a tie bottom of the ninth should walk off"
+    );
+    assert!(out, "a failed steal of home should leave the game going");
 }

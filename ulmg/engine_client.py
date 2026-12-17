@@ -35,7 +35,7 @@ def start(fixture, seed):
     return _post("/start", {"fixture": fixture, "seed": seed})["state"]
 
 
-def step(state, seed, call=None, runners=None, league_spd=None, manager=None, catcher_cs=None, steal_attempt_rate=None, hold_second_steal=False):
+def step(state, seed, call=None, runners=None, league_spd=None, manager=None, catcher_cs=None, steal_attempt_rate=None, hold_second_steal=False, steal_targets=None):
     """Resolve one plate appearance. Returns {"result": ..., "state": ...}.
 
     `call` is None for a normal plate appearance (the computer manager decides), "none" for
@@ -57,6 +57,8 @@ def step(state, seed, call=None, runners=None, league_spd=None, manager=None, ca
     which does not move the card. `steal_attempt_rate` is this season's attempts per time
     reaching first. None leaves the card rate; a rate above 11% haircuts it. `hold_second_steal`
     stops after a successful steal of second, before the batter, when third is open.
+    `steal_targets` is the bases the manager checked, "second", "third", and "home".
+    None keeps the single open-base steal.
     """
     payload = {"state": state, "call": call, "seed": seed}
     if runners is not None:
@@ -71,6 +73,8 @@ def step(state, seed, call=None, runners=None, league_spd=None, manager=None, ca
         payload["steal_attempt_rate"] = steal_attempt_rate
     if hold_second_steal:
         payload["hold_second_steal"] = True
+    if steal_targets:
+        payload["steal_targets"] = list(steal_targets)
     return _post("/step", payload)
 
 
