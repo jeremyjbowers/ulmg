@@ -3,9 +3,11 @@
 
 import random
 
+from django.db import transaction
+
 from tests import game_fixtures as gf
 from tests.test_sim_game import SimGameTestCase
-from ulmg import computer_manager, models, sim_game, usage
+from ulmg import autoplay, computer_manager, models, sim_game, usage
 
 Event = models.GameEvent
 AWAY, HOME = sim_game.AWAY, sim_game.HOME
@@ -15,6 +17,11 @@ TIRELESS = dict(gf.STARTER_FATIGUE, start_batters=110.0, relief_batters=110.0)
 # A reported outing length no test reaches, for tests about the hook's other lines.
 NO_LIMIT_OUTS = 60
 SINGLE_RATES = dict(gf.STRIKEOUT_RATES, k=0.0, single=1.0)
+
+
+def appearance_for(log, decision):
+    """The plate appearance the decision was made for: the next one in the log."""
+    return next(e for e in gf.events(log, Event.PLATE_APPEARANCE) if e.sequence > decision.sequence)
 
 
 def steal_stays(log, side):
@@ -632,8 +639,10 @@ class StealTestCase(ComputerGameTestCase):
         self.assertEqual(decision.payload["draw"], random.Random(decision.seed).random())
         self.assertEqual(decision.payload["called"], decision.payload["draw"] < rate)
         self.assertIn("average", decision.text)
-        pa = gf.events(log, Event.PLATE_APPEARANCE)[-1]
+        pa = appearance_for(log, decision)
         self.assertEqual(pa.payload["inputs"]["call"], "steal" if decision.payload["called"] else None)
+        if decision.payload["called"]:
+            self.assertEqual(pa.payload["inputs"]["steal_targets"], ["second"])
         home = pa.payload["inputs"]["manager"]["home"]
         self.assertEqual(home["steal_rate"], models.HalfPlan.AVERAGE)
         self.assertAlmostEqual(home["steal_attempt_rate"], rate)
@@ -679,7 +688,7 @@ class StealTestCase(ComputerGameTestCase):
         self.assertNotAlmostEqual(decision.payload["rate"], 0.5)
         self.assertEqual(decision.payload["draw"], random.Random(decision.seed).random())
         self.assertEqual(decision.payload["called"], decision.payload["draw"] < rate)
-        pa = gf.events(log, Event.PLATE_APPEARANCE)[-1]
+        pa = appearance_for(log, decision)
         self.assertEqual(pa.payload["inputs"]["call"], "steal" if decision.payload["called"] else None)
 
     def test_a_runner_who_stays_on_first_is_rolled_for_once_and_again_when_he_reaches_first_later(self):
@@ -689,7 +698,7 @@ class StealTestCase(ComputerGameTestCase):
         models.Card.objects.filter(player=leadoff).update(steal_attempt_rate=0.0)
         log = self.open()
         self.step_until(log, lambda p: p.state["inning"] == 2 and p.state["half"] == "top")
-        rolls = self.steal_decisions(log)
+        rolls = [e for e in self.steal_decisions(log) if e.payload.get("base", "first") == "first"]
         self.assertEqual([e.payload["runner"] for e in rolls], [leadoff.id])
         self.assertEqual(rolls[0].payload["called"], rolls[0].payload["draw"] < rolls[0].payload["rate"])
         held = [
@@ -702,7 +711,7 @@ class StealTestCase(ComputerGameTestCase):
             self.assertEqual(len(held), 2, "two plate appearances in a steal situation during one stay on first")
 
         log = gf.refresh(self.step_until(log, lambda p: p.state["inning"] == 7).log)
-        rolls = self.steal_decisions(log)
+        rolls = [e for e in self.steal_decisions(log) if e.payload.get("base", "first") == "first"]
         stays = steal_stays(log, HOME)
         self.assertEqual(len(rolls), len(stays))
         self.assertEqual([e.payload["runner"] for e in rolls], [runner for runner, _inning in stays])
@@ -720,7 +729,7 @@ class StealTestCase(ComputerGameTestCase):
         self.assertEqual(decision.side, AWAY)
         self.assertAlmostEqual(decision.payload["rate"], computer_manager.LEAGUE_STEAL_ATTEMPT_RATE)
         self.assertEqual(
-            gf.events(log, Event.PLATE_APPEARANCE)[-1].payload["inputs"]["call"],
+            appearance_for(log, decision).payload["inputs"]["call"],
             "steal" if decision.payload["called"] else None,
         )
 
@@ -732,6 +741,285 @@ class StealTestCase(ComputerGameTestCase):
         log = self.step(log)
         self.assertFalse(self.steal_decisions(log))
         self.assertEqual(gf.events(log, Event.PLATE_APPEARANCE)[-1].payload["inputs"]["call"], sim_game.NO_CALL)
+
+
+class ComputerStealSetTest(ComputerGameTestCase):
+    """The computer's set: open bases at the club rate, the trail only when the man ahead goes, and one later set."""
+
+    def _bottom(self):
+        log = self.open()
+        self.step_until(log, lambda p: p.state["half"] == "bottom")
+        return gf.refresh(log)
+
+    def _decide(self, seeds=None, outs=0, exhibition=False, **bases):
+        log = self._bottom()
+        play = sim_game.Play(log, seeds=seeds or self.next_seed)
+        if exhibition:
+            play.game.exhibition = True
+            play.game.save(update_fields=["exhibition"])
+        placed = {"first": None, "second": None, "third": None}
+        for base, player in bases.items():
+            placed[base] = str(player.id)
+        play.state["bases"] = placed
+        play.state["outs"] = outs
+        play.state["half"] = "bottom"
+        play.save_state()
+        return play, sim_game.computer_steal(play, HOME)
+
+    def _steal_decisions(self, play):
+        return [e for e in play.events if e.kind == Event.DECISION and e.payload.get("need") == "steal"]
+
+    def _seed_for(self, send, start=0):
+        rate = computer_manager.LEAGUE_STEAL_ATTEMPT_RATE
+        seed = start
+        while (random.Random(seed).random() < rate) != send:
+            seed += 1
+        return seed
+
+    def _seeds(self, *values):
+        pending = iter(values)
+
+        def seeds():
+            return next(pending)
+
+        return seeds
+
+    def test_the_runner_on_second_is_drawn_once_at_the_club_rate(self):
+        runner = self.home.hitters[1]
+        play, call = self._decide(second=runner)
+        decisions = self._steal_decisions(play)
+        self.assertEqual(len(decisions), 1)
+        decision = decisions[0]
+        rate = computer_manager.LEAGUE_STEAL_ATTEMPT_RATE
+        self.assertEqual(decision.payload["runner"], runner.id)
+        self.assertEqual(decision.payload["base"], "second")
+        self.assertEqual(decision.payload["to"], "third")
+        self.assertEqual(decision.payload["setting"], models.HalfPlan.AVERAGE)
+        self.assertAlmostEqual(decision.payload["rate"], rate)
+        self.assertEqual(decision.payload["draw"], random.Random(decision.seed).random())
+        self.assertEqual(decision.payload["called"], decision.payload["draw"] < rate)
+        self.assertIn("on second", decision.text)
+        self.assertEqual(call, "steal" if decision.payload["called"] else None)
+        if decision.payload["called"]:
+            sent = [e for e in play.events if e.kind == Event.CALL and e.computer]
+            self.assertEqual(sent[0].payload["steal_targets"], ["third"])
+
+    def test_an_exhibition_draws_the_runner_on_second_the_same_way(self):
+        runner = self.home.hitters[1]
+        play, _call = self._decide(exhibition=True, second=runner)
+        decision = self._steal_decisions(play)[0]
+        self.assertTrue(play.game.exhibition)
+        self.assertEqual(decision.payload["base"], "second")
+        self.assertEqual(decision.payload["to"], "third")
+        self.assertAlmostEqual(decision.payload["rate"], computer_manager.LEAGUE_STEAL_ATTEMPT_RATE)
+
+    def test_a_real_double_is_a_steal_of_third_at_the_club_rate(self):
+        leadoff = self.home.hitters[0]
+        gf.set_rates([leadoff], dict(gf.STRIKEOUT_RATES, k=0.0, double=1.0))
+        log = self.open()
+        self.step_until(log, lambda p: p.state["half"] == "bottom")
+        log = self.step(log)
+        self.assertEqual(self.play(log).state["bases"].get("second"), str(leadoff.id))
+        log = self.step(log)
+        decisions = [e for e in gf.events(log, Event.DECISION) if e.payload.get("need") == "steal"]
+        decision = next(e for e in decisions if e.payload["runner"] == leadoff.id and e.payload.get("base") == "second")
+        rate = computer_manager.LEAGUE_STEAL_ATTEMPT_RATE
+        self.assertEqual(decision.payload["to"], "third")
+        self.assertAlmostEqual(decision.payload["rate"], rate)
+        self.assertEqual(decision.payload["called"], decision.payload["draw"] < rate)
+        self.assertTrue(all(e.payload.get("to") != "home" for e in decisions))
+        if decision.payload["called"]:
+            steal = next(e for e in gf.events(log, Event.PLATE_APPEARANCE) if e.payload["inputs"].get("steal_targets"))
+            self.assertNotIn("home", steal.payload["inputs"]["steal_targets"])
+
+    def test_the_runner_on_third_is_held(self):
+        play, call = self._decide(
+            third=self.home.hitters[0],
+            second=self.home.hitters[1],
+            first=self.home.hitters[2],
+        )
+        self.assertIsNone(call)
+        self.assertFalse(self._steal_decisions(play))
+        self.assertFalse(any(e.payload.get("need") == "steal_third" for e in play.events if e.kind == Event.DECISION))
+
+    def test_first_and_third_draws_the_runner_on_first_and_holds_the_runner_on_third(self):
+        trail = self.home.hitters[2]
+        play, _call = self._decide(first=trail, third=self.home.hitters[0])
+        decisions = self._steal_decisions(play)
+        self.assertEqual([e.payload["runner"] for e in decisions], [trail.id])
+        self.assertEqual(decisions[0].payload["base"], "first")
+        self.assertEqual(decisions[0].payload["to"], "second")
+
+    def test_with_two_outs_nobody_is_sent(self):
+        play, call = self._decide(outs=2, first=self.home.hitters[1], second=self.home.hitters[2])
+        self.assertIsNone(call)
+        self.assertFalse(self._steal_decisions(play))
+
+    def test_a_trail_runner_stays_when_the_runner_ahead_holds(self):
+        lead = self.home.hitters[1]
+        trail = self.home.hitters[2]
+        held, held_call = self._decide(
+            seeds=self._seeds(self._seed_for(False), self._seed_for(True)),
+            second=lead,
+            first=trail,
+        )
+        held_decisions = self._steal_decisions(held)
+        self.assertEqual(len(held_decisions), 1)
+        self.assertEqual(held_decisions[0].payload["runner"], lead.id)
+        self.assertFalse(held_decisions[0].payload["called"])
+        self.assertIsNone(held_call)
+
+    def test_a_trail_runner_is_drawn_when_the_runner_ahead_is_sent(self):
+        lead = self.home.hitters[1]
+        trail = self.home.hitters[2]
+        sent, sent_call = self._decide(
+            seeds=self._seeds(self._seed_for(True), self._seed_for(True)),
+            second=lead,
+            first=trail,
+        )
+        sent_decisions = self._steal_decisions(sent)
+        self.assertEqual([e.payload["runner"] for e in sent_decisions], [lead.id, trail.id])
+        self.assertEqual(sent_decisions[0].payload["to"], "third")
+        self.assertEqual(sent_decisions[1].payload["base"], "first")
+        self.assertEqual(sent_decisions[1].payload["to"], "second")
+        self.assertTrue(all(e.payload["called"] for e in sent_decisions))
+        self.assertEqual(sent_call, "steal")
+        calls = [e for e in sent.events if e.kind == Event.CALL and e.computer]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0].payload["steal_targets"], ["third", "second"])
+
+    def test_two_sent_runners_are_one_engine_step(self):
+        lead = self.home.hitters[1]
+        trail = self.home.hitters[2]
+        log = self._bottom()
+        play = sim_game.Play(log, seeds=self.next_seed)
+        play.state["bases"] = {"first": str(trail.id), "second": str(lead.id), "third": None}
+        play.state["outs"] = 0
+        play.save_state()
+        low = self._seed_for(True)
+        sim_game.step(gf.refresh(log), self.manager, sim_game.Play(gf.refresh(log)).sequence, seeds=lambda: low)
+        home = [e for e in gf.events(gf.refresh(log), Event.PLATE_APPEARANCE) if e.payload["batting"] == HOME]
+        self.assertEqual(home[0].payload["inputs"]["call"], "steal")
+        self.assertEqual(home[0].payload["inputs"]["steal_targets"], ["third", "second"])
+        self.assertTrue(home[0].payload["result"]["baserunning_only"])
+        self.assertFalse(home[0].payload["result"].get("held_for_second_steal"))
+        self.assertNotIn("home", home[0].payload["inputs"]["steal_targets"])
+
+    def test_a_runner_already_decided_on_this_stay_is_not_drawn_again(self):
+        runner = self.home.hitters[1]
+        play, _call = self._decide(seeds=self._seeds(self._seed_for(False), self._seed_for(True)), second=runner)
+        self.assertEqual(len(self._steal_decisions(play)), 1)
+        self.assertIsNone(sim_game.computer_steal(play, HOME))
+        self.assertEqual(len(self._steal_decisions(play)), 1)
+
+    def test_a_steal_of_second_is_one_later_draw_for_third_and_then_the_batter(self):
+        runner = self.home.hitters[1]
+        models.Card.objects.filter(player=runner).update(steal_success=1.0)
+        log = self._bottom()
+        play = sim_game.Play(log, seeds=self.next_seed)
+        play.state["bases"] = {"first": str(runner.id), "second": None, "third": None}
+        play.state["outs"] = 0
+        play.save_state()
+        rate = computer_manager.LEAGUE_STEAL_ATTEMPT_RATE
+        for seed in range(400):
+            if random.Random(seed).random() >= rate:
+                continue
+            mark = transaction.savepoint()
+            sim_game.step(
+                gf.refresh(log),
+                self.manager,
+                sim_game.Play(gf.refresh(log)).sequence,
+                seeds=lambda s=seed: s,
+            )
+            fresh = gf.refresh(log)
+            decisions = [e for e in gf.events(fresh, Event.DECISION) if e.payload.get("need") == "steal"]
+            his = [e.payload.get("to") for e in decisions if e.payload.get("runner") == runner.id]
+            if his == ["second", "third"]:
+                break
+            transaction.savepoint_rollback(mark)
+        else:
+            self.fail("the man who stole second should be drawn once for third")
+        events = gf.events(fresh, Event.DECISION)
+        self.assertFalse(any(e.payload.get("need") == "steal_third" for e in events))
+        appearances = [e for e in gf.events(fresh, Event.PLATE_APPEARANCE) if e.payload["batting"] == HOME]
+        running = [e for e in appearances if e.payload["result"].get("baserunning_only")]
+        self.assertEqual(len(running), 2)
+        self.assertEqual(running[0].payload["inputs"]["steal_targets"], ["second"])
+        self.assertEqual(running[1].payload["inputs"]["steal_targets"], ["third"])
+        for appearance in appearances:
+            self.assertNotIn("home", appearance.payload["inputs"].get("steal_targets") or [])
+            self.assertFalse(appearance.payload["result"].get("held_for_second_steal"))
+        self.assertTrue(appearances[-1].payload["result"]["batter_completed"])
+        self.assertFalse(appearances[-1].payload["result"].get("baserunning_only"))
+        self.assertEqual(his, ["second", "third"])
+
+    def test_the_computer_does_not_answer_a_human_second_set(self):
+        runner = self.road.hitters[0]
+        models.Card.objects.filter(player=runner).update(steal_success=1.0)
+        gf.set_rates([runner], SINGLE_RATES)
+        log = self.open()
+        self.step(log)
+        for seed in range(80):
+            mark = transaction.savepoint()
+            sim_game.step(
+                gf.refresh(log),
+                self.manager,
+                sim_game.Play(gf.refresh(log)).sequence,
+                call="steal",
+                seeds=lambda s=seed: s,
+            )
+            appearances = gf.events(gf.refresh(log), Event.PLATE_APPEARANCE)
+            result = appearances[-1].payload["result"]
+            if result.get("baserunning_only") or result.get("held_for_second_steal"):
+                computer_calls = [e for e in gf.events(gf.refresh(log), Event.CALL) if e.computer]
+                computer_decisions = [
+                    e
+                    for e in gf.events(gf.refresh(log), Event.DECISION)
+                    if e.computer and e.payload.get("need") in ("steal", "steal_third")
+                ]
+                self.assertFalse(computer_decisions)
+                self.assertFalse(computer_calls)
+                return
+            transaction.savepoint_rollback(mark)
+        self.fail("the human's steal should resolve")
+
+    def test_a_game_already_waiting_on_the_old_prompt_uses_computer_second_steal(self):
+        runner = self.road.hitters[0]
+        models.Card.objects.filter(player=runner).update(steal_success=1.0)
+        gf.set_rates([runner], SINGLE_RATES)
+        gf.set_rates(self.road.hitters[1:], gf.STRIKEOUT_RATES)
+        gf.set_rates(self.home.hitters, gf.STRIKEOUT_RATES)
+        log = self.open()
+        self.step(log)
+        for seed in range(80):
+            mark = transaction.savepoint()
+            sim_game.step(
+                gf.refresh(log),
+                self.manager,
+                sim_game.Play(gf.refresh(log)).sequence,
+                call="steal",
+                seeds=lambda s=seed: s,
+            )
+            appearances = gf.events(gf.refresh(log), Event.PLATE_APPEARANCE)
+            if appearances[-1].payload["result"].get("held_for_second_steal"):
+                break
+            transaction.savepoint_rollback(mark)
+        else:
+            self.fail("the bare steal should leave the old prompt waiting")
+        autoplay.autoplay_game(
+            self.game,
+            self.manager,
+            expected=sim_game.Play(gf.refresh(log)).sequence,
+            seeds=self.next_seed,
+        )
+        thirds = [
+            e
+            for e in gf.events(gf.refresh(log), Event.DECISION)
+            if e.payload.get("need") == "steal_third"
+        ]
+        self.assertEqual(len(thirds), 1)
+        self.assertTrue(thirds[0].computer)
+        self.assertEqual(thirds[0].payload["runner"], runner.id)
 
 
 class NoIntentionalWalkTestCase(ComputerGameTestCase):
@@ -754,7 +1042,20 @@ class NoIntentionalWalkTestCase(ComputerGameTestCase):
         )
         self.assertEqual(sim_game.replay(gf.events(log)), log.state)
 
-        # One logged steal decision for each home stay on first that reaches a steal situation, and no others.
-        self.assertEqual(len(steals), len(steal_stays(log, HOME)))
+        # One decision for each stay on first with second open. A runner on second, and a trail
+        # runner sent with the man ahead of him, are further decisions. Two sends are one call.
+        on_first = [
+            e
+            for e in steals
+            if e.payload.get("base", "first") == "first"
+            and not appearance_for(log, e).payload["before"]["bases"].get("second")
+        ]
+        self.assertEqual(
+            [e.payload["runner"] for e in on_first],
+            [runner for runner, _inning in steal_stays(log, HOME)],
+        )
         self.assertTrue(all(e.side == HOME for e in steals))
-        self.assertEqual(len(computer_calls), sum(1 for e in steals if e.payload["called"]))
+        self.assertTrue(all(e.payload.get("to") != "home" for e in steals))
+        steal_plays = [e for e in gf.events(log, Event.PLATE_APPEARANCE) if e.payload["inputs"].get("call") == "steal"]
+        self.assertEqual(len(computer_calls), len(steal_plays))
+        self.assertTrue(all("home" not in e.payload["inputs"]["steal_targets"] for e in steal_plays))

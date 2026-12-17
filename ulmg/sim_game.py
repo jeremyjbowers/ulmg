@@ -340,6 +340,7 @@ def apply_engine_event(state, event):
             catcher_cs=inputs.get("catcher_cs"),
             steal_attempt_rate=inputs.get("steal_attempt_rate"),
             hold_second_steal=bool(inputs.get("hold_second_steal")),
+            steal_targets=inputs.get("steal_targets"),
         )["state"]
     if event.kind == Event.PITCHING_CHANGE:
         return engine_client.bring_in_pitcher(state, payload["card"], event.seed)
@@ -2108,19 +2109,21 @@ def runner_ratings(play, state):
     return runners
 
 
-def rolled_for_this_stay(events, runner_id):
+def rolled_for_this_stay(events, runner_id, base):
     """
-    Whether the log already holds a steal roll for the runner now on first
-    during this stay there. His stay began after the last plate appearance
-    that did not start with him on first; a steal decision for him since
-    then is this stay's roll.
+    Whether the log already holds a steal roll for this runner during his
+    stay on `base`. The stay began after the last plate appearance that did
+    not start with him there. A decision for him on that base since then is
+    this stay's roll. A decision that does not name a base is his stay on first.
     """
     for event in reversed(events):
         if event.kind == Event.DECISION and event.payload.get("need") == "steal":
-            if str(event.payload.get("runner")) == str(runner_id):
+            decided = event.payload.get("base", "first")
+            if str(event.payload.get("runner")) == str(runner_id) and decided == base:
                 return True
         elif event.kind == Event.PLATE_APPEARANCE:
-            if event.payload["before"]["bases"].get("first") != str(runner_id):
+            before = (event.payload.get("before") or {}).get("bases") or {}
+            if before.get(base) != str(runner_id):
                 return False
     return False
 
@@ -2211,31 +2214,69 @@ def continue_after_runner_play(play, *, user=None, computer=False):
     added = (result.get("change") or {}).get("outs_added") or 0
     if before.get("outs", 0) + added >= 3:
         return
+    # A steal that paused for send-or-hold is still answered here, so that game can finish.
     if result.get("held_for_second_steal") and computer_second_steal(play, batting):
+        play_plate_appearance(play, "steal", user=user, computer=computer)
+        return
+    # The same set, once more, on the bases the first set left. Then the batter.
+    if _computer_may_send_later(play, event) and computer_steal(play, batting):
         play_plate_appearance(play, "steal", user=user, computer=computer)
         return
     play_plate_appearance(play, None, user=user, computer=computer)
 
 
-def computer_steal(play, side):
+def _computer_may_send_later(play, event):
     """
-    The computer's steal call for its batting side: with a runner on first,
-    second open and fewer than two outs, it sends him with probability equal
-    to his club's steal rate. Average, the default, is the 2024 major-league
-    rate of attempts per time reaching first. The other notches scale that.
-    He is rolled for once a stay on first: at the first plate appearance of
-    the stay in that situation. The draw comes from a logged seed.
-    Returns "steal" or None.
+    The computer's own checked steal gets one later set. A person's steal is
+    not answered here. A steal that paused for send-or-hold is not this path,
+    and the later set is not followed by a third.
     """
-    state = play.state
-    if not computer_manager.is_steal_situation(state["bases"], state["outs"]):
-        return None
-    if rolled_for_this_stay(play.events, state["bases"]["first"]):
-        return None
-    runner = play.player(state["bases"]["first"])
-    settings = computer_manager.manager_settings(play.sheet_side(side))
-    rate = settings["steal_attempt_rate"]
-    setting = settings["steal_rate"]
+    result = event.payload.get("result") or {}
+    if not result.get("baserunning_only") or result.get("held_for_second_steal"):
+        return False
+    if not (event.payload.get("inputs") or {}).get("steal_targets"):
+        return False
+    if not _steal_call_was_computer(play, event):
+        return False
+    return _trailing_computer_steals(play) == 1
+
+
+def _steal_call_was_computer(play, appearance):
+    """The steal call played by this plate appearance, when the computer made it."""
+    for event in reversed(play.events):
+        if event.sequence >= appearance.sequence:
+            continue
+        if event.kind == Event.PLATE_APPEARANCE:
+            return False
+        if event.kind == Event.CALL and (event.payload or {}).get("call") == "steal":
+            return bool(event.computer)
+    return False
+
+
+def _trailing_computer_steals(play):
+    """How many computer checked steals sit at the end of the log, with no batter between them."""
+    streak = 0
+    for event in reversed(play.events):
+        if event.kind != Event.PLATE_APPEARANCE:
+            continue
+        result = event.payload.get("result") or {}
+        targets = (event.payload.get("inputs") or {}).get("steal_targets")
+        if result.get("baserunning_only") and targets and _steal_call_was_computer(play, event):
+            streak += 1
+            continue
+        break
+    return streak
+
+
+def _draw_runner(play, side, base, destination, rate, setting):
+    """
+    One draw at the club's steal rate for this runner's stay on `base`.
+    Returns whether he is sent. A stay already decided is left alone.
+    """
+    runner_id = play.state["bases"].get(base)
+    if not runner_id or rolled_for_this_stay(play.events, runner_id, base):
+        return False
+    runner = play.player(runner_id)
     seed = play.seeds()
     draw = random.Random(seed).random()
     called = computer_manager.calls_steal(rate, draw)
@@ -2248,18 +2289,66 @@ def computer_steal(play, side):
         payload={
             "need": "steal",
             "runner": runner.id,
+            "base": base,
+            "to": destination,
             "rate": rate,
             "setting": setting,
             "draw": draw,
             "called": called,
         },
-        text=f"{label} computer: {runner.name}, on first with a {rate:.3f} steal attempt rate ({setting}), "
+        text=f"{label} computer: {runner.name}, on {base} with a {rate:.3f} steal attempt rate ({setting}), "
         + ("is sent." if called else "holds."),
     )
-    if not called:
+    return called
+
+
+def computer_steal(play, side):
+    """
+    The computer's steal set before the batter. Fewer than two outs. Each
+    runner whose next base is open is drawn once per stay at his club's steal
+    rate. A trail runner is drawn, at that same rate, only when the runner
+    ahead was sent. The runner on third is held. Two sends are one call.
+    Returns "steal" when anyone is sent.
+    """
+    state = play.state
+    if state["outs"] >= 2:
         return None
-    play.append(Event.CALL, side=side, computer=True, payload={"call": "steal"}, text=f"{label} calls steal.")
+    bases = state["bases"]
+    settings = computer_manager.manager_settings(play.sheet_side(side))
+    rate = settings["steal_attempt_rate"]
+    setting = settings["steal_rate"]
+    sent = []
+    # The lead runner is drawn first. The trail hears whether that man is going.
+    lead_sent = False
+    if bases.get("second") and not bases.get("third"):
+        lead_sent = _draw_runner(play, side, "second", "third", rate, setting)
+        if lead_sent:
+            sent.append("third")
+    if bases.get("first") and (not bases.get("second") or lead_sent):
+        if _draw_runner(play, side, "first", "second", rate, setting):
+            sent.append("second")
+    if not sent:
+        return None
+    label = side_label(play.game, side)
+    play.append(
+        Event.CALL,
+        side=side,
+        computer=True,
+        payload={"call": "steal", "steal_targets": sent},
+        text=f"{label} calls steal.",
+    )
     return "steal"
+
+
+def pending_steal_targets(play):
+    """The bases named on the steal call that has not been played, or None when that call names none."""
+    for event in reversed(play.events):
+        if event.kind == Event.PLATE_APPEARANCE:
+            return None
+        if event.kind == Event.CALL and (event.payload or {}).get("call") == "steal":
+            targets = event.payload.get("steal_targets")
+            return list(targets) if targets else None
+    return None
 
 
 def computer_second_steal(play, side):
@@ -2362,9 +2451,11 @@ def plate_appearance_inputs(play, call):
         },
         # The engine pauses after a tried steal. The flag stays on the stored input.
         # The catcher's arm and this season's attempt rate move the success draw, not the printed card.
+        # steal_targets is the computer's set. A bare steal leaves it empty and keeps the single-runner path.
         "hold_second_steal": True,
         "catcher_cs": catcher_throwing(play),
         "steal_attempt_rate": play.season_attempt_rate(),
+        "steal_targets": pending_steal_targets(play),
     }
 
 
@@ -2477,6 +2568,7 @@ def play_plate_appearance(play, call, *, user=None, computer=False):
         catcher_cs=inputs.get("catcher_cs"),
         steal_attempt_rate=inputs.get("steal_attempt_rate"),
         hold_second_steal=bool(inputs.get("hold_second_steal")),
+        steal_targets=inputs.get("steal_targets"),
     )
     result = stepped["result"]
     completed = result["batter_completed"]
