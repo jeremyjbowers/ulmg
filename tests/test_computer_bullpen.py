@@ -123,7 +123,7 @@ class BullpenRolesTestCase(ComputerGameTestCase):
         self.assertEqual(change.payload["pitcher"], self.home.swingman.id)
         decision = decision_before(log, change)
         self.assertEqual(decision.payload["skipped"][0][0], closer.id)
-        self.assertIn("40 pitches", decision.text)
+        self.assertIn("faced 9 batters", decision.text)
 
     def test_a_single_inning_reliever_stays_for_the_next_inning_through_one_and_two_thirds(self):
         # His reported length would let him pitch three innings. The computer's outing ends at 1.2.

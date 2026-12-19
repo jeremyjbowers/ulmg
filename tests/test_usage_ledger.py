@@ -378,19 +378,17 @@ class RelieverRestTestCase(TestCase):
         self.assertFalse(usage.check_pitcher(self.closer, self.game(3)).legal)
 
     def test_heavy_outing_in_an_adjacent_game(self):
-        usage.record_plate_appearance(
-            self.game(4), self.hitter, self.closer, at_bat=True, outs=1, pitches=usage.RELIEVER_HEAVY_PITCHES
-        )
+        for _ in range(usage.RELIEVER_HEAVY_BATTERS):
+            strikeout(self.game(4), self.hitter, self.closer)
         check = usage.check_pitcher(self.closer, self.game(3))
         self.assertFalse(check.legal)
-        self.assertIn("pitches", check.reason)
+        self.assertIn(f"faced {usage.RELIEVER_HEAVY_BATTERS} batters", check.reason)
         self.assertFalse(usage.check_pitcher(self.closer, self.game(5)).legal)
         self.assertTrue(usage.check_pitcher(self.closer, self.game(2)).legal)
 
     def test_light_outing_in_an_adjacent_game(self):
-        usage.record_plate_appearance(
-            self.game(4), self.hitter, self.closer, at_bat=True, outs=1, pitches=usage.RELIEVER_HEAVY_PITCHES - 1
-        )
+        for _ in range(usage.RELIEVER_HEAVY_BATTERS - 1):
+            strikeout(self.game(4), self.hitter, self.closer, pitches=10)
         self.assertTrue(usage.check_pitcher(self.closer, self.game(3)).legal)
 
     def test_back_to_back_relief_is_legal_and_a_third_straight_game_is_not(self):
@@ -401,13 +399,12 @@ class RelieverRestTestCase(TestCase):
         self.assertFalse(check.legal)
         self.assertIn("consecutive games", check.reason)
         self.assertEqual(usage.RELIEVER_CONSECUTIVE_GAMES, 3)
-        self.assertEqual(usage.RELIEVER_HEAVY_PITCHES, 30)
+        self.assertEqual(usage.RELIEVER_HEAVY_BATTERS, 8)
 
     def test_a_new_series_starts_everyone_fresh(self):
         strikeout(self.game(4), self.hitter, self.closer)
-        usage.record_plate_appearance(
-            self.game(5), self.hitter, self.closer, at_bat=True, outs=1, pitches=40
-        )
+        for _ in range(usage.RELIEVER_HEAVY_BATTERS):
+            strikeout(self.game(5), self.hitter, self.closer)
         self.assertTrue(usage.check_pitcher(self.closer, self.next_series[0]).legal)
 
 
@@ -693,9 +690,8 @@ class LedgerReadsTestCase(TestCase):
         commissioner = User.objects.create_superuser("commish", "c@example.com", "pw")
 
         strikeout(self.games[0], self.hitter, self.ace, pitcher_starting=True)
-        usage.record_plate_appearance(
-            self.games[3], self.hitter, self.closer, at_bat=True, outs=1, pitches=usage.RELIEVER_HEAVY_PITCHES
-        )
+        for _ in range(usage.RELIEVER_HEAVY_BATTERS):
+            strikeout(self.games[3], self.hitter, self.closer)
         for _ in range(3):
             strikeout(self.games[1], self.bench_bat, self.cup)
         usage.set_swingman_designation(self.swingman, ULMG_SEASON, usage.BULLPEN)
