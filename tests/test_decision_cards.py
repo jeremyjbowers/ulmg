@@ -148,8 +148,8 @@ class DecisionCardTestCase(TestCase):
         shown = decision_cards.hitter_card(outfielder, {}, card)
         self.assertIn("CF +3.0", shown["defense_label"])
         self.assertIn("1B +6.0", shown["defense_label"])
-        self.assertNotIn("SS", shown["defense_label"])
-        self.assertEqual(shown["positions"], ["1B", "LF", "CF", "RF", "DH"])
+        self.assertIn("SS -8.0", shown["defense_label"])
+        self.assertEqual(shown["positions"], ["1B", "SS", "LF", "CF", "RF", "DH"])
 
         utility = self.player("Corner", position="LF")
         card = models.Card.objects.create(
@@ -158,9 +158,9 @@ class DecisionCardTestCase(TestCase):
         )
         shown = decision_cards.hitter_card(utility, {}, card)
         self.assertIn("2B -0.9", shown["defense_label"])
-        self.assertNotIn("3B", shown["defense_label"])
-        self.assertNotIn("SS", shown["defense_label"])
-        self.assertEqual(shown["positions"], ["1B", "2B", "LF", "CF", "RF", "DH"])
+        self.assertIn("3B -1.0", shown["defense_label"])
+        self.assertIn("SS -8.0", shown["defense_label"])
+        self.assertEqual(shown["positions"], ["1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH"])
 
         catcher = self.player("Backstop", position="C")
         card = models.Card.objects.create(
