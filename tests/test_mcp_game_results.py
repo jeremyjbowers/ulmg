@@ -108,6 +108,8 @@ class PlayedGameTestCase(gf.EngineMixin, TestCase):
         self.assertEqual(sum(line["so"] for line in data["batting"][AWAY]), data["batting_totals"][AWAY]["so"])
         self.assertEqual(data["pitching"][HOME][0]["player"]["id"], self.box.pitching[HOME][0].player.id)
         self.assertEqual(data["pitching"][HOME][0]["ip"], self.box.pitching[HOME][0].ip)
+        self.assertEqual(data["pitching"][HOME][0]["bf"], self.box.pitching[HOME][0].bf)
+        self.assertNotIn("pitches", data["pitching"][HOME][0], "sim pitch counts are not shown")
         self.assertEqual(data["decisions"]["win"]["id"], self.box.win.id)
         self.assertEqual(data["decisions"]["loss"]["id"], self.box.loss.id)
         self.assertIn("HR", [note["label"] for note in data["notes"]])

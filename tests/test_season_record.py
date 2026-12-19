@@ -16,7 +16,7 @@ BATTING_KEYS = {
     "pa": "pa", "ab": "ab", "r": "r", "h": "h", "2b": "doubles", "3b": "triples", "hr": "hr", "rbi": "rbi",
     "bb": "bb", "so": "so", "sb": "sb", "cs": "cs", "gdp": "gidp", "sf": "sf", "hbp": "hbp", "sh": "sh",
 }
-PITCHING_KEYS = {"tbf": "bf", "h": "h", "r": "r", "er": "er", "bb": "bb", "so": "so", "hr": "hr", "pitches": "pitches"}
+PITCHING_KEYS = {"tbf": "bf", "h": "h", "r": "r", "er": "er", "bb": "bb", "so": "so", "hr": "hr"}
 
 
 def stored_lines(season):
@@ -122,6 +122,7 @@ class TwoFinalGamesTestCase(gf.EngineMixin, TestCase):
                     continue
                 self.assertEqual(pitch_stats[key], value, f"{key} for player {pid}")
             self.assertEqual(pitch_stats["ip"], float(f"{row['outs'] // 3}.{row['outs'] % 3}"))
+            self.assertNotIn("pitches", pitch_stats, "sim pitch counts are not shown")
 
     def test_the_home_leadoff_line_and_the_rates_follow_the_sites_stat_keys(self):
         leadoff = models.PlayerStatSeason.objects.get(

@@ -374,7 +374,6 @@ def pitcher_card(play, box, teams, odds):
     card = play.card(player)
     starter = play.is_starter(side, player)
     fatigue = (state[side].get("fatigue") or {}).get(str(pitcher_id)) or {}
-    pitches = fatigue.get("pitches") or 0
     batters = fatigue.get("batters") or 0
     effort = fatigue.get("effort") or 0
     ceiling = fatigue.get("ceiling") or 0
@@ -392,7 +391,6 @@ def pitcher_card(play, box, teams, odds):
             higher_is_better=False,
         ),
         "today": _pitching_today(box, side, player),
-        "pitches": pitches,
         "batters": batters,
         "ceiling": round(float(ceiling)),
         "gassed": sim_game.pitcher_is_spent(fatigue),
@@ -950,7 +948,7 @@ def pitcher_tab(play, options, side):
         )
         if outings:
             last = outings[-1]
-            rest = f"pitched game {last.game.game_number} ({last.pitches} pitches)"
+            rest = f"pitched game {last.game.game_number} ({last.batters_faced} batters)"
         else:
             rest = "rested"
         role = ROLE_NAMES[play.group_of(side, player)]
@@ -1035,7 +1033,7 @@ def panel(play, user, need, choices, pitcher_options, teams):
                 "confirm": "Bring him in",
                 "sub": "Next three hitters: "
                 + ", ".join(f"{p.name} ({p.bats or '?'})" for p in upcoming)
-                + (f". {current.name} has thrown {_pitches(state, fielding, current)} pitches." if current else "."),
+                + (f". {current.name} has faced {_batters(state, fielding, current)} batters." if current else "."),
                 **pitcher_tab(play, pitcher_options, fielding),
             }
             if pitcher_need and fold.holds(user, need.side):
@@ -1091,5 +1089,5 @@ def _next_hitters(state):
     return [club["lineup"][(index + step) % len(club["lineup"])] for step in range(3)]
 
 
-def _pitches(state, side, pitcher):
-    return ((state[side].get("fatigue") or {}).get(str(pitcher.id)) or {}).get("pitches") or 0
+def _batters(state, side, pitcher):
+    return ((state[side].get("fatigue") or {}).get(str(pitcher.id)) or {}).get("batters") or 0
