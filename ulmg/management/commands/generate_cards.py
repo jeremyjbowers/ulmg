@@ -67,7 +67,9 @@ class Command(BaseCommand):
             fields["wrc_plus"] = pss.hit_stats.get("wrc_plus")
             fields["hitter_batted_balls"] = cards.batted_ball_rates(pss.hit_stats)
             fields["primary_position"] = cards.primary_position(fielding) or "DH"
-            fields["defense"] = cards.defense_ratings(fielding)
+            fields["defense"] = cards.defense_ratings(
+                fielding, cards.played_positions(pss.player, pss.season)
+            )
             fields["steal_success"] = cards.steal_success(pss.hit_stats)
             fields["steal_attempt_rate"] = cards.steal_attempt_rate(pss.hit_stats)
             fields["spd"] = cards.speed(pss.hit_stats)
@@ -123,6 +125,7 @@ class Command(BaseCommand):
         total = len(stat_seasons)
         generated = 0
         as_played = 0
+        cards.load_played_positions([pss.player for pss in stat_seasons], season)
         self.stdout.write(f"Generating {season} cards from {total} 1-mlb stat seasons...")
         for idx, pss in enumerate(stat_seasons, start=1):
             venue = park.venue_for_mlb_org(self.stat_line_club(pss), venues)

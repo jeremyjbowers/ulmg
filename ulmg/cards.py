@@ -119,11 +119,13 @@ CORNER_OUTFIELD = ("LF", "RF")
 
 # An outfielder is listed at 2B, 3B, or SS when his rating there is better than this.
 # First base stays listed either way. A rating of -1.0 is not better than -1.
+# When the qualifying window names that position, a real stored rating is enough.
 OUTFIELDER_INFIELD_CUTOFF = -1
 
 # Range at these positions can anchor the spectrum. Scooping and catching cannot:
 # a 1B or C rating qualifies him only at that position unless he also played one of these.
-# An outfield anchor fills the outfield and first base. It does not fill 2B, 3B, or SS.
+# An outfield anchor fills the outfield and first base. It fills 2B, 3B, and SS
+# only when he played one of those in the card season or in the qualifying window.
 SPECTRUM_POSITIONS = ("2B", "3B", "SS", "LF", "CF", "RF")
 
 # The infield spots an outfielder is rated at only when he played one of them.
@@ -939,14 +941,17 @@ def _infield_ratings_from_play(fielding):
     return {position: rated[position] for position in INFIELD_RANGE_POSITIONS}
 
 
-def defense_ratings(fielding):
+def defense_ratings(fielding, played=None):
     """
     Slotted defense runs at every position, to one decimal.
     Catcher is rated only from catcher innings and is None for a player who never caught.
     First base and catcher do not anchor the spectrum. A player who only played those
     is rated only there. Innings at 2B, 3B, SS, LF, CF, or RF anchor the spectrum.
-    An outfield anchor fills the outfield and first base only. 2B, 3B, and SS stay
-    empty unless he played one of them; the most-played of those then anchors the
+    An outfield anchor fills the outfield and first base. 2B, 3B, and SS stay empty
+    unless he played one of them in the card season, or played is given and names
+    one of them from the qualifying window. Card-season innings at those spots
+    rate them from that play; window innings with none in the card season keep
+    the card-season spectrum score. The most-played of those then anchors the
     other two. When his most-played position is 1B or C, first-base innings stay his
     scooping rating instead of being blended into the anchor.
     A player with no fielding row is a 0 first baseman.
@@ -975,7 +980,11 @@ def defense_ratings(fielding):
         innings, runs = fielding[FIRST_BASE]
         ratings[FIRST_BASE] = _one_decimal(position_rating(runs, innings))
     if anchor in OUTFIELD_POSITIONS:
-        ratings.update(_infield_ratings_from_play(fielding))
+        window_infield = played is not None and set(played) & set(INFIELD_RANGE_POSITIONS)
+        # Card-season innings rate the infield from that play. Window innings with
+        # none in the card season keep the card-season spectrum score.
+        if infield_anchor(fielding) is not None or not window_infield:
+            ratings.update(_infield_ratings_from_play(fielding))
     return ratings
 
 
@@ -1012,7 +1021,8 @@ def eligible_positions(primary, defense, throws=None, played=None):
     """
     Defensive positions a manager may slot him at. DH is always added by the lineup.
     An outfielder is always listed at first base and the outfield, and at 2B, 3B, or SS
-    when his rating there is better than OUTFIELDER_INFIELD_CUTOFF.
+    when his rating there is better than OUTFIELDER_INFIELD_CUTOFF. When played is
+    given and names that position, a real stored rating is enough.
     A primary first baseman or catcher is listed only where he has a rating, so scooping
     and catching do not qualify him elsewhere. A left-handed thrower is never listed at
     2B, 3B, SS, or C.
@@ -1035,7 +1045,11 @@ def eligible_positions(primary, defense, throws=None, played=None):
             if position == CATCHER:
                 continue
             runs = slotted_runs(defense, primary, position)
-            if runs is not None and runs > OUTFIELDER_INFIELD_CUTOFF:
+            if runs is None:
+                continue
+            if played is not None and position in played:
+                listed.append(position)
+            elif runs > OUTFIELDER_INFIELD_CUTOFF:
                 listed.append(position)
     elif primary in INFIELD_POSITIONS:
         listed = ["1B", "2B", "3B", "SS", "LF", "CF", "RF"]
