@@ -1582,6 +1582,7 @@ class WindowPlayedRatingTestCase(TestCase):
         self.assertEqual(self.rafaela_card.primary_position, "CF")
         self.assertIsNone(cards.defense_ratings(fielding)["2B"])
         self.assertEqual(self.rafaela_card.defense["2B"], expected_2b)
+        self.assertGreater(self.rafaela_card.defense["2B"], cards.OUTFIELDER_INFIELD_CUTOFF)
         self.assertIsNotNone(self.rafaela_card.sim_defense_rating("2B"))
         self.assertIsNone(cards.cannot_play(self.rafaela, "2B", self.rafaela_card.defense, "CF", 2027))
         self.assertIn("2B", [position for position, _runs in self.rafaela_card.defense_display()])
@@ -1621,9 +1622,9 @@ class WindowPlayedRatingTestCase(TestCase):
             cards.cannot_play(self.center, "2B", self.center_card.defense, "CF", 2027),
         )
 
-    def test_a_window_infield_rating_that_is_not_better_than_minus_one_still_qualifies(self):
-        # The cutoff stays for a stored rating with no window to judge. A real
-        # card-season score at a position he played in the window is enough.
+    def test_a_window_infield_rating_that_is_not_better_than_minus_one_does_not_qualify(self):
+        # The window stores the card-season score. Listing still needs that
+        # score to be better than OUTFIELDER_INFIELD_CUTOFF.
         poor = models.Player.objects.create(name="Poor Second", position="OF", throws="R")
         fielding = {"CF": {"inn": 1300.0, "frp": -20}}
         models.PlayerStatSeason.objects.create(
@@ -1638,8 +1639,13 @@ class WindowPlayedRatingTestCase(TestCase):
         card = models.Card.objects.get(player=poor, season=2026)
         self.assertIsNotNone(card.defense["2B"])
         self.assertLessEqual(card.defense["2B"], cards.OUTFIELDER_INFIELD_CUTOFF)
-        self.assertIsNone(cards.cannot_play(poor, "2B", card.defense, "CF", 2027))
+        self.assertIn("cannot play 2B", cards.cannot_play(poor, "2B", card.defense, "CF", 2027))
+        self.assertIsNone(card.sim_defense_rating("2B"))
         self.assertEqual(
             cards.eligible_positions("CF", {"CF": 3.0, "SS": -8.0}),
             ["1B", "LF", "CF", "RF"],
+        )
+        self.assertEqual(
+            cards.eligible_positions("CF", {"CF": 3.0, "2B": -1.0}, played={"CF", "2B"}),
+            ["LF", "CF", "RF"],
         )
