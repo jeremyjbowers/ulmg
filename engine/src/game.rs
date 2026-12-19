@@ -11,7 +11,7 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 
-use crate::fatigue::{draw_ceiling, effort_per_batter, tired_pitcher_rates};
+use crate::fatigue::{draw_ceiling, tired_pitcher_rates, EFFORT_PER_BATTER};
 use crate::model::{
     Base, BaserunningEvent, Bases, BatterCard, CallNote, DefenseRating, FatigueState, Fielder,
     GameFixture, Half, LineScore, LogEntry, PaInput, PaResult, PitcherCard, PlayerId, Position,
@@ -235,36 +235,6 @@ impl Game {
         self.status == Status::Final
     }
 
-    /// Leverage used only for the effort table.
-    ///
-    /// inning 0.9 / 1.15 / 1.4, margin 1.3 / 1.15 / 0.95 / 0.75 / 0.55,
-    /// outs 0.9 / 1.0 / 1.15, runners 1 + 0.15 each.
-    pub fn leverage(&self) -> f64 {
-        let inning_factor = if self.inning >= 9 {
-            1.4
-        } else if self.inning >= 7 {
-            1.15
-        } else {
-            0.9
-        };
-        let margin = self.score.home.abs_diff(self.score.away);
-        let margin_factor = match margin {
-            0 => 1.3,
-            1 => 1.15,
-            2 => 0.95,
-            3 => 0.75,
-            _ => 0.55,
-        };
-        let out_factor = match self.outs {
-            0 => 0.9,
-            1 => 1.0,
-            2 => 1.15,
-            _ => 1.0,
-        };
-        let runner_factor = 1.0 + 0.15 * f64::from(self.bases.count());
-        inning_factor * margin_factor * out_factor * runner_factor
-    }
-
     pub fn plate_appearance_input(&self, calls: PrePaCalls) -> Result<PaInput, GameError> {
         self.begin_plate_appearance()?;
         let batting = self.batting_side();
@@ -412,7 +382,6 @@ impl Game {
         let batter = self.club(batting).lineup[self.club(batting).batter_index].clone();
         let pitcher_id = self.club(fielding).pitcher_slot.clone().unwrap();
         let already_spent = self.pitcher_is_spent(fielding, &pitcher_id);
-        let cost = effort_per_batter(self.leverage(), batter.wrc_plus);
         let pitches = result.pitches.len() as u32;
         let inning = self.inning;
         let half = self.half;
@@ -426,7 +395,7 @@ impl Game {
             state.runs_allowed += u32::from(result.change.runs_scored);
             // A steal, caught stealing, or pickoff has not faced a batter. The plate appearance is the later play.
             if !result.baserunning_only && !result.held_for_second_steal {
-                state.effort += cost;
+                state.effort += EFFORT_PER_BATTER;
                 state.batters += 1;
                 if already_spent {
                     state.batters_past_warning = state.batters_past_warning.saturating_add(1);
@@ -461,11 +430,7 @@ impl Game {
                 if pitches == 1 { "" } else { "es" }
             )
         };
-        self.log.push(LogEntry {
-            inning,
-            half,
-            text,
-        });
+        self.log.push(LogEntry { inning, half, text });
 
         if result.batter_completed {
             let len = self.club(batting).lineup.len().max(1);
@@ -929,10 +894,7 @@ impl Game {
                     ));
                 }
                 BaserunningEvent::PickedOff { runner, .. } => {
-                    before.push_str(&format!(
-                        "{} was picked off. ",
-                        self.player_name(runner)
-                    ));
+                    before.push_str(&format!("{} was picked off. ", self.player_name(runner)));
                 }
                 _ => {}
             }

@@ -34,7 +34,6 @@ BATTING_COUNTS = (
 )
 PITCHING_COUNTS = (
     ("tbf", "bf"), ("h", "h"), ("r", "r"), ("er", "er"), ("bb", "bb"), ("so", "so"), ("hr", "hr"),
-    ("pitches", "pitches"),
 )
 
 # Leader boards: the counting stats the site shows for MLB lines and teams.
@@ -642,7 +641,7 @@ def player_line(player, season):
 
 
 HIT_TOTAL_KEYS = ("g", "pa", "ab", "r", "h", "2b", "3b", "hr", "rbi", "bb", "so", "sb", "cs", "gdp", "sf", "hbp", "sh")
-PITCH_TOTAL_KEYS = ("g", "gs", "w", "l", "sv", "hld", "tbf", "h", "r", "er", "bb", "so", "hr", "pitches")
+PITCH_TOTAL_KEYS = ("g", "gs", "w", "l", "sv", "hld", "tbf", "h", "r", "er", "bb", "so", "hr")
 
 
 def _sum_counts(rows, keys):

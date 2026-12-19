@@ -555,6 +555,8 @@ class BoxScoreNotesTest(TestCase):
         box = self.box(events)
         html = render_to_string("includes/box_score.html", {"box": box, "game": self.log(events).game})
         self.assertLess(html.find("box-pitching"), html.find("box-notes"))
+        self.assertIn('<th class="text-center px-1">BF</th>', html)
+        self.assertNotIn("Pitches", html, "sim pitch counts are not shown")
         self.assertNotIn("A run is unearned", html)
         self.assertIn('<span class="font-bold">HR</span>: Juan Soto (1, 11th inning off Sean Burke, 0 on, 0 out)', html)
         self.assertIn('<span class="font-bold">LOB</span>: ATL 0, CHI 0', html)

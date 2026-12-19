@@ -1,6 +1,7 @@
 //! Pitcher fatigue, counted in batters faced. The state machine spends effort. The sim only receives the current total.
 //!
-//! The card carries batters per start and per relief appearance. A weak hitter is under 85 wRC+.
+//! The card carries batters per start and per relief appearance. Every batter costs one, because those
+//! real outings already held their share of good hitters and close games.
 
 use rand::Rng;
 
@@ -19,8 +20,6 @@ pub const YOUNG_DRAW_SHARE: f64 = 0.08;
 pub const YOUNG_DRAW_MIN_BATTERS: f64 = 1.0;
 pub const OLD_DOWNSIDE: f64 = 0.14;
 pub const OLD_UPSIDE: f64 = 0.04;
-pub const WEAK_HITTER_WRC: f64 = 85.0;
-pub const GOOD_HITTER_WRC: f64 = 115.0;
 /// Past the line, each batter multiplies his odds of allowing a walk, a hit or a home run by this much more,
 /// and divides his strikeout odds by the same factor.
 pub const TIRED_ODDS_STEP: f64 = 0.12;
@@ -62,23 +61,8 @@ pub fn draw_ceiling(profile: &FatigueProfile, starting: bool, rng: &mut impl Rng
     rng.gen_range(low..=high).max(1.0)
 }
 
-/// Effort charged for one batter faced. Low leverage against a weak hitter replaces the tier.
-pub fn effort_per_batter(leverage: f64, wrc_plus: f64) -> f64 {
-    if leverage <= 0.7 && wrc_plus < WEAK_HITTER_WRC {
-        return 0.90;
-    }
-    let mut cost = if leverage >= 2.0 {
-        1.30
-    } else if leverage >= 1.5 {
-        1.15
-    } else {
-        1.0
-    };
-    if wrc_plus >= GOOD_HITTER_WRC {
-        cost += 0.10;
-    }
-    cost
-}
+/// Effort charged for one batter faced, whoever he is and whatever the score.
+pub const EFFORT_PER_BATTER: f64 = 1.0;
 
 /// How much easier he is to hit for the next batter. `batters_past` counts the plate appearances
 /// already started past the line, so the first batter past it is 1.12 and the factor stops at 2.
@@ -180,19 +164,6 @@ mod tests {
             let relief = draw_ceiling(&card, false, &mut rng);
             assert!((3.0..=5.0).contains(&relief), "relief line {relief}");
         }
-    }
-
-    #[test]
-    fn effort_table() {
-        assert!((effort_per_batter(1.0, 100.0) - 1.0).abs() < 1e-12);
-        assert!((effort_per_batter(1.5, 100.0) - 1.15).abs() < 1e-12);
-        assert!((effort_per_batter(2.0, 100.0) - 1.30).abs() < 1e-12);
-        assert!((effort_per_batter(1.0, 115.0) - 1.10).abs() < 1e-12);
-        assert!((effort_per_batter(2.0, 120.0) - 1.40).abs() < 1e-12);
-        assert!((effort_per_batter(0.7, 84.9) - 0.90).abs() < 1e-12);
-        // 85 is not under the weak line, so the discount does not apply.
-        assert!((effort_per_batter(0.5, 85.0) - 1.0).abs() < 1e-12);
-        assert!((effort_per_batter(0.69, 70.0) - 0.90).abs() < 1e-12);
     }
 
     #[test]

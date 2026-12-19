@@ -193,7 +193,6 @@ def _pitching_line(line):
         "bb": line.bb,
         "so": line.so,
         "hr": line.hr,
-        "pitches": line.pitches,
     }
 
 

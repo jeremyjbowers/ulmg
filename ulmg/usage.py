@@ -42,8 +42,8 @@ CONVERTED_STARTER_MIN_GS = 5
 STARTER_REST_GAMES = 3
 # A reliever cannot pitch three consecutive games of a series.
 RELIEVER_CONSECUTIVE_GAMES = 3
-# Nor the day before or after an outing of this many pitches in the same series.
-RELIEVER_HEAVY_PITCHES = 30
+# Nor the day before or after an outing of this many batters faced in the same series.
+RELIEVER_HEAVY_BATTERS = 8
 
 # Penalty lines: share over a cap.
 PLAYOFF_PENALTY_SHARE = Fraction(1, 10)
@@ -754,9 +754,9 @@ def reliever_rest_problem(player, game, series_appearances):
             )
     for adjacent in (n - 1, n + 1):
         outing = outings.get(adjacent)
-        if outing and outing.pitches >= RELIEVER_HEAVY_PITCHES:
+        if outing and outing.batters_faced >= RELIEVER_HEAVY_BATTERS:
             return (
-                f"{player.name} cannot pitch game {n}: he threw {outing.pitches} pitches "
+                f"{player.name} cannot pitch game {n}: he faced {outing.batters_faced} batters "
                 f"in game {adjacent} of this series."
             )
     return None

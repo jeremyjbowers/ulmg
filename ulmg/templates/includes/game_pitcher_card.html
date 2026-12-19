@@ -6,7 +6,7 @@
 <p class="hud-sub">{{ pitcher.role }} · throws {{ pitcher.throws }} · {{ pitcher.today }}</p>
 {% if pitcher.edge %}<p class="matchup-edge edge-{{ pitcher.edge.tone }}">{{ pitcher.edge.label }} {{ pitcher.edge.text }} OBP</p>{% endif %}
 <div class="hud-meter {{ pitcher.tone }}" role="meter" aria-label="Fatigue" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ pitcher.meter }}"><i style="width:{{ pitcher.meter }}%"></i></div>
-<p class="hud-note game-usage" style="margin-top:0"><b>{{ pitcher.batters }}</b> batters ({{ pitcher.pitches }} pitches) · tires near <b>{{ pitcher.ceiling }}</b> batters · IP left this outing: <b>{{ pitcher.ip_left }}</b></p>
+<p class="hud-note game-usage" style="margin-top:0"><b>{{ pitcher.batters }}</b> batters · tires near <b>{{ pitcher.ceiling }}</b> batters · IP left this outing: <b>{{ pitcher.ip_left }}</b></p>
 {% if pitcher.gassed %}<p class="hud-note game-gassed" style="margin-top:0"><b>Gassed</b>: past his line, every batter he faces hits him harder than the last.</p>{% endif %}
 {% if pitcher.odds %}
 <p class="hud-eyebrow" style="margin-top:14px">This plate appearance</p>

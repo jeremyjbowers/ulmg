@@ -136,9 +136,8 @@ class CardTest(GameHudTestCase):
         self.assertIn(starter.name, card)
         self.assertIn("Starter · throws right", card)
         self.assertEqual(fatigue["batters"], 1)
-        self.assertIn(
-            f"<b>1</b> batters ({fatigue['pitches']} pitches) · tires near <b>{round(fatigue['ceiling'])}</b> batters", card
-        )
+        self.assertIn(f"<b>1</b> batters · tires near <b>{round(fatigue['ceiling'])}</b> batters", card)
+        self.assertNotIn("pitches", card)
         self.assertIn("IP left this outing: <b>", card)
         self.assertNotIn("Gassed", card)
 

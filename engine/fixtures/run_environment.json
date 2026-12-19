@@ -1,14 +1,14 @@
 {
   "seed": 20261069,
   "games": 2000,
-  "runs_per_team": 4.4593,
-  "runs_sd": 2.9183,
-  "hits_per_team": 8.4983,
-  "home_runs_per_team": 1.1595,
-  "walks_per_team": 3.2135,
-  "strikeouts_per_team": 8.6485,
-  "team_six_plus": 0.3228,
-  "both_six_plus": 0.1125,
-  "both_six_and_ten_hits": 0.073,
-  "team_runs_shares": [0.0555, 0.0933, 0.1395, 0.1328, 0.1373, 0.119, 0.0968, 0.077, 0.053, 0.0365, 0.025, 0.0345]
+  "runs_per_team": 4.4763,
+  "runs_sd": 2.9557,
+  "hits_per_team": 8.4945,
+  "home_runs_per_team": 1.1592,
+  "walks_per_team": 3.2145,
+  "strikeouts_per_team": 8.689,
+  "team_six_plus": 0.3265,
+  "both_six_plus": 0.1195,
+  "both_six_and_ten_hits": 0.076,
+  "team_runs_shares": [0.0555, 0.0988, 0.1295, 0.1398, 0.1383, 0.1118, 0.0968, 0.0775, 0.054, 0.0358, 0.0238, 0.0388]
 }

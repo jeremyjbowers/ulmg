@@ -797,3 +797,42 @@ fn league_average_games_match_the_published_run_environment() {
         );
     }
 }
+
+/// A starter's line is his real batters per start, and those real outings already met good hitters.
+/// A lineup of good hitters gets him out by hitting him, not by tiring him faster: every batter costs one.
+#[test]
+fn good_hitters_do_not_shorten_a_starter_who_is_not_hit() {
+    let starter_batters = |good_hitters: usize| {
+        let mut manager = ComputerManager::from_seed(CALIBRATION_SEED);
+        let mut sim = Sim::from_seed(CALIBRATION_SEED);
+        let governance = Governance::new();
+        let (mut batters, mut effort) = (0u64, 0.0f64);
+        for game_index in 0..200 {
+            let mut fixture = league_fixture();
+            for batter in fixture.away.lineup.iter_mut().take(good_hitters) {
+                batter.wrc_plus = 125.0;
+            }
+            let mut game = Game::start(fixture, CALIBRATION_SEED + game_index).unwrap();
+            let starter = game.home.pitcher_slot.clone().unwrap();
+            while !game.is_final() {
+                step_plate_appearance(
+                    &mut game,
+                    &mut sim,
+                    &mut manager,
+                    &governance,
+                    None,
+                    &Running::default(),
+                )
+                .unwrap();
+            }
+            let state = &game.home.fatigue[&starter];
+            batters += u64::from(state.batters);
+            effort += state.effort;
+        }
+        (batters, effort)
+    };
+    let (league, _) = starter_batters(0);
+    let (good, good_effort) = starter_batters(6);
+    assert_eq!(good_effort, good as f64, "every batter costs one");
+    assert_eq!(good, league, "the same draws face the same number of batters");
+}
