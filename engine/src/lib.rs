@@ -17,7 +17,7 @@ pub mod service;
 pub mod sim;
 
 pub use fatigue::{
-    base_ceiling, draw_window, effort_per_batter, tired_odds_factor, tired_pitcher_rates,
+    base_ceiling, draw_window, tired_odds_factor, tired_pitcher_rates, EFFORT_PER_BATTER,
 };
 pub use game::{Game, GameError};
 pub use governance::Governance;

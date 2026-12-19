@@ -118,7 +118,7 @@ fn a_pitcher_left_in_past_the_fatigue_line_keeps_pitching() {
 }
 
 #[test]
-fn the_state_machine_spends_effort_per_batter_faced() {
+fn the_state_machine_spends_one_effort_per_batter_faced() {
     let mut ordinary = game(false);
     let pitcher = ordinary.home.pitcher_slot.clone().unwrap();
     ordinary
@@ -132,6 +132,7 @@ fn the_state_machine_spends_effort_per_batter_faced() {
     assert_eq!(ordinary.home.fatigue[&pitcher].batters, 1);
     assert_eq!(ordinary.home.fatigue[&pitcher].pitches, 4);
 
+    // His line comes from real outings, which already held good hitters and close games.
     let mut high = game(false);
     high.inning = 9;
     high.outs = 2;
@@ -141,29 +142,25 @@ fn the_state_machine_spends_effort_per_batter_faced() {
         third: Some("r3".into()),
     };
     high.away.lineup[0].wrc_plus = 120.0;
-    let leverage = high.leverage();
-    assert!((leverage - 3.03485).abs() < 1e-6, "leverage {leverage}");
     let pitcher = high.home.pitcher_slot.clone().unwrap();
     high.apply_plate_appearance(baseball_engine::harness::pitches_only(2))
         .unwrap();
     let spent = high.home.fatigue[&pitcher].effort;
     assert!(
-        (spent - 1.4).abs() < 1e-9,
-        "leverage 2+ and a good hitter should cost 1.40, spent {spent}"
+        (spent - 1.0).abs() < 1e-9,
+        "a good hitter with the bases loaded in a tie in the ninth still costs 1, spent {spent}"
     );
 
     let mut low = game(false);
     low.score.away = 8;
     low.away.lineup[0].wrc_plus = 70.0;
-    let leverage = low.leverage();
-    assert!(leverage <= 0.7, "leverage {leverage}");
     let pitcher = low.home.pitcher_slot.clone().unwrap();
     low.apply_plate_appearance(baseball_engine::harness::pitches_only(10))
         .unwrap();
     let spent = low.home.fatigue[&pitcher].effort;
     assert!(
-        (spent - 0.9).abs() < 1e-9,
-        "low leverage against a weak hitter should cost 0.90, spent {spent}"
+        (spent - 1.0).abs() < 1e-9,
+        "a weak hitter in a blowout still costs 1, spent {spent}"
     );
 }
 

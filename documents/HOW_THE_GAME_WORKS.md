@@ -99,7 +99,7 @@ The outcome is drawn first. The engine then builds a legal pitch sequence that e
 
 Those pitches are what the log prints and what the usage ledger stores as the pitch count. Fatigue does not read them: it counts batters. They are a telling of a result that has already been decided. The count does not cause the out or the hit.
 
-Past his fatigue line, the plate appearance uses the stay-in rates below. Before the line, fatigue does not change the draw. The hitter's wRC+ prices how hard each batter was. Weather is accepted and ignored. The postseason flag only changes whether extra innings place a runner on second.
+Past his fatigue line, the plate appearance uses the stay-in rates below. Before the line, fatigue does not change the draw. Weather is accepted and ignored. The postseason flag only changes whether extra innings place a runner on second.
 
 ## The game on the field
 
@@ -119,17 +119,7 @@ When a pitcher enters, the engine draws the line he can pitch to, in batters fac
 
 Age sets the window around that line. Through age 30 the window is 8 percent either way, never less than one batter. From 38 on it runs from 14 percent under the line to 4 percent over it. Ages 31 through 37 sit on a straight line between those two windows.
 
-Each batter then costs effort. An ordinary batter costs 1, so the line is in batters. Pitches do not matter: a nine-pitch walk costs what a first-pitch groundout does. The cost depends on a leverage number the engine computes from the inning, the score, the outs, and how many runners are on:
-
-| Situation | Effort per batter |
-| --- | --- |
-| Leverage under 0.7, hitter under 85 wRC+ | 0.90 |
-| Ordinary | 1.00 |
-| Leverage 1.5 or more | 1.15 |
-| Leverage 2.0 or more | 1.30 |
-| Hitter 115 wRC+ or better, added on top of the row above | +0.10 |
-
-The weak-hitter discount replaces the other rows. It is the mop-up price.
+Each batter then costs one unit of effort, so the line is in batters. Pitches do not matter: a nine-pitch walk costs what a first-pitch groundout does. Neither the hitter nor the score changes the price. His line comes from his real outings, and those already held their share of good lineups and close games, so a surcharge for them would count them twice.
 
 When the effort spent reaches the line, the warning fires and he stays on the mound. Before the line there is no penalty: a starter's times through the order are already in his season line. Past it, his own card wears down one batter at a time. For the first batter past the line his odds of allowing a walk, a hit, or a home run are multiplied by 1.12 and his strikeout odds divided by 1.12. The second batter is 1.24, the fourth 1.48, and so on until 2, where it stays. Against a league-average hitter that is roughly a .354 wOBA for the first batter, .387 for the second, about .450 by the fourth, and about .580 at the cap. The hitter's card is untouched, so a good hitter gains more from a tired arm than a weak one. A new pitcher starts that count over. The computer brings in a reliever when one is available. A human can leave him in and pay for it.
 
@@ -233,7 +223,7 @@ The play-by-play under the forms is the log: the starters, each call, each compu
 | --- | --- |
 | The draw, the baserunning, the count | `engine/src/sim.rs` |
 | Innings, substitutions, the fatigue pull, the extra-inning runner | `engine/src/game.rs` |
-| The fatigue line and the effort table | `engine/src/fatigue.rs` |
+| The fatigue line and the effort per batter | `engine/src/fatigue.rs` |
 | The engine's flat bunt | `engine/src/manager.rs` |
 | The stateless HTTP routes | `engine/src/service.rs`, `engine/src/http.rs` |
 | Django's client for those routes | `ulmg/engine_client.py` |
