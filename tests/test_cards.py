@@ -616,26 +616,26 @@ class CatcherDefenseTestCase(SimpleTestCase):
     def test_eligible_positions_follow_where_he_plays(self):
         self.assertEqual(cards.eligible_positions("C", {"C": 4.0}), ["C"])
         self.assertEqual(cards.eligible_positions("C", {"C": 4.0, "LF": -1.0, "1B": 2.0}), ["C", "1B", "LF"])
-        self.assertEqual(cards.eligible_positions("CF", {"CF": 3.0, "SS": -8.0}), ["1B", "LF", "CF", "RF"])
+        self.assertEqual(cards.eligible_positions("CF", {"CF": 3.0, "SS": -8.0}), ["1B", "SS", "LF", "CF", "RF"])
         self.assertEqual(
             cards.eligible_positions("SS", {"SS": -12.0}),
             ["1B", "2B", "3B", "SS", "LF", "CF", "RF"],
         )
         self.assertEqual(cards.eligible_positions("SS", {"SS": -12.0, "C": 1.0})[0], "C")
 
-    def test_an_outfielder_lists_infield_spots_better_than_minus_one(self):
+    def test_an_outfielder_lists_infield_spots_that_have_a_rating(self):
         defense = {"CF": 3.0, "1B": 8.0, "2B": -0.9, "3B": -1.0, "SS": -1.1}
         self.assertEqual(
             cards.eligible_positions("CF", defense),
-            ["1B", "2B", "LF", "CF", "RF"],
+            ["1B", "2B", "3B", "SS", "LF", "CF", "RF"],
         )
         self.assertEqual(
             cards.shown_defense(defense, "CF"),
-            [("1B", 8.0), ("2B", -0.9), ("CF", 3.0)],
+            [("1B", 8.0), ("2B", -0.9), ("3B", -1.0), ("SS", -1.1), ("CF", 3.0)],
         )
         self.assertEqual(
             cards.eligible_positions("LF", {"LF": 1.0, "3B": 4.0, "SS": 0.0, "2B": -4.0}),
-            ["1B", "3B", "SS", "LF", "CF", "RF"],
+            ["1B", "2B", "3B", "SS", "LF", "CF", "RF"],
         )
 
 
@@ -702,7 +702,7 @@ class OutfielderInfieldTestCase(SimpleTestCase):
         eligible = cards.eligible_positions("RF", ratings)
         self.assertIn("2B", eligible)
         self.assertIn("3B", eligible)
-        self.assertNotIn("SS", eligible)
+        self.assertIn("SS", eligible)
 
     def test_an_outfielder_who_played_short_cascades_from_short(self):
         # Tatis: most of the season in right, and a real shortstop sample.
@@ -1582,7 +1582,6 @@ class WindowPlayedRatingTestCase(TestCase):
         self.assertEqual(self.rafaela_card.primary_position, "CF")
         self.assertIsNone(cards.defense_ratings(fielding)["2B"])
         self.assertEqual(self.rafaela_card.defense["2B"], expected_2b)
-        self.assertGreater(self.rafaela_card.defense["2B"], cards.OUTFIELDER_INFIELD_CUTOFF)
         self.assertIsNotNone(self.rafaela_card.sim_defense_rating("2B"))
         self.assertIsNone(cards.cannot_play(self.rafaela, "2B", self.rafaela_card.defense, "CF", 2027))
         self.assertIn("2B", [position for position, _runs in self.rafaela_card.defense_display()])
@@ -1622,9 +1621,9 @@ class WindowPlayedRatingTestCase(TestCase):
             cards.cannot_play(self.center, "2B", self.center_card.defense, "CF", 2027),
         )
 
-    def test_a_window_infield_rating_that_is_not_better_than_minus_one_does_not_qualify(self):
-        # The window stores the card-season score. Listing still needs that
-        # score to be better than OUTFIELDER_INFIELD_CUTOFF.
+    def test_a_window_infield_rating_of_minus_one_still_qualifies(self):
+        # The window stores the card-season score. A qualified outfielder
+        # uses the same rating rules as other players, including a -1.
         poor = models.Player.objects.create(name="Poor Second", position="OF", throws="R")
         fielding = {"CF": {"inn": 1300.0, "frp": -20}}
         models.PlayerStatSeason.objects.create(
@@ -1638,14 +1637,21 @@ class WindowPlayedRatingTestCase(TestCase):
         call_command("generate_cards", "--season", "2026", stdout=StringIO())
         card = models.Card.objects.get(player=poor, season=2026)
         self.assertIsNotNone(card.defense["2B"])
-        self.assertLessEqual(card.defense["2B"], cards.OUTFIELDER_INFIELD_CUTOFF)
-        self.assertIn("cannot play 2B", cards.cannot_play(poor, "2B", card.defense, "CF", 2027))
-        self.assertIsNone(card.sim_defense_rating("2B"))
+        self.assertLessEqual(card.defense["2B"], -1)
+        self.assertIsNone(cards.cannot_play(poor, "2B", card.defense, "CF", 2027))
+        self.assertIsNotNone(card.sim_defense_rating("2B"))
+        shown = decision_cards.hitter_card(poor, {"pa": 500}, card)
+        self.assertIn("2B", shown["positions"])
+        self.assertIn("2B", shown["emergency_positions"])
         self.assertEqual(
             cards.eligible_positions("CF", {"CF": 3.0, "SS": -8.0}),
-            ["1B", "LF", "CF", "RF"],
+            ["1B", "SS", "LF", "CF", "RF"],
         )
         self.assertEqual(
             cards.eligible_positions("CF", {"CF": 3.0, "2B": -1.0}, played={"CF", "2B"}),
+            ["2B", "LF", "CF", "RF"],
+        )
+        self.assertEqual(
+            cards.eligible_positions("CF", {"CF": 3.0, "2B": 4.0}, played={"CF"}),
             ["LF", "CF", "RF"],
         )

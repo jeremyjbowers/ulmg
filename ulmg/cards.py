@@ -117,10 +117,6 @@ OUTFIELD_POSITIONS = ("LF", "CF", "RF")
 # corner is what he is offered. Qualifying at a corner does not grant the other.
 CORNER_OUTFIELD = ("LF", "RF")
 
-# An outfielder is listed at 2B, 3B, or SS when his rating there is better than this.
-# First base stays listed either way. A rating of -1.0 is not better than -1.
-OUTFIELDER_INFIELD_CUTOFF = -1
-
 # Range at these positions can anchor the spectrum. Scooping and catching cannot:
 # a 1B or C rating qualifies him only at that position unless he also played one of these.
 # An outfield anchor fills the outfield and first base. It fills 2B, 3B, and SS
@@ -1020,7 +1016,7 @@ def eligible_positions(primary, defense, throws=None, played=None):
     """
     Defensive positions a manager may slot him at. DH is always added by the lineup.
     An outfielder is always listed at first base and the outfield, and at 2B, 3B, or SS
-    when his rating there is better than OUTFIELDER_INFIELD_CUTOFF.
+    when he has a rating there.
     A primary first baseman or catcher is listed only where he has a rating, so scooping
     and catching do not qualify him elsewhere. A left-handed thrower is never listed at
     2B, 3B, SS, or C.
@@ -1043,7 +1039,7 @@ def eligible_positions(primary, defense, throws=None, played=None):
             if position == CATCHER:
                 continue
             runs = slotted_runs(defense, primary, position)
-            if runs is not None and runs > OUTFIELDER_INFIELD_CUTOFF:
+            if runs is not None:
                 listed.append(position)
     elif primary in INFIELD_POSITIONS:
         listed = ["1B", "2B", "3B", "SS", "LF", "CF", "RF"]
