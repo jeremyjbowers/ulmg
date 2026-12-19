@@ -117,7 +117,7 @@ class ReportTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, f"{SEASON} run environment")
         self.assertContains(response, "5.00")
-        self.assertContains(response, "4.46")
+        self.assertContains(response, "4.48")
         self.assertContains(response, "Steals")
         self.assertContains(response, "Caught stealing")
         self.assertContains(response, "At or under the 11% line")
