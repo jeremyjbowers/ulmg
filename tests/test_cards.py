@@ -1309,7 +1309,7 @@ def _card_for(player, fielding_stats):
         player=player,
         season=2025,
         primary_position=cards.primary_position(fielding),
-        defense=cards.defense_ratings(fielding),
+        defense=cards.defense_ratings(fielding, cards.played_positions(player, 2025)),
         plate_appearances=500,
         hitter_rates=_SHOWN_HITTER_RATES,
     )
@@ -1526,3 +1526,126 @@ class PlayedPositionQualificationTestCase(TestCase):
         self.assertIn("RF ", roster_def)
         self.assertNotIn("2B", roster_def)
         self.assertNotIn("1B", roster_def)
+
+
+@override_settings(CURRENT_SEASON=2027, CURRENT_SEASON_TYPE="offseason")
+class WindowPlayedRatingTestCase(TestCase):
+    """Innings in the three-year window qualify him, and the card stores the card-season score."""
+
+    def setUp(self):
+        self.hit_stats = processed(FG_HITTER_ROW)
+
+        # Rafaela: center field only in the 2026 card season, second base in 2024 and 2025.
+        self.rafaela = models.Player.objects.create(name="Ceddanne Rafaela", position="OF", throws="R")
+        self.rafaela_fielding = {"CF": {"inn": 1174.1, "frp": 16}}
+        models.PlayerStatSeason.objects.create(
+            player=self.rafaela,
+            season=2026,
+            classification="1-mlb",
+            fielding_stats=self.rafaela_fielding,
+            hit_stats=self.hit_stats,
+        )
+        _fielding_row(self.rafaela, 2025, {"2B": {"inn": 80.0, "frp": 2}, "CF": {"inn": 900.0, "frp": 10}})
+        _fielding_row(self.rafaela, 2024, {"2B": {"inn": 40.0, "frp": 1}})
+
+        # A third baseman who played right field in 2024 and third in the card season.
+        self.third = models.Player.objects.create(name="Third Grass", position="3B", throws="R")
+        self.third_fielding = {"3B": {"inn": 1100.0, "frp": 8}}
+        models.PlayerStatSeason.objects.create(
+            player=self.third,
+            season=2026,
+            classification="1-mlb",
+            fielding_stats=self.third_fielding,
+            hit_stats=self.hit_stats,
+        )
+        _fielding_row(self.third, 2024, {"RF": {"inn": 220.0, "frp": 3}})
+
+        # Center field only, and no second-base innings in 2024, 2025, or 2026.
+        self.center = models.Player.objects.create(name="Pure Center Window", position="CF", throws="R")
+        models.PlayerStatSeason.objects.create(
+            player=self.center,
+            season=2026,
+            classification="1-mlb",
+            fielding_stats={"CF": {"inn": 1174.1, "frp": 16}},
+            hit_stats=self.hit_stats,
+        )
+
+        call_command("generate_cards", "--season", "2026", stdout=StringIO())
+        self.rafaela_card = models.Card.objects.get(player=self.rafaela, season=2026)
+        self.third_card = models.Card.objects.get(player=self.third, season=2026)
+        self.center_card = models.Card.objects.get(player=self.center, season=2026)
+
+    def test_an_outfielder_with_earlier_second_base_innings_qualifies_at_second(self):
+        fielding = cards.fielding_from_stats(self.rafaela_fielding)
+        center = 16 * 1300 / (1174.1 + 600)
+        expected_2b = round(center + cards.SPECTRUM_GAINS["2B"] - cards.SPECTRUM_GAINS["CF"], 1)
+        self.assertEqual(self.rafaela_card.primary_position, "CF")
+        self.assertIsNone(cards.defense_ratings(fielding)["2B"])
+        self.assertEqual(self.rafaela_card.defense["2B"], expected_2b)
+        self.assertGreater(self.rafaela_card.defense["2B"], cards.OUTFIELDER_INFIELD_CUTOFF)
+        self.assertIsNotNone(self.rafaela_card.sim_defense_rating("2B"))
+        self.assertIsNone(cards.cannot_play(self.rafaela, "2B", self.rafaela_card.defense, "CF", 2027))
+        self.assertIn("2B", [position for position, _runs in self.rafaela_card.defense_display()])
+        self.assertIn(
+            "has not played 3B in the last 3 years",
+            cards.cannot_play(self.rafaela, "3B", self.rafaela_card.defense, "CF", 2027),
+        )
+        self.assertIn(
+            "has not played SS in the last 3 years",
+            cards.cannot_play(self.rafaela, "SS", self.rafaela_card.defense, "CF", 2027),
+        )
+
+    def test_a_third_baseman_with_earlier_right_field_innings_qualifies_at_right(self):
+        self.assertEqual(self.third_card.primary_position, "3B")
+        self.assertIsNotNone(self.third_card.defense["RF"])
+        self.assertEqual(
+            self.third_card.sim_defense_rating("RF"),
+            {
+                "rating": cards.sim_defense(
+                    round(self.third_card.defense["RF"] - cards.INF_TO_OF_PENALTY, 1) + 0.0
+                ),
+                "measured_at": "RF",
+            },
+        )
+        self.assertIsNone(cards.cannot_play(self.third, "RF", self.third_card.defense, "3B", 2027))
+        self.assertIn("RF", [position for position, _runs in self.third_card.defense_display()])
+        self.assertIn(
+            "has not played LF in the last 3 years",
+            cards.cannot_play(self.third, "LF", self.third_card.defense, "3B", 2027),
+        )
+
+    def test_an_outfielder_who_did_not_play_second_in_the_window_does_not_qualify(self):
+        self.assertIsNone(self.center_card.defense.get("2B"))
+        self.assertIsNone(self.center_card.sim_defense_rating("2B"))
+        self.assertIn(
+            "has not played 2B in the last 3 years",
+            cards.cannot_play(self.center, "2B", self.center_card.defense, "CF", 2027),
+        )
+
+    def test_a_window_infield_rating_that_is_not_better_than_minus_one_does_not_qualify(self):
+        # The window stores the card-season score. Listing still needs that
+        # score to be better than OUTFIELDER_INFIELD_CUTOFF.
+        poor = models.Player.objects.create(name="Poor Second", position="OF", throws="R")
+        fielding = {"CF": {"inn": 1300.0, "frp": -20}}
+        models.PlayerStatSeason.objects.create(
+            player=poor,
+            season=2026,
+            classification="1-mlb",
+            fielding_stats=fielding,
+            hit_stats=self.hit_stats,
+        )
+        _fielding_row(poor, 2024, {"2B": {"inn": 50.0, "frp": -4}})
+        call_command("generate_cards", "--season", "2026", stdout=StringIO())
+        card = models.Card.objects.get(player=poor, season=2026)
+        self.assertIsNotNone(card.defense["2B"])
+        self.assertLessEqual(card.defense["2B"], cards.OUTFIELDER_INFIELD_CUTOFF)
+        self.assertIn("cannot play 2B", cards.cannot_play(poor, "2B", card.defense, "CF", 2027))
+        self.assertIsNone(card.sim_defense_rating("2B"))
+        self.assertEqual(
+            cards.eligible_positions("CF", {"CF": 3.0, "SS": -8.0}),
+            ["1B", "LF", "CF", "RF"],
+        )
+        self.assertEqual(
+            cards.eligible_positions("CF", {"CF": 3.0, "2B": -1.0}, played={"CF", "2B"}),
+            ["LF", "CF", "RF"],
+        )
