@@ -25,6 +25,15 @@ MARGINAL_STEAL_SUCCESS = 0.5
 # The same chance as PICKOFF_ON_STEAL in the engine. The question quotes it. The draw stays in the engine.
 PICKOFF_ON_STEAL = 0.04
 
+# How the fielding club plays the runner on first, and what each does to a runner who goes from there.
+# The same numbers as HOLD_TIGHT_CAUGHT_ODDS, PLAY_BEHIND_CAUGHT_ODDS, HOLD_TIGHT_PICKOFF and
+# PLAY_BEHIND_PICKOFF in the engine. The question quotes them. The draw stays in the engine.
+HOLD = "hold"
+HOLD_TIGHT = "tight"
+PLAY_BEHIND = "behind"
+HOLD_CAUGHT_ODDS = {HOLD_TIGHT: 1.35, PLAY_BEHIND: 0.7}
+HOLD_PICKOFF = {HOLD_TIGHT: 0.06, PLAY_BEHIND: 0.02}
+
 # Steal success when the card has no rate. The same constant as STEAL_SUCCESS_RATE in the engine.
 STEAL_SUCCESS_RATE = 0.75
 
@@ -263,6 +272,20 @@ def adjusted_steal_success(rating, catcher_cs, attempt_rate):
     outs = min(1.0, max(0.0, outs))
     success = (1.0 - outs) * attempt_success_factor(attempt_rate)
     return min(1.0, max(0.0, success))
+
+
+def held_steal_success(success, hold):
+    """A steal of second's success under the fielding club's hold. Hold leaves it; the others scale the odds he is caught."""
+    factor = HOLD_CAUGHT_ODDS.get(hold)
+    if factor is None or success <= 0.0 or success >= 1.0:
+        return success
+    caught_odds = (1.0 - success) / success * factor
+    return 1.0 - caught_odds / (1.0 + caught_odds)
+
+
+def pickoff_on_steal(hold):
+    """Chance a runner going from first is picked off under the fielding club's hold."""
+    return HOLD_PICKOFF.get(hold, PICKOFF_ON_STEAL)
 
 
 def season_attempt_rate(hit_rows):

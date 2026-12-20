@@ -237,6 +237,16 @@
                 <input type="hidden" name="expected" value="{{ expected }}">
                 {% for button in controls.defense.buttons %}{% include "includes/game_button.html" %}{% endfor %}
             </form>
+            {% if controls.hold %}
+            <p class="hud-hold">{{ controls.hold.text }}</p>
+            {% if controls.hold.mine %}
+            <form method="post" action="/games/{{ game.id }}/hold/" class="hud-btns hud-hold-choices" aria-label="Hold the runner on first">
+                {% csrf_token %}
+                <input type="hidden" name="expected" value="{{ expected }}">
+                {% for choice in controls.hold.choices %}<button type="submit" name="hold" value="{{ choice.value }}" class="hud-btn small{% if choice.current %} live{% endif %}" aria-pressed="{% if choice.current %}true{% else %}false{% endif %}">{{ choice.label }}</button>{% endfor %}
+            </form>
+            {% endif %}
+            {% endif %}
             {% if controls.defense.why %}<p class="hud-why">{{ controls.defense.why }}</p>{% endif %}
         </div>
     </section>

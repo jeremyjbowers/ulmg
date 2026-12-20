@@ -959,6 +959,40 @@ class BullpenSaveTestCase(PlanTestCase):
         self.assertEqual(read["pinch_rate"], models.HalfPlan.AVERAGE)
         self.assertEqual(read["extra_base_rate"], models.HalfPlan.AVERAGE)
 
+    def test_the_hold_on_first_saves_and_an_opened_game_keeps_it(self):
+        plan = self.roster.file()
+        self.assertEqual(plan.hold_runner, models.HalfPlan.HOLD_AUTO)
+        plans.save_manager(plan, bullpen_logic=None, hold_runner=models.HalfPlan.HOLD_TIGHT)
+        plan.refresh_from_db()
+        self.assertEqual(plan.hold_runner, models.HalfPlan.HOLD_TIGHT)
+
+        game = game_on(self.atl, 1)
+        key = "home" if game.series.home_team_id == self.atl.id else "road"
+        self.assertEqual(side(game, self.atl)["hold_runner"], models.HalfPlan.HOLD_TIGHT)
+        opened = plans.open_game(game)
+        self.assertEqual(opened[key]["hold_runner"], models.HalfPlan.HOLD_TIGHT)
+
+        plans.save_manager(plan, bullpen_logic=None, hold_runner=models.HalfPlan.PLAY_BEHIND)
+        game.refresh_from_db()
+        self.assertEqual(side(game, self.atl)["hold_runner"], models.HalfPlan.HOLD_TIGHT)
+
+        sheet = dict(game.opening_sheet)
+        older = dict(sheet[key])
+        older.pop("hold_runner")
+        sheet[key] = older
+        game.opening_sheet = sheet
+        game.save(update_fields=["opening_sheet"])
+        self.assertEqual(side(game, self.atl)["hold_runner"], models.HalfPlan.HOLD_AUTO)
+        self.assertEqual(side(game, opponent_on(self.atl, 1))["hold_runner"], models.HalfPlan.HOLD_AUTO)
+
+    def test_an_unknown_hold_is_refused_and_nothing_is_saved(self):
+        plan = self.roster.file(hold_runner=models.HalfPlan.HOLD)
+        with self.assertRaises(plans.PlanError) as raised:
+            plans.save_manager(plan, bullpen_logic=None, hold_runner="sideways")
+        self.assertIn("The hold on first must be auto, hold, tight or behind.", str(raised.exception))
+        plan.refresh_from_db()
+        self.assertEqual(plan.hold_runner, models.HalfPlan.HOLD)
+
     def test_an_unknown_rate_is_refused_and_nothing_is_saved(self):
         plan = self.roster.file(steal_rate=models.HalfPlan.MORE)
         with self.assertRaises(plans.PlanError) as raised:

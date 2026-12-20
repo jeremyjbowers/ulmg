@@ -36,6 +36,16 @@ NO_CALL = "none"
 # Outcomes that are not at-bats. A caught stealing or a pickoff that ends a plate appearance has no batter.
 NOT_AT_BATS = {"walk", "hit_by_pitch", "intentional_walk", "bunt_sacrifice", "sacrifice_fly", "caught_stealing", "picked_off"}
 
+# The fielding manager's hold on the runner at first, for that runner's stay. The payload names the hold and the runner.
+HOLD_CALL = "hold_runner"
+HOLD_LABELS = {
+    computer_manager.HOLD: "Hold",
+    computer_manager.HOLD_TIGHT: "Hold tight",
+    computer_manager.PLAY_BEHIND: "Play behind",
+}
+HOLD_WHY = "Hold, hold tight or play behind."
+NO_RUNNER_TO_HOLD = "There is no runner on first to hold."
+
 # The batting manager's answer after a successful steal of second, when third is open.
 STEAL_THIRD = "steal_third"
 HOLD_RUNNER = "hold"
@@ -341,6 +351,7 @@ def apply_engine_event(state, event):
             steal_attempt_rate=inputs.get("steal_attempt_rate"),
             hold_second_steal=bool(inputs.get("hold_second_steal")),
             steal_targets=inputs.get("steal_targets"),
+            hold_runner=inputs.get("hold_runner"),
         )["state"]
     if event.kind == Event.PITCHING_CHANGE:
         return engine_client.bring_in_pitcher(state, payload["card"], event.seed)
@@ -2128,6 +2139,87 @@ def rolled_for_this_stay(events, runner_id, base):
     return False
 
 
+def holding_first(bases):
+    """True when the first baseman holds the runner: a runner on first and second open."""
+    return bool(bases.get("first")) and not bases.get("second")
+
+
+def live_hold(events, runner_id):
+    """
+    The hold the fielding manager chose for this runner during his stay on
+    first, or None. The stay began after the last plate appearance that did
+    not start with him there, as rolled_for_this_stay reads it.
+    """
+    for event in reversed(events):
+        payload = event.payload or {}
+        if event.kind == Event.CALL and payload.get("call") == HOLD_CALL:
+            if str(payload.get("runner")) == str(runner_id):
+                return payload.get("hold")
+        elif event.kind == Event.PLATE_APPEARANCE:
+            before = (payload.get("before") or {}).get("bases") or {}
+            if before.get("first") != str(runner_id):
+                return None
+    return None
+
+
+def current_hold(play):
+    """
+    How the fielding club plays the runner on first right now: the engine's
+    hold, the runner, and who chose it, "manager" for a choice made in the
+    game and "sheet" for the half plan's setting or the computer's read of
+    the runner. With nobody to hold, the hold is the plain one and there is
+    no runner.
+    """
+    bases = play.state["bases"]
+    if not holding_first(bases):
+        return {"hold": computer_manager.HOLD, "runner": None, "source": None}
+    runner = play.player(bases["first"])
+    chosen = live_hold(play.events, runner.id)
+    if chosen is not None:
+        return {"hold": chosen, "runner": runner, "source": "manager"}
+    setting = play.sheet_side(fielding_side(play.state)).get("hold_runner")
+    card = play.card(runner)
+    attempt_rate = getattr(card, "steal_attempt_rate", None) if card is not None else None
+    return {
+        "hold": computer_manager.hold_for_runner(setting, attempt_rate),
+        "runner": runner,
+        "source": "sheet",
+    }
+
+
+def set_hold(log, user, hold, expected, seeds=engine_client.new_seed):
+    """The fielding manager's hold on the runner at first, kept for the rest of that runner's stay there."""
+    with transaction.atomic():
+        play = _begin(log, expected, seeds)
+        _require_seat(play, user)
+        _require_in_progress(play)
+        if play.fold.pause is not None:
+            raise GameRefused(f"The game is paused. {play.fold.pause['reason']}")
+        fielding = fielding_side(play.state)
+        if not play.fold.holds(user, fielding):
+            raise GameRefused(f"The hold on first is {side_label(play.game, fielding)}'s call to make.")
+        if hold not in HOLD_LABELS:
+            raise GameRefused(HOLD_WHY)
+        if not holding_first(play.state["bases"]):
+            raise GameRefused(NO_RUNNER_TO_HOLD)
+        runner = play.player(play.state["bases"]["first"])
+        label = side_label(play.game, fielding)
+        text = {
+            computer_manager.HOLD: f"{label} holds the runner on.",
+            computer_manager.HOLD_TIGHT: f"{label} holds the runner tight.",
+            computer_manager.PLAY_BEHIND: f"{label} plays behind the runner.",
+        }[hold]
+        play.append(
+            Event.CALL,
+            side=fielding,
+            user=user,
+            payload={"call": HOLD_CALL, "hold": hold, "runner": str(runner.id)},
+            text=text,
+        )
+        settle(play)
+        play.save_state()
+
+
 def season_steal_attempt_rate(season):
     """
     Steal attempts per time reaching first in this season's 6-ulmg lines.
@@ -2456,6 +2548,8 @@ def plate_appearance_inputs(play, call, steal_targets=None):
         "catcher_cs": catcher_throwing(play),
         "steal_attempt_rate": play.season_attempt_rate(),
         "steal_targets": pending_steal_targets(play),
+        # How the fielding club plays the runner on first. The engine reads it only while second is open.
+        "hold_runner": current_hold(play)["hold"],
     }
     if steal_targets:
         inputs["steal_targets"] = list(steal_targets)
@@ -2605,6 +2699,7 @@ def play_plate_appearance(play, call, *, user=None, computer=False, steal_target
         steal_attempt_rate=inputs.get("steal_attempt_rate"),
         hold_second_steal=bool(inputs.get("hold_second_steal")),
         steal_targets=inputs.get("steal_targets"),
+        hold_runner=inputs.get("hold_runner"),
     )
     result = stepped["result"]
     completed = result["batter_completed"]

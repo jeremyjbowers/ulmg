@@ -1,4 +1,4 @@
-{# ABOUTME: The computer manager: bullpen usage, the four rates, and filling lineups and the depth chart. #}
+{# ABOUTME: The computer manager: bullpen usage, the four rates, the hold on first, and filling lineups and the depth chart. #}
 {# ABOUTME: Anyone can read it. The owner and the commissioner set the notches, and fill the lineup cards. #}
 {% extends "base.html" %}
 
@@ -52,6 +52,7 @@
         {% for rate in rates %}
         {% include "includes/tendency_field.html" with legend=rate.legend name=rate.name value=rate.value label=rate.label note=rate.note choices=rate.choices %}
         {% endfor %}
+        {% include "includes/tendency_field.html" with legend=hold.legend name=hold.name value=hold.value label=hold.label note=hold.note choices=hold.choices %}
         {% if can_edit %}
         <button type="submit" class="bg-gray-800 text-white rounded px-4 py-2 font-bold">Save computer manager</button>
         {% endif %}

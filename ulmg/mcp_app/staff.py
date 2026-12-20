@@ -182,14 +182,16 @@ def explain_bullpen(
 def explain_computer(
     owner, *, abbreviation=None, season=None, half=None, bullpen_logic=None, bullpen_rules=None,
     pinch_rate=None, defense_rate=None, steal_rate=None, extra_base_rate=None, form=None,
+    hold_runner=None,
 ):
-    """Why the Computer page shows this usage and these rates, and why a proposal would be refused."""
+    """Why the Computer page shows this usage, these rates and this hold, and why a proposal would be refused."""
     team, season, half, payload = _base(owner, abbreviation, season, half, "computer")
     payload["computer"] = manager_ops.get_computer(
         owner, abbreviation=team.abbreviation, season=season, half=half,
     )
     if all(value is None for value in (
         bullpen_logic, bullpen_rules, pinch_rate, defense_rate, steal_rate, extra_base_rate, form,
+        hold_runner,
     )):
         rules = payload["computer"]["bullpen_rules"]
         if payload["computer"]["bullpen_logic"] == models.HalfPlan.ADVANCED_PEN:
@@ -215,6 +217,7 @@ def explain_computer(
             defense_rate=defense_rate,
             steal_rate=steal_rate,
             extra_base_rate=extra_base_rate,
+            hold_runner=hold_runner,
         )
     )
     return payload

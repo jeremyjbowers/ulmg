@@ -879,6 +879,10 @@ def tendency_errors(name, value):
     return _choice_errors(value, models.HalfPlan.TENDENCY_CHOICES, labels[name])
 
 
+def hold_runner_errors(hold_runner):
+    return _choice_errors(hold_runner, models.HalfPlan.HOLD_RUNNER_CHOICES, "hold on first")
+
+
 def _assign_tendencies(plan, rates):
     """Write the notches that were sent. None keeps the plan's."""
     for name, _label in MANAGER_RATES:
@@ -1373,7 +1377,7 @@ def save_plan(
     plan, *, rotation, closer, sirp, mirp, bench, lineup_vs_lhp, lineup_vs_rhp,
     pinch_vs_rhp, pinch_vs_lhp, defensive_replacements,
     starter_hook=None, bullpen_logic=None, starter_hooks=None, bullpen_rules=None, reliever_hooks=None,
-    pinch_rate=None, defense_rate=None, steal_rate=None, extra_base_rate=None,
+    pinch_rate=None, defense_rate=None, steal_rate=None, extra_base_rate=None, hold_runner=None,
 ):
     """
     Save a half plan's rotation, bullpen, bench, pinch-hitter lists,
@@ -1412,6 +1416,7 @@ def save_plan(
         + tendency_errors("defense_rate", defense_rate)
         + tendency_errors("steal_rate", steal_rate)
         + tendency_errors("extra_base_rate", extra_base_rate)
+        + hold_runner_errors(hold_runner)
     )
     if errors:
         raise PlanError(errors)
@@ -1459,6 +1464,8 @@ def save_plan(
             "steal_rate": steal_rate,
             "extra_base_rate": extra_base_rate,
         })
+        if hold_runner is not None:
+            plan.hold_runner = hold_runner
         plan.save()
         _clear_unopened_assignments(plan, sent_down)
         _release_blanks(plan)
@@ -1468,12 +1475,12 @@ def save_plan(
 
 def save_manager(
     plan, *, bullpen_logic, bullpen_rules=None,
-    pinch_rate=None, defense_rate=None, steal_rate=None, extra_base_rate=None,
+    pinch_rate=None, defense_rate=None, steal_rate=None, extra_base_rate=None, hold_runner=None,
 ):
     """
-    Save the computer manager's bullpen usage and its four rates. The
-    bullpen's roles, the lineups and the rotation stay as they are. A rate
-    of None keeps the plan's. A shortcut clears advanced rules.
+    Save the computer manager's bullpen usage, its four rates and its hold
+    on first. The bullpen's roles, the lineups and the rotation stay as they
+    are. A rate or hold of None keeps the plan's. A shortcut clears advanced rules.
     """
     if not is_open(plan.half):
         raise PlanError([closed_message(plan.half)])
@@ -1489,11 +1496,14 @@ def save_manager(
     )
     for name, _label in MANAGER_RATES:
         errors += tendency_errors(name, rates[name])
+    errors += hold_runner_errors(hold_runner)
     if errors:
         raise PlanError(errors)
     with transaction.atomic():
         _assign_bullpen_logic(plan, bullpen_logic, bullpen_rules)
         _assign_tendencies(plan, rates)
+        if hold_runner is not None:
+            plan.hold_runner = hold_runner
         plan.save()
     return []
 
@@ -2032,6 +2042,7 @@ class PlanBook:
             "defense_rate": plan.defense_rate if plan else models.HalfPlan.AVERAGE,
             "steal_rate": plan.steal_rate if plan else models.HalfPlan.AVERAGE,
             "extra_base_rate": plan.extra_base_rate if plan else models.HalfPlan.AVERAGE,
+            "hold_runner": plan.hold_runner if plan else models.HalfPlan.HOLD_AUTO,
         }
 
     def opened_side(self, sheet, opponent_sheet, team):
@@ -2067,6 +2078,7 @@ class PlanBook:
             "defense_rate": sheet.get("defense_rate", models.HalfPlan.AVERAGE),
             "steal_rate": sheet.get("steal_rate", models.HalfPlan.AVERAGE),
             "extra_base_rate": sheet.get("extra_base_rate", models.HalfPlan.AVERAGE),
+            "hold_runner": sheet.get("hold_runner", models.HalfPlan.HOLD_AUTO),
         }
 
     def sheet(self, game):
@@ -2115,6 +2127,7 @@ def _frozen_side(side):
         "defense_rate": side.get("defense_rate", models.HalfPlan.AVERAGE),
         "steal_rate": side.get("steal_rate", models.HalfPlan.AVERAGE),
         "extra_base_rate": side.get("extra_base_rate", models.HalfPlan.AVERAGE),
+        "hold_runner": side.get("hold_runner", models.HalfPlan.HOLD_AUTO),
     }
 
 

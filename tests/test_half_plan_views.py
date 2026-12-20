@@ -444,6 +444,7 @@ class EditPlanTestCase(PlanViewsTestCase):
         self.assertIn('name="pinch_rate"', computer)
         self.assertIn('name="defense_rate"', computer)
         self.assertIn('name="extra_base_rate"', computer)
+        self.assertIn('name="hold_runner"', computer)
         self.assertIn('value="traditional"', computer)
         self.assertIn('value="average"', computer)
         self.assertRegex(computer, r'data-bullpen-choice="traditional"[^>]*\bis-selected\b')
@@ -579,6 +580,23 @@ class EditPlanTestCase(PlanViewsTestCase):
         self.assertEqual(other.status_code, 403)
         plan.refresh_from_db()
         self.assertEqual(plan.steal_rate, models.HalfPlan.MUCH_LESS)
+
+    def test_the_owner_sets_the_hold_on_first(self):
+        client = self.as_user(self.owner)
+        self.roster.file()
+        posted = {"bullpen_logic": "traditional", "hold_runner": "tight"}
+        response = client.post(COMPUTER_URL, posted, follow=True)
+        self.assertRedirects(response, COMPUTER_URL)
+        self.assertEqual(self.saved_plan().hold_runner, models.HalfPlan.HOLD_TIGHT)
+        saved = client.get(COMPUTER_URL).content.decode()
+        self.assertRegex(saved, r'name="hold_runner" value="tight"')
+        self.assertIn("Holding runners on first", saved)
+        self.assertIn("Slide step and throws over", saved)
+
+        refused = client.post(COMPUTER_URL, dict(posted, hold_runner="sideways"))
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("The hold on first must be auto, hold, tight or behind.", refused.content.decode())
+        self.assertEqual(self.saved_plan().hold_runner, models.HalfPlan.HOLD_TIGHT)
 
     def test_another_owner_can_read_the_bullpen_but_not_set_it(self):
         self.roster.file()

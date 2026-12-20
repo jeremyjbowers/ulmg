@@ -559,6 +559,7 @@ def _manager_from_plan(plan):
         "defense_rate": plan.defense_rate or models.HalfPlan.AVERAGE,
         "steal_rate": plan.steal_rate or models.HalfPlan.AVERAGE,
         "extra_base_rate": plan.extra_base_rate or models.HalfPlan.AVERAGE,
+        "hold_runner": plan.hold_runner or models.HalfPlan.HOLD_AUTO,
     }
 
 
@@ -571,6 +572,26 @@ def _manager_from_post(post):
         "defense_rate": post.get("defense_rate"),
         "steal_rate": post.get("steal_rate"),
         "extra_base_rate": post.get("extra_base_rate"),
+        "hold_runner": post.get("hold_runner"),
+    }
+
+
+def _hold_fields(selected):
+    """The hold on first as the tendency include reads it: the choices, the selected one and its sentence."""
+    selected = selected or models.HalfPlan.HOLD_AUTO
+    return {
+        "value": selected,
+        "label": dict(models.HalfPlan.HOLD_RUNNER_CHOICES).get(selected, selected),
+        "note": computer_manager.describe_hold(selected),
+        "choices": [
+            {
+                "value": value,
+                "label": label,
+                "note": computer_manager.describe_hold(value),
+                "checked": value == selected,
+            }
+            for value, label in models.HalfPlan.HOLD_RUNNER_CHOICES
+        ],
     }
 
 
@@ -1071,6 +1092,7 @@ def team_plan_computer(request, abbreviation, half, season=None):
                         defense_rate=state["defense_rate"],
                         steal_rate=state["steal_rate"],
                         extra_base_rate=state["extra_base_rate"],
+                        hold_runner=state["hold_runner"],
                     )
                 except plans.PlanError as error:
                     errors = error.errors
@@ -1123,6 +1145,7 @@ def team_plan_computer(request, abbreviation, half, season=None):
                     ("extra_base_rate", "Taking extra bases"),
                 )
             ],
+            "hold": {"name": "hold_runner", "legend": "Holding runners on first", **_hold_fields(state.get("hold_runner"))},
         }
     )
     return render(request, "team_computer.html", context, status=400 if errors else 200)
