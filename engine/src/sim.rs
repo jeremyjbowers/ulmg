@@ -10,10 +10,11 @@ use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 
+use crate::fatigue::scale_odds;
 use crate::model::{
     Base, BaseOutRunChange, BaserunningEvent, Bases, BattedBallRates, CallNote, ChargedError,
-    Count, Dice, Fielder, Fielding, HitterRates, PaInput, PaResult, Park, Pitch, PitchKind,
-    PitcherRates, PlateOutcome, PlayerId, Position, Running, StealTarget,
+    Count, Dice, Fielder, Fielding, HitterRates, HoldRunner, PaInput, PaResult, Park, Pitch,
+    PitchKind, PitcherRates, PlateOutcome, PlayerId, Position, Running, StealTarget,
 };
 
 /// League line used as the odds-ratio baseline, per plate appearance.
@@ -65,6 +66,21 @@ pub const MARGINAL_STEAL_SUCCESS: f64 = 0.5;
 /// Chance a runner who is going is picked off, before the steal itself is decided.
 /// A runner who is not going is not picked off. A steal is still usually the steal, not this.
 pub const PICKOFF_ON_STEAL: f64 = 0.04;
+/// A tight hold multiplies the odds a runner from first is caught by this. A 79% runner falls to about 74%.
+pub const HOLD_TIGHT_CAUGHT_ODDS: f64 = 1.35;
+/// Playing behind the runner multiplies those odds by this. A 79% runner rises to about 84%.
+pub const PLAY_BEHIND_CAUGHT_ODDS: f64 = 0.7;
+/// Chance a runner who goes from first is picked off under a tight hold, and with the first baseman behind him.
+pub const HOLD_TIGHT_PICKOFF: f64 = 0.06;
+pub const PLAY_BEHIND_PICKOFF: f64 = 0.02;
+/// The slide step's cost: under a tight hold the pitcher's walk, hit and home-run odds are multiplied
+/// by this and his strikeout odds divided by it, the way a tired pitcher's are. Sized so that, against a
+/// runner rated at the league success rate who goes at the league attempt rate, a tight hold gives back
+/// in batters about what it takes away in steals (tests/hold_runner.rs).
+pub const HOLD_TIGHT_PITCHER_ODDS: f64 = 1.0125;
+/// The first baseman playing behind the runner takes hits away: the pitcher's odds of a hit that is
+/// not a home run are multiplied by this. Sized the same way as `HOLD_TIGHT_PITCHER_ODDS`.
+pub const PLAY_BEHIND_HIT_ODDS: f64 = 0.981;
 /// Stolen bases of home and caught stealings: 864 safe and 2,364 caught.
 /// Drawn after the pickoff. Not the card rate, and not the ordinary steal prior.
 pub const HOME_STEAL_SUCCESS_RATE: f64 = 864.0 / 3228.0;
@@ -540,6 +556,59 @@ pub fn adjusted_steal_success(
     ((1.0 - outs) * attempt_success_factor(attempt_rate)).clamp(0.0, 1.0)
 }
 
+/// The hold a steal toward `target` runs into: the fielding club's for the runner from first
+/// while second was open when the play began, and Hold for any other base.
+fn hold_on(input: &PaInput, target: StealTarget) -> HoldRunner {
+    if target == StealTarget::Second && holding_first(&input.situation.bases) {
+        input.running.hold_runner
+    } else {
+        HoldRunner::Hold
+    }
+}
+
+/// True when the first baseman is holding: a runner on first and second open.
+pub fn holding_first(bases: &Bases) -> bool {
+    bases.first.is_some() && bases.second.is_none()
+}
+
+/// A steal of second's success under the fielding club's hold. Hold leaves it. The others
+/// scale the odds the runner is caught, so a sure thing or a sure out stays that way.
+pub fn held_steal_success(success: f64, hold: HoldRunner) -> f64 {
+    let caught_odds = match hold {
+        HoldRunner::Hold => return success,
+        HoldRunner::Tight => HOLD_TIGHT_CAUGHT_ODDS,
+        HoldRunner::Behind => PLAY_BEHIND_CAUGHT_ODDS,
+    };
+    1.0 - scale_odds(1.0 - success, caught_odds)
+}
+
+/// Chance a runner going from first is picked off under the fielding club's hold.
+pub fn pickoff_on_steal(hold: HoldRunner) -> f64 {
+    match hold {
+        HoldRunner::Hold => PICKOFF_ON_STEAL,
+        HoldRunner::Tight => HOLD_TIGHT_PICKOFF,
+        HoldRunner::Behind => PLAY_BEHIND_PICKOFF,
+    }
+}
+
+/// The pitcher's card for a batter while the first baseman holds the runner. Hold leaves it.
+pub fn held_pitcher_rates(rates: &PitcherRates, hold: HoldRunner) -> PitcherRates {
+    match hold {
+        HoldRunner::Hold => rates.clone(),
+        HoldRunner::Tight => PitcherRates {
+            k: scale_odds(rates.k, 1.0 / HOLD_TIGHT_PITCHER_ODDS),
+            bb: scale_odds(rates.bb, HOLD_TIGHT_PITCHER_ODDS),
+            hbp: rates.hbp,
+            hr: scale_odds(rates.hr, HOLD_TIGHT_PITCHER_ODDS),
+            h: scale_odds(rates.h, HOLD_TIGHT_PITCHER_ODDS),
+        },
+        HoldRunner::Behind => PitcherRates {
+            h: scale_odds(rates.h, PLAY_BEHIND_HIT_ODDS),
+            ..rates.clone()
+        },
+    }
+}
+
 /// `EXTRA_BASE_RATE * runner Spd / league Spd`, clamped to `EXTRA_BASE_MIN..=EXTRA_BASE_MAX`.
 /// Without both speeds this is `EXTRA_BASE_RATE`.
 pub fn extra_base_chance(runner_spd: Option<f64>, league_spd: Option<f64>) -> f64 {
@@ -892,6 +961,19 @@ impl Sim {
             input.weather.as_deref(),
             input.situation.postseason,
         );
+        // While the first baseman holds the runner, the batter faces the pitcher the hold leaves.
+        let held;
+        let input = if holding_first(&input.situation.bases)
+            && input.running.hold_runner != HoldRunner::Hold
+        {
+            held = PaInput {
+                pitcher: held_pitcher_rates(&input.pitcher, input.running.hold_runner),
+                ..input.clone()
+            };
+            &held
+        } else {
+            input
+        };
 
         let bases = input.situation.bases.clone();
         let events = Vec::new();
@@ -911,7 +993,8 @@ impl Sim {
                     .and_then(|rating| rating.steal_success);
                 // A runner who is going can be picked off before he goes. One who is not going cannot.
                 // The try ends here. The batter is a later call, so these two rolls are the whole play.
-                let picked_off = self.rng.gen::<f64>() < PICKOFF_ON_STEAL;
+                let hold = hold_on(input, target);
+                let picked_off = self.rng.gen::<f64>() < pickoff_on_steal(hold);
                 if picked_off {
                     let (next, event) = apply_pickoff(&bases, target);
                     return self.runner_play(
@@ -925,10 +1008,13 @@ impl Sim {
                     );
                 }
                 let success = self.rng.gen::<f64>()
-                    < adjusted_steal_success(
-                        rating,
-                        input.running.catcher_cs,
-                        input.running.steal_attempt_rate,
+                    < held_steal_success(
+                        adjusted_steal_success(
+                            rating,
+                            input.running.catcher_cs,
+                            input.running.steal_attempt_rate,
+                        ),
+                        hold,
                     );
                 let (next, event) = apply_steal(&bases, target, success);
                 if !success {
@@ -1199,7 +1285,8 @@ impl Sim {
                 continue;
             };
             // Same two rolls as a single steal: pickoff, then success. A miss is the one out.
-            let picked_off = self.rng.gen::<f64>() < PICKOFF_ON_STEAL;
+            let hold = hold_on(input, target);
+            let picked_off = self.rng.gen::<f64>() < pickoff_on_steal(hold);
             if picked_off {
                 let (next, event) = apply_pickoff(&bases, target);
                 bases = next;
@@ -1216,10 +1303,13 @@ impl Sim {
                         .runners
                         .for_runner(&runner)
                         .and_then(|rating| rating.steal_success);
-                    adjusted_steal_success(
-                        rating,
-                        input.running.catcher_cs,
-                        input.running.steal_attempt_rate,
+                    held_steal_success(
+                        adjusted_steal_success(
+                            rating,
+                            input.running.catcher_cs,
+                            input.running.steal_attempt_rate,
+                        ),
+                        hold,
                     )
                 }
             };
@@ -1465,8 +1555,8 @@ impl CountBuilder {
 mod tests {
     use super::*;
     use crate::model::{
-        validate_steal_targets, BaseRunners, Half, Park, PrePaCalls, RunnerRating, Running,
-        Situation, StealTarget,
+        validate_steal_targets, BaseRunners, Half, HoldRunner, Park, PrePaCalls, RunnerRating,
+        Running, Situation, StealTarget,
     };
 
     #[test]
@@ -3489,5 +3579,136 @@ mod tests {
         let mut sim = Sim::from_seed(11);
         let dice = sim.resolve(&input).dice.unwrap();
         assert_eq!(dice.neutral_park, dice.probabilities);
+    }
+
+    #[test]
+    fn hold_is_the_default_and_leaves_the_running_game_where_it_was() {
+        assert_eq!(Running::default().hold_runner, HoldRunner::Hold);
+        let parsed: Running = serde_json::from_str("{}").unwrap();
+        assert_eq!(parsed.hold_runner, HoldRunner::Hold);
+        let tight: Running = serde_json::from_str(r#"{"hold_runner": "tight"}"#).unwrap();
+        assert_eq!(tight.hold_runner, HoldRunner::Tight);
+        let behind: Running = serde_json::from_str(r#"{"hold_runner": "behind"}"#).unwrap();
+        assert_eq!(behind.hold_runner, HoldRunner::Behind);
+
+        assert_eq!(held_steal_success(0.79, HoldRunner::Hold), 0.79);
+        assert_eq!(pickoff_on_steal(HoldRunner::Hold), PICKOFF_ON_STEAL);
+        let rates = average_pitcher();
+        assert_eq!(held_pitcher_rates(&rates, HoldRunner::Hold), rates);
+    }
+
+    #[test]
+    fn holding_tight_throws_out_more_runners_and_playing_behind_fewer() {
+        let tight = held_steal_success(0.79, HoldRunner::Tight);
+        let behind = held_steal_success(0.79, HoldRunner::Behind);
+        assert!((tight - 0.736).abs() < 0.005, "tight {tight}");
+        assert!((behind - 0.843).abs() < 0.005, "behind {behind}");
+        assert_eq!(held_steal_success(1.0, HoldRunner::Tight), 1.0);
+        assert_eq!(held_steal_success(0.0, HoldRunner::Behind), 0.0);
+        assert!(pickoff_on_steal(HoldRunner::Tight) > PICKOFF_ON_STEAL);
+        assert!(pickoff_on_steal(HoldRunner::Behind) < PICKOFF_ON_STEAL);
+    }
+
+    #[test]
+    fn the_hold_is_on_only_with_a_runner_on_first_and_second_open() {
+        let mut bases = Bases::empty();
+        assert!(!holding_first(&bases));
+        bases.first = Some("r1".into());
+        assert!(holding_first(&bases));
+        bases.third = Some("r3".into());
+        assert!(holding_first(&bases));
+        bases.second = Some("r2".into());
+        assert!(!holding_first(&bases));
+    }
+
+    #[test]
+    fn holding_tight_costs_the_pitcher_and_playing_behind_takes_hits_away() {
+        let rates = average_pitcher();
+        let tight = held_pitcher_rates(&rates, HoldRunner::Tight);
+        assert!(tight.bb > rates.bb && tight.h > rates.h && tight.hr > rates.hr);
+        assert!(tight.k < rates.k);
+        assert_eq!(tight.hbp, rates.hbp);
+        let behind = held_pitcher_rates(&rates, HoldRunner::Behind);
+        assert!(behind.h < rates.h);
+        assert_eq!(
+            (behind.k, behind.bb, behind.hbp, behind.hr),
+            (rates.k, rates.bb, rates.hbp, rates.hr)
+        );
+    }
+
+    #[test]
+    fn a_tight_hold_throws_out_more_runners_who_go() {
+        let mut hold = runner_on_first(Some(rated("r1", Some(0.79), None)), None);
+        hold.running.steal_attempt_rate = Some(SELECTIVE_STEAL_ATTEMPT_RATE);
+        let mut tight = hold.clone();
+        tight.running.hold_runner = HoldRunner::Tight;
+        let mut behind = hold.clone();
+        behind.running.hold_runner = HoldRunner::Behind;
+        let hold_share = steal_share(&hold, 46);
+        let tight_share = steal_share(&tight, 46);
+        let behind_share = steal_share(&behind, 46);
+        assert!((hold_share - 0.79).abs() < 0.03, "hold {hold_share}");
+        assert!((tight_share - 0.736).abs() < 0.03, "tight {tight_share}");
+        assert!((behind_share - 0.843).abs() < 0.03, "behind {behind_share}");
+        let tight_pickoffs = pickoff_share(&tight, 47);
+        assert!(
+            (tight_pickoffs - pickoff_on_steal(HoldRunner::Tight)).abs() < 0.02,
+            "tight pickoffs {tight_pickoffs}"
+        );
+    }
+
+    #[test]
+    fn a_checked_steal_of_second_feels_the_hold() {
+        let mut hold = runner_on_first(Some(rated("r1", Some(0.79), None)), None);
+        hold.calls.steal = true;
+        hold.running.steal_targets = vec![StealTarget::Second];
+        let mut tight = hold.clone();
+        tight.running.hold_runner = HoldRunner::Tight;
+        let safe = |input: &PaInput| {
+            let mut sim = Sim::from_seed(48);
+            (0..4_000)
+                .filter(|_| {
+                    sim.resolve(input)
+                        .baserunning
+                        .iter()
+                        .any(|event| matches!(event, BaserunningEvent::StolenBase { .. }))
+                })
+                .count()
+        };
+        assert!(
+            safe(&tight) + 120 < safe(&hold),
+            "tight {} hold {}",
+            safe(&tight),
+            safe(&hold)
+        );
+    }
+
+    #[test]
+    fn the_batter_feels_the_hold_only_while_it_is_on() {
+        let mut hold = runner_on_first(None, None);
+        hold.calls.steal = false;
+        let mut tight = hold.clone();
+        tight.running.hold_runner = HoldRunner::Tight;
+        let mut behind = hold.clone();
+        behind.running.hold_runner = HoldRunner::Behind;
+        let hits = |input: &PaInput| {
+            let mut sim = Sim::from_seed(49);
+            (0..20_000)
+                .filter(|_| sim.resolve(input).outcome.is_hit())
+                .count()
+        };
+        let (held, tightened, behind_hits) = (hits(&hold), hits(&tight), hits(&behind));
+        assert!(tightened > held, "tight {tightened} hold {held}");
+        assert!(behind_hits < held, "behind {behind_hits} hold {held}");
+
+        // With second taken the first baseman is not holding, so every setting plays the same.
+        for input in [&mut hold, &mut tight, &mut behind] {
+            input.situation.bases.second = Some("r2".into());
+        }
+        for seed in 0..50 {
+            let plain = Sim::from_seed(seed).resolve(&hold);
+            assert_eq!(Sim::from_seed(seed).resolve(&tight), plain);
+            assert_eq!(Sim::from_seed(seed).resolve(&behind), plain);
+        }
     }
 }

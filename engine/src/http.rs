@@ -25,7 +25,8 @@ use serde_json::{json, Value};
 
 use crate::game::{Game, GameError, PositionChange, SubstituteRole};
 use crate::model::{
-    BaseRunners, BatterCard, GameFixture, PitcherCard, PrePaCalls, Running, Side, StealTarget,
+    BaseRunners, BatterCard, GameFixture, HoldRunner, PitcherCard, PrePaCalls, Running, Side,
+    StealTarget,
 };
 use crate::service::{self, Matchup, Stepped};
 
@@ -73,6 +74,9 @@ struct StepRequest {
     /// Bases the manager checked: "second", "third", "home". Omitted, a steal uses the single open base.
     #[serde(default)]
     steal_targets: Vec<StealTarget>,
+    /// How the fielding club plays the runner on first: "hold", "tight", or "behind". Omitted, hold.
+    #[serde(default)]
+    hold_runner: HoldRunner,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +132,7 @@ async fn step(body: Bytes) -> Result<Json<Stepped>, HttpError> {
         steal_attempt_rate: request.steal_attempt_rate,
         hold_second_steal: request.hold_second_steal,
         steal_targets: request.steal_targets,
+        hold_runner: request.hold_runner,
     };
     service::step(request.state, call, request.seed, &running)
         .map(Json)
@@ -650,6 +655,45 @@ mod tests {
                 "{running}: {body}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_tight_hold_throws_out_a_runner_the_hold_would_not() {
+        // A 79% runner is safe on a draw under .79 and out on a tight hold over about .736.
+        // Some seed among these lands between, so the two holds must differ on it.
+        let (state, runner) = runner_on_first().await;
+        let mut differed = false;
+        for seed in 0..80 {
+            let mut results = Vec::new();
+            for hold in ["hold", "tight"] {
+                let (status, body) = post(
+                    "/step",
+                    json!({
+                        "state": state,
+                        "call": "steal",
+                        "seed": seed,
+                        "runners": { "first": { "id": runner, "steal_success": 0.79 } },
+                        "hold_runner": hold,
+                    }),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "{hold}: {body}");
+                results.push(body["result"]["baserunning"].clone());
+            }
+            differed |= results[0] != results[1];
+        }
+        assert!(differed, "a tight hold never changed a steal");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_hold_is_rejected() {
+        let (state, _) = runner_on_first().await;
+        let (status, body) = post(
+            "/step",
+            json!({ "state": state, "seed": 4, "hold_runner": "sideways" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     }
 
     #[tokio::test]
