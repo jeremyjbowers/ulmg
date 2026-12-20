@@ -281,6 +281,7 @@ class ManagerGameToolsTest(TestCase):
 
         manager_ops.set_computer(
             self.owner, season=SEASON, half=1, bullpen_logic="leverage", steal_rate="much_more",
+            hold_runner="behind",
         )
         bullpen = manager_ops.set_bullpen(
             self.owner,
@@ -301,6 +302,9 @@ class ManagerGameToolsTest(TestCase):
         self.assertEqual(computer["page"], f"/teams/atl/plan/1/{SEASON}/computer/")
         self.assertEqual(computer["bullpen_logic"], "leverage")
         self.assertEqual(computer["steal_rate"]["value"], "much_more")
+        self.assertEqual(plan.hold_runner, "behind")
+        self.assertEqual(computer["hold_runner"]["value"], "behind")
+        self.assertIn("behind", computer["hold_runner"]["note"])
         self.assertFalse(computer["can_edit"])
 
         with self.assertRaises(manager_ops.ManagerError) as refused:

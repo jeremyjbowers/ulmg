@@ -891,8 +891,9 @@ def _register_local_manager_tools(mcp: FastMCP) -> None:
         defense_rate: Optional[str] = None,
         steal_rate: Optional[str] = None,
         extra_base_rate: Optional[str] = None,
+        hold_runner: Optional[str] = None,
     ) -> str:
-        """Club manager tool. Save bullpen usage and the four rates. Same as the Game tab Computer page. A field left out keeps the plan's value. Advanced usage sends bullpen_rules. Needs a read-write key. Only that club's manager or the commissioner can save."""
+        """Club manager tool. Save bullpen usage, the four rates and hold_runner (auto, hold, tight or behind: how the club plays a runner on first). Same as the Game tab Computer page. A field left out keeps the plan's value. Advanced usage sends bullpen_rules. Needs a read-write key. Only that club's manager or the commissioner can save."""
         if not current_token_allows_write():
             return _dump(_READ_ONLY)
         owner = require_current_owner()
@@ -903,6 +904,7 @@ def _register_local_manager_tools(mcp: FastMCP) -> None:
                 bullpen_logic=bullpen_logic, bullpen_rules=bullpen_rules,
                 pinch_rate=pinch_rate, defense_rate=defense_rate,
                 steal_rate=steal_rate, extra_base_rate=extra_base_rate,
+                hold_runner=hold_runner,
             )
         except manager_ops.ManagerError as exc:
             return _dump(_manager_error(exc))
@@ -1026,8 +1028,9 @@ def _register_local_staff_tools(mcp: FastMCP) -> None:
         defense_rate: Optional[str] = None,
         steal_rate: Optional[str] = None,
         extra_base_rate: Optional[str] = None,
+        hold_runner: Optional[str] = None,
     ) -> str:
-        """ULMG staff debug tool, not a club-manager tool. Explain why a manager sees these computer settings: bullpen usage, pinch-hitting, defensive substitutions, steals, and extra bases. Does not change them. Use only while acting as ULMG staff."""
+        """ULMG staff debug tool, not a club-manager tool. Explain why a manager sees these computer settings: bullpen usage, pinch-hitting, defensive substitutions, steals, extra bases, and the hold on first. Does not change them. Use only while acting as ULMG staff."""
         owner = require_current_owner()
         try:
             data = await db_sync(
@@ -1036,6 +1039,7 @@ def _register_local_staff_tools(mcp: FastMCP) -> None:
                 bullpen_logic=bullpen_logic, bullpen_rules=bullpen_rules,
                 pinch_rate=pinch_rate, defense_rate=defense_rate,
                 steal_rate=steal_rate, extra_base_rate=extra_base_rate,
+                hold_runner=hold_runner,
             )
         except staff_ops.StaffError as exc:
             return _dump(_staff_error(exc))
@@ -1236,6 +1240,7 @@ def _register_remote_manager_tools(mcp: FastMCP) -> None:
         defense_rate: Optional[str] = None,
         steal_rate: Optional[str] = None,
         extra_base_rate: Optional[str] = None,
+        hold_runner: Optional[str] = None,
     ) -> str:
         """Club manager tool. Save the computer manager. Same as the Game tab Computer page. Needs a read-write key."""
         body = _manager_body(
@@ -1243,6 +1248,7 @@ def _register_remote_manager_tools(mcp: FastMCP) -> None:
             bullpen_logic=bullpen_logic, bullpen_rules=bullpen_rules,
             pinch_rate=pinch_rate, defense_rate=defense_rate,
             steal_rate=steal_rate, extra_base_rate=extra_base_rate,
+            hold_runner=hold_runner,
         )
         return _dump(_http_json("POST", "/api/mcp/v1/computer-manager/", body=body))
 
@@ -1330,6 +1336,7 @@ def _register_remote_staff_tools(mcp: FastMCP) -> None:
         defense_rate: Optional[str] = None,
         steal_rate: Optional[str] = None,
         extra_base_rate: Optional[str] = None,
+        hold_runner: Optional[str] = None,
     ) -> str:
         """ULMG staff debug tool, not a club-manager tool. Explain the computer settings a manager is looking at. Does not change them. Use only while acting as ULMG staff."""
         body = _manager_body(
@@ -1337,6 +1344,7 @@ def _register_remote_staff_tools(mcp: FastMCP) -> None:
             bullpen_logic=bullpen_logic, bullpen_rules=bullpen_rules,
             pinch_rate=pinch_rate, defense_rate=defense_rate,
             steal_rate=steal_rate, extra_base_rate=extra_base_rate,
+            hold_runner=hold_runner,
         )
         return _dump(_http_json("POST", "/api/mcp/v1/staff/computer-manager/", body=body))
 

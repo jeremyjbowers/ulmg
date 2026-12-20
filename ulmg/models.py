@@ -2586,6 +2586,10 @@ class HalfPlan(BaseModel):
     the computer pinch-hits, makes a defensive replacement, attempts a steal
     and takes an extra base. Average is the league rate. The other notches
     are more or less often than that.
+    hold_runner is how the club plays a runner on first while second is
+    open: held, held tight, played behind, or auto, the computer's read of
+    how often that runner goes. A manager in the seat can change it for the
+    runner in front of him.
     """
 
     QUICK_HOOK = "quick"
@@ -2630,6 +2634,18 @@ class HalfPlan(BaseModel):
         (MUCH_MORE, "Much more"),
     )
 
+    # How the club plays a runner on first. The engine's names, and auto for the computer's read.
+    HOLD_AUTO = "auto"
+    HOLD = "hold"
+    HOLD_TIGHT = "tight"
+    PLAY_BEHIND = "behind"
+    HOLD_RUNNER_CHOICES = (
+        (HOLD_AUTO, "By the runner"),
+        (HOLD, "Hold"),
+        (HOLD_TIGHT, "Hold tight"),
+        (PLAY_BEHIND, "Play behind"),
+    )
+
     team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name="half_plans")
     season = models.IntegerField()
     half = models.IntegerField()
@@ -2669,6 +2685,7 @@ class HalfPlan(BaseModel):
     defense_rate = models.CharField(max_length=12, choices=TENDENCY_CHOICES, default=AVERAGE)
     steal_rate = models.CharField(max_length=12, choices=TENDENCY_CHOICES, default=AVERAGE)
     extra_base_rate = models.CharField(max_length=12, choices=TENDENCY_CHOICES, default=AVERAGE)
+    hold_runner = models.CharField(max_length=6, choices=HOLD_RUNNER_CHOICES, default=HOLD_AUTO)
 
     class Meta:
         ordering = ["season", "half", "team__abbreviation"]

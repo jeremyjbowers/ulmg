@@ -84,7 +84,8 @@ pub fn tired_pitcher_rates(rates: &PitcherRates, batters_past: u32) -> PitcherRa
     }
 }
 
-fn scale_odds(rate: f64, factor: f64) -> f64 {
+/// The rate whose odds are `factor` times this rate's odds. 0 and 1 stay put.
+pub(crate) fn scale_odds(rate: f64, factor: f64) -> f64 {
     if rate <= 0.0 || rate >= 1.0 {
         return rate;
     }

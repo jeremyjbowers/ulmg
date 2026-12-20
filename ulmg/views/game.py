@@ -172,6 +172,8 @@ def _act(request, game, action):
         if up is None or down is None:
             raise sim_game.GameRefused("Pick a player to call up and a player to send down.")
         sim_game.make_roster_move(log, user, _posted_side(request), up, down, expected)
+    elif action == "hold":
+        sim_game.set_hold(log, user, request.POST.get("hold"), expected)
     elif action == "take":
         sim_game.take_seat(log, user, _posted_side(request), expected)
     elif action == "leave":

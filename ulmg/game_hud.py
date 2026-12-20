@@ -480,9 +480,37 @@ def controls(play, user, need, can_step, teams):
     else:
         play_why = "You don't hold a seat in this game."
     return {
+        "hold": hold_panel(play, defense_mine and can_step),
         "play": {"enabled": play_enabled, "sub": f"{game_field.last_name(batter)} swings away", "why": play_why},
         "offense": {"team": teams[batting], "mine": offense_mine, "buttons": offense, "why": " ".join(reasons(offense_mine, offense_why))},
         "defense": {"team": teams[fielding], "mine": defense_mine, "buttons": defense, "why": " ".join(reasons(defense_mine, defense_why))},
+    }
+
+
+def hold_panel(play, mine):
+    """
+    How first base plays the runner there, for both managers to read, and
+    the three holds the fielding manager can pick from when the call is his.
+    None with nobody on first or with second taken.
+    """
+    from ulmg import sim_game
+
+    current = sim_game.current_hold(play)
+    runner = current["runner"]
+    if runner is None:
+        return None
+    sentence = {
+        cards.HOLD: f"First base is holding {runner.name} on.",
+        cards.HOLD_TIGHT: f"First base is holding {runner.name} tight.",
+        cards.PLAY_BEHIND: f"First base is playing behind {runner.name}.",
+    }[current["hold"]]
+    return {
+        "text": sentence,
+        "mine": mine,
+        "choices": [
+            {"value": value, "label": label, "current": value == current["hold"]}
+            for value, label in sim_game.HOLD_LABELS.items()
+        ],
     }
 
 
@@ -572,11 +600,11 @@ def _steal_modal(play, bases):
     if bases.get("first"):
         player = play.player(bases["first"])
         needs = "third" if bases.get("second") else None
-        rows.append(_steal_row(
-            "second",
-            needs,
-            f"{player.name}, on first, steals second {_steal_pct(play, player)} of the time.",
-        ))
+        hold = sim_game.current_hold(play)["hold"]
+        text = f"{player.name}, on first, steals second {_steal_pct(play, player, hold)} of the time."
+        if hold != cards.HOLD:
+            text += f" {HOLD_SENTENCES[hold]}"
+        rows.append(_steal_row("second", needs, text))
     if bases.get("second"):
         player = play.player(bases["second"])
         needs = "home" if bases.get("third") else None
@@ -632,13 +660,27 @@ def _send_him(lead, play, player):
     )
 
 
-def _steal_pct(play, player):
-    """The catcher-adjusted, attempt-weighted rate the engine draws. The printed card stays the raw rate."""
+# What the steal question adds when first base is not playing the plain hold.
+HOLD_SENTENCES = {
+    cards.HOLD_TIGHT: (
+        f"First base is holding him tight, and {percent(cards.pickoff_on_steal(cards.HOLD_TIGHT))} "
+        "of runners who go from first are picked off."
+    ),
+    cards.PLAY_BEHIND: (
+        f"First base is playing behind him, and {percent(cards.pickoff_on_steal(cards.PLAY_BEHIND))} "
+        "of runners who go from first are picked off."
+    ),
+}
+
+
+def _steal_pct(play, player, hold=None):
+    """The catcher-adjusted, attempt-weighted rate the engine draws, under the hold on first when one is given. The printed card stays the raw rate."""
     from ulmg import sim_game
 
     card = play.card(player)
     rate = getattr(card, "steal_success", None) if card is not None else None
-    return percent(cards.adjusted_steal_success(rate, sim_game.catcher_throwing(play), play.season_attempt_rate()))
+    success = cards.adjusted_steal_success(rate, sim_game.catcher_throwing(play), play.season_attempt_rate())
+    return percent(cards.held_steal_success(success, hold))
 
 
 def recent_plays(events, plate_appearance):

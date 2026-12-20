@@ -4,6 +4,8 @@
 import json
 from dataclasses import dataclass, field
 
+from ulmg import cards
+
 # Bullpen roles, named as the half plan's fields. OTHER is every other pitcher on the game's roster.
 CLOSER = "closer"
 SIRP = "sirp"
@@ -985,6 +987,71 @@ def manager_settings(stored):
     settings = {name: tendency(stored.get(name)) for name in RATE_FIELDS}
     settings["steal_attempt_rate"] = steal_attempt_rate(settings["steal_rate"])
     return settings
+
+
+# How the fielding club plays the runner on first while second is open. Hold, tight and behind
+# are the engine's own names. Auto is the computer's read of each runner.
+HOLD_AUTO = "auto"
+HOLD = cards.HOLD
+HOLD_TIGHT = cards.HOLD_TIGHT
+PLAY_BEHIND = cards.PLAY_BEHIND
+HOLD_SETTINGS = (HOLD_AUTO, HOLD, HOLD_TIGHT, PLAY_BEHIND)
+# A runner who tries this often per time reaching first, about twice the 2024 league rate, is held tight.
+HOLD_TIGHT_ATTEMPT_RATE = 0.20
+# A runner who tries this seldom is played behind: about one try in fifty times on first.
+PLAY_BEHIND_ATTEMPT_RATE = 0.02
+
+
+_HOLD_NOTES = {
+    HOLD_AUTO: (
+        "The computer reads each runner: it holds a runner who steals often tight, plays behind one "
+        "who almost never goes, and holds everyone else."
+    ),
+    HOLD: "The first baseman stays on the bag. Steals and batters play at their card rates.",
+    HOLD_TIGHT: (
+        "Slide step and throws over. Fewer steals succeed and more runners who go are picked off, "
+        "but the pitcher is a little easier to hit."
+    ),
+    PLAY_BEHIND: (
+        "The first baseman plays behind the runner. More steals succeed and fewer runners are "
+        "picked off, but fewer ground balls get through for hits."
+    ),
+}
+
+
+def describe_hold(setting):
+    """The sentence under a hold choice. An unknown one reads as auto."""
+    return _HOLD_NOTES[hold_setting(setting)]
+
+
+def hold_setting(setting):
+    """A hold the computer knows. An unknown or missing one is auto."""
+    if setting in HOLD_SETTINGS:
+        return setting
+    return HOLD_AUTO
+
+
+def auto_hold(attempt_rate):
+    """
+    The computer's hold for a runner who tries a steal attempt_rate of the times he reaches first.
+    Tight on a runner who goes often, behind one who almost never goes, and the plain hold otherwise.
+    A runner with no rate is held.
+    """
+    if attempt_rate is None:
+        return HOLD
+    if attempt_rate >= HOLD_TIGHT_ATTEMPT_RATE:
+        return HOLD_TIGHT
+    if attempt_rate <= PLAY_BEHIND_ATTEMPT_RATE:
+        return PLAY_BEHIND
+    return HOLD
+
+
+def hold_for_runner(setting, attempt_rate):
+    """The engine's hold for this runner: the sheet's choice, or the computer's read when the sheet says auto."""
+    setting = hold_setting(setting)
+    if setting == HOLD_AUTO:
+        return auto_hold(attempt_rate)
+    return setting
 
 
 def bench_replacement(bench, problem):

@@ -401,8 +401,17 @@ def _rate(kind, value):
     }
 
 
+def _hold(value):
+    selected = value or models.HalfPlan.HOLD_AUTO
+    return {
+        "value": selected,
+        "label": dict(models.HalfPlan.HOLD_RUNNER_CHOICES).get(selected, selected),
+        "note": computer_manager.describe_hold(selected),
+    }
+
+
 def get_computer(owner, abbreviation=None, season=None, half=None):
-    """Bullpen usage and the four rates, as the Computer page shows them."""
+    """Bullpen usage, the four rates and the hold on first, as the Computer page shows them."""
     team, season, half = _scope(owner, abbreviation, season, half)
     plan = plans.find_plan(team, season, half)
     pages = _pages(team, season, half)
@@ -420,17 +429,19 @@ def get_computer(owner, abbreviation=None, season=None, half=None):
         "defense_rate": _rate("defense_rate", plan.defense_rate if plan is not None else None),
         "steal_rate": _rate("steal_rate", plan.steal_rate if plan is not None else None),
         "extra_base_rate": _rate("extra_base_rate", plan.extra_base_rate if plan is not None else None),
+        "hold_runner": _hold(plan.hold_runner if plan is not None else None),
     }
 
 
 def set_computer(
     owner, *, abbreviation=None, season=None, half=None, bullpen_logic=None, bullpen_rules=None,
     pinch_rate=None, defense_rate=None, steal_rate=None, extra_base_rate=None, form=None,
+    hold_runner=None,
 ):
     """
-    Save bullpen usage and the four rates, the way the Computer page does.
+    Save bullpen usage, the four rates and the hold on first, the way the Computer page does.
 
-    A rate or a logic of None keeps the plan's. Advanced usage takes
+    A rate, a hold or a logic of None keeps the plan's. Advanced usage takes
     bullpen_rules, the stored shape, or form, the adv_* fields the page posts.
     """
     team, season, half = _scope(owner, abbreviation, season, half)
@@ -453,6 +464,7 @@ def set_computer(
             defense_rate=defense_rate,
             steal_rate=steal_rate,
             extra_base_rate=extra_base_rate,
+            hold_runner=hold_runner,
         )
     except plans.PlanError as error:
         _raise_plan(error)

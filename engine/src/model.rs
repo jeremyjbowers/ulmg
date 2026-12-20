@@ -102,6 +102,22 @@ pub enum StealTarget {
     Home,
 }
 
+/// How the fielding club plays the runner on first while second is open. The wire names are
+/// hold, tight, and behind. Hold is the major-league norm the steal ratings were measured under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HoldRunner {
+    /// The first baseman on the bag. Steals and batters play at their card rates.
+    #[default]
+    Hold,
+    /// Slide step and throws over. Fewer steals succeed, more runners who go are picked off,
+    /// and the pitcher is a little easier to hit.
+    Tight,
+    /// The first baseman plays behind the runner. More steals succeed, fewer pickoffs,
+    /// and fewer ground balls get through for hits.
+    Behind,
+}
+
 /// A non-empty set is the bases the manager checked. Empty is not a checked steal.
 /// A runner can take an occupied base only when the runner on that base is also going.
 pub fn validate_steal_targets(targets: &[StealTarget], bases: &Bases) -> Result<(), String> {
@@ -414,6 +430,9 @@ pub struct Running {
     /// Destinations the manager checked. Empty keeps the single open-base steal.
     #[serde(default)]
     pub steal_targets: Vec<StealTarget>,
+    /// How the fielding club plays the runner on first. Read only with a runner on first and second open.
+    #[serde(default)]
+    pub hold_runner: HoldRunner,
 }
 
 impl Running {

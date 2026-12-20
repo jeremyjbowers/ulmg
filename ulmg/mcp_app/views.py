@@ -458,6 +458,7 @@ def computer_manager(request):
             defense_rate=body.get("defense_rate"),
             steal_rate=body.get("steal_rate"),
             extra_base_rate=body.get("extra_base_rate"),
+            hold_runner=body.get("hold_runner"),
             form=body,
         )
 
@@ -571,6 +572,7 @@ def staff_computer(request):
         defense_rate=body.get("defense_rate"),
         steal_rate=body.get("steal_rate"),
         extra_base_rate=body.get("extra_base_rate"),
+        hold_runner=body.get("hold_runner"),
         form=body,
     )
 
