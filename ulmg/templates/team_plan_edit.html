@@ -1,5 +1,5 @@
 {# ABOUTME: Set the two lineup cards by dragging hitters into vs Lefty and vs Righty, plus pinch hitters and defensive replacements. #}
-{# ABOUTME: Below them, the season's plate appearances split by position. Only the owner and the commissioner get here. #}
+{# ABOUTME: Under each capped starter, fill-ins share his spot's plate appearances. Only the owner and the commissioner get here. #}
 {% extends "base.html" %}
 
 {% block content %}
@@ -25,6 +25,7 @@
         </div>
         <form method="post" class="order-1 lg:order-none lg:col-span-8 space-y-4 text-sm">
             {% csrf_token %}
+            {% include "includes/lineup_cover_note.html" with editable=True %}
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {% for prefix, label, slots in lineup_columns %}
                 {% include "includes/lineup_column.html" with editable=True %}
@@ -57,7 +58,7 @@
         </form>
     </div>
     {% include "includes/card_board_script.html" %}
-    {% include "includes/playing_time.html" with can_edit=True %}
+    {% include "includes/lineup_fill_script.html" %}
     {% endif %}
 </div>
 {% endblock %}

@@ -5,8 +5,8 @@ from collections import Counter
 
 from django.test import SimpleTestCase, TestCase
 
-from tests.plan_fixtures import SEASON, Roster, create_season
-from ulmg import computer_manager, depth, depth_pacing, models, plans, sim_game
+from tests.plan_fixtures import SEASON, Roster, create_pitcher, create_season
+from ulmg import computer_manager, depth, depth_pacing, lineup_depth, models, plans, sim_game
 
 
 def card(**positions):
@@ -166,7 +166,7 @@ class LineupPacerTest(SimpleTestCase):
 
 
 class PlanPacingTest(TestCase):
-    """The plan's game sheets read the depth chart, and a played game's lineup counts."""
+    """The plan's game sheets read the cards' fill-ins, and a played game's lineup counts."""
 
     @classmethod
     def setUpTestData(cls):
@@ -174,37 +174,66 @@ class PlanPacingTest(TestCase):
         cls.atl = models.Team.objects.get(abbreviation="ATL")
         cls.roster = Roster(cls.atl)
 
-    def test_the_schedule_shows_a_bench_player_starting_his_share_at_short(self):
-        self.roster.file()
+    def test_the_schedule_shows_a_fill_in_starting_his_share_at_short(self):
+        plan = self.roster.file()
         shortstop = self.roster.fielders[plans.LINEUP_POSITIONS.index("SS") - 1]
         utility = self.roster.bench[0]
-        chart = depth.ensure(self.atl, SEASON)
-        depth.add_player(chart, utility, "SS", 226, False)
-        depth.add_player(chart, shortstop, "SS", 451, False)
-        rows = plans.plan_rows(plans.find_plan(self.atl, SEASON, 1))
+        models.UsageCounter.objects.create(player=shortstop, season=SEASON, plate_appearances_cap=300)
+        plans.save_lineups(
+            plan,
+            lineup_vs_lhp=self.roster.lineup(),
+            lineup_vs_rhp=self.roster.lineup(),
+            lineup_fills={lineup_depth.VS_RHP: {"SS": [utility]}},
+        )
+        plan.refresh_from_db()
+        shares = lineup_depth.describe(plan).allotments(lineup_depth.VS_RHP)["SS"].shares
+        rows = plans.plan_rows(plan)
         at_short = Counter()
         for row in rows:
             for player, position in row["side"]["lineup"]:
                 if position == "SS":
                     at_short[player.id] += 1
         games = len(rows)
-        self.assertAlmostEqual(at_short[utility.id], games * 226 / 677, delta=1)
+        # Nobody else has a rotation, so every game is against a right-hander.
+        expected = games * shares[utility.id] / (shares[utility.id] + shares[shortstop.id])
+        self.assertAlmostEqual(at_short[utility.id], expected, delta=1)
         self.assertEqual(at_short[utility.id] + at_short[shortstop.id], games)
         paced = [row for row in rows if row["side"]["lineup_paced"]]
         self.assertEqual(len(paced), at_short[utility.id])
 
-    def test_a_played_games_lineup_counts_toward_the_split(self):
-        game = plans.half_games(self.atl, SEASON, 1)[1]
-        log = models.GameLog.objects.create(game=game)
-        side = models.GameEvent.HOME if game.series.home_team_id == self.atl.id else models.GameEvent.AWAY
-        utility = self.roster.bench[0]
+    def test_without_fill_ins_the_card_plays(self):
+        plan = self.roster.file()
+        self.assertFalse(depth_pacing.lineup_pacer(self.atl, SEASON, 1, lineup_depth.VS_RHP))
+        rows = plans.plan_rows(plan)
+        self.assertFalse(any(row["side"]["lineup_paced"] for row in rows))
+
+    def start_event(self, game, side, lineup, opposing_starter):
+        log, _ = models.GameLog.objects.get_or_create(game=game)
+        other = models.GameEvent.AWAY if side == models.GameEvent.HOME else models.GameEvent.HOME
         models.GameEvent.objects.create(
             log=log,
             sequence=1,
             kind=models.GameEvent.START,
-            payload={"lineups": {side: [{"player": utility.id, "position": "SS"}]}},
+            payload={"lineups": {side: lineup}, "starters": {other: opposing_starter.id}},
         )
+
+    def test_a_played_games_lineup_counts_toward_the_split(self):
+        game = plans.half_games(self.atl, SEASON, 1)[1]
+        side = models.GameEvent.HOME if game.series.home_team_id == self.atl.id else models.GameEvent.AWAY
+        utility = self.roster.bench[0]
+        self.start_event(game, side, [{"player": utility.id, "position": "SS"}], self.roster.starters[0])
         self.assertEqual(depth_pacing.position_starts(self.atl, SEASON), Counter({(utility.id, "SS"): 1}))
+
+    def test_starts_count_by_the_opposing_starters_hand_and_the_half(self):
+        game = plans.half_games(self.atl, SEASON, 1)[1]
+        side = models.GameEvent.HOME if game.series.home_team_id == self.atl.id else models.GameEvent.AWAY
+        utility = self.roster.bench[0]
+        lefty = create_pitcher(None, "Visiting Lefty", throws="L", roster=False)
+        self.start_event(game, side, [{"player": utility.id, "position": "SS"}], lefty)
+        counted = Counter({(utility.id, "SS"): 1})
+        self.assertEqual(depth_pacing.position_starts(self.atl, SEASON, half=1, hand=lineup_depth.VS_LHP), counted)
+        self.assertEqual(depth_pacing.position_starts(self.atl, SEASON, half=1, hand=lineup_depth.VS_RHP), Counter())
+        self.assertEqual(depth_pacing.position_starts(self.atl, SEASON, half=2, hand=lineup_depth.VS_LHP), Counter())
 
 
 class PlannedStartsTest(TestCase):

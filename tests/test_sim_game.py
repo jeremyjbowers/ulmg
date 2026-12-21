@@ -274,16 +274,14 @@ class OpeningTestCase(SimGameTestCase):
         self.assertEqual([b["id"] for b in lineup].count(str(wizard.id)), 1)
         self.assertNotIn(str(self.road.hitters[3].id), [b["id"] for b in lineup])
 
-    def test_a_depth_chart_fills_the_spot_instead_of_the_better_glove(self):
+    def test_a_fill_in_takes_the_spot_instead_of_the_better_glove(self):
         stott, mayo = self.road.hitters[2], self.road.hitters[3]
         self._lefty_bench()
         able = self._extra_hitter("Able Third", {"3B": 1.0})
         zest = self._extra_hitter("Zest Third", {"3B": 12.0})
-        chart = depth.ensure(self.road.team, gf.SEASON)
-        spot = depth.position_plate_appearances()
-        depth.add_player(chart, stott, "2B", spot, False)
-        depth.add_player(chart, stott, "3B", spot // 2, False)
-        depth.add_player(chart, mayo, "3B", spot - spot // 2, False)
+        plan = plans.find_plan(self.road.team, gf.SEASON, self.game.series.slot.half)
+        plan.lineup_fills = {"vs_lhp": {"3B": [able.id]}, "vs_rhp": {"3B": [able.id]}}
+        plan.save(update_fields=["lineup_fills"])
         self._cap_third()
         sheet = [p.id for p, _ in plans.game_sheet(self.game)["road"]["lineup"]]
         self.assertEqual(sheet.count(stott.id), 1)

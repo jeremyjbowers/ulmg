@@ -1,0 +1,3 @@
+{# ABOUTME: The one line above the lineup cards that says what a spot's percent means. #}
+{# ABOUTME: Expects `lineup_targets`, and `editable` on the editor, which adds how to drag in a fill-in. #}
+<p class="lineup-cover-note text-xs text-gray-600 mb-2">Each spot bats about {{ lineup_targets.vs_lhp }} PA vs LHP and {{ lineup_targets.vs_rhp }} PA vs RHP this half. A hitter with a PA cap covers part of his spot; {% if editable %}drag fill-ins into the box under him until it reads 100%.{% else %}fill-ins under him cover the rest.{% endif %} The computer splits the spot's starts by those plate appearances.</p>

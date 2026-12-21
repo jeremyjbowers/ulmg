@@ -1,4 +1,4 @@
-# ABOUTME: Tests for filling lineup cards and the position depth chart from the Computer page.
+# ABOUTME: Tests for filling the lineup cards from the Computer page, which clears the cards' fill-ins.
 # ABOUTME: One test per strategy's batting-order rule, using the cards and rate stats the site already stores.
 
 from django.contrib.auth.models import User
@@ -65,19 +65,14 @@ def make_hitter(team, spot, *, spd=5, defense=1.0, bb=0.08, single=0.14, hr=0.02
 
 
 def assert_lineups(test, plan, expected):
-    """Both cards follow expected, and each starter is unlimited at his depth-chart spot."""
+    """Both cards follow expected, with no fill-ins left under them."""
     plan.refresh_from_db()
     expected_ids = [player.id for player in expected]
     for field in ("lineup_vs_rhp", "lineup_vs_lhp"):
         lineup = getattr(plan, field)
         test.assertEqual([row["player"] for row in lineup], expected_ids, field)
         test.assertEqual(sorted(row["position"] for row in lineup), sorted(plans.LINEUP_POSITIONS), field)
-    chart = models.DepthChart.objects.get(team=plan.team, season=plan.season)
-    filed = {row.bucket: row for row in chart.assignments.all()}
-    for row in plan.lineup_vs_rhp:
-        test.assertEqual(filed[row["position"]].player_id, row["player"])
-        test.assertTrue(filed[row["position"]].unlimited)
-    test.assertFalse(chart.assignments.filter(bucket__in=["SP", "RP"]).exists())
+    test.assertEqual(plan.lineup_fills, {})
 
 
 @override_settings(CURRENT_SEASON=SEASON, CURRENT_SEASON_TYPE="midseason", TEAM_SEASON_HALF="1h")
@@ -184,8 +179,14 @@ class LineupFillPageTestCase(TestCase):
     def setUp(self):
         self.client = Client()
 
-    def test_the_owner_fills_lineups_and_the_depth_chart_from_the_computer_page(self):
+    def test_the_owner_fills_lineups_from_the_computer_page(self):
         plan = self.roster.file(bullpen_logic=models.HalfPlan.SAVE_PEN)
+        plans.save_lineups(
+            plan,
+            lineup_vs_lhp=self.roster.lineup(),
+            lineup_vs_rhp=self.roster.lineup(),
+            lineup_fills={"vs_rhp": {"DH": [self.roster.bench[0]]}},
+        )
         chart = depth.ensure(self.atl, SEASON)
         depth.add_player(chart, self.roster.starters[0], depth.STARTS, 162, False)
         client = Client()
@@ -193,7 +194,7 @@ class LineupFillPageTestCase(TestCase):
         page = client.get(COMPUTER_URL)
         self.assertEqual(page.status_code, 200)
         body = page.content.decode()
-        self.assertIn("Fill lineups and depth charts", body)
+        self.assertIn("Fill lineups</button>", body)
         self.assertIn('name="fill_lineups"', body)
         self.assertIn('name="lineup_strategy" value="traditional"', body)
         for value in ("traditional", "offense-heavy", "defense-heavy", "sabermetric", "optimal"):
@@ -208,7 +209,7 @@ class LineupFillPageTestCase(TestCase):
             COMPUTER_URL, {"fill_lineups": "1", "lineup_strategy": "sabermetric"}, follow=True
         )
         self.assertRedirects(response, COMPUTER_URL)
-        self.assertIn("Filled the lineups and the depth chart.", response.content.decode())
+        self.assertIn("Filled the lineups.", response.content.decode())
         plan.refresh_from_db()
         self.assertEqual(len(plan.lineup_vs_rhp), 9)
         self.assertEqual(len(plan.lineup_vs_lhp), 9)
@@ -218,9 +219,7 @@ class LineupFillPageTestCase(TestCase):
         filed = {row.bucket: row for row in chart.assignments.all()}
         self.assertEqual(filed[depth.STARTS].player_id, self.roster.starters[0].id)
         self.assertEqual(filed[depth.STARTS].amount, 162)
-        for row in plan.lineup_vs_rhp:
-            self.assertEqual(filed[row["position"]].player_id, row["player"])
-            self.assertTrue(filed[row["position"]].unlimited)
+        self.assertEqual(plan.lineup_fills, {})
         self.assertNotIn(depth.BULLPEN, filed)
 
         refused = client.post(COMPUTER_URL, {"fill_lineups": "1", "lineup_strategy": "wild"})
@@ -231,7 +230,7 @@ class LineupFillPageTestCase(TestCase):
 
         other = Client()
         other.force_login(self.other_owner)
-        self.assertNotIn("Fill lineups and depth charts", other.get(COMPUTER_URL).content.decode())
+        self.assertNotIn("Fill lineups</button>", other.get(COMPUTER_URL).content.decode())
         blocked = other.post(COMPUTER_URL, {"fill_lineups": "1", "lineup_strategy": "optimal"})
         self.assertEqual(blocked.status_code, 403)
         plan.refresh_from_db()

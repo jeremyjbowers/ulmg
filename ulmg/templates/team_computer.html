@@ -1,4 +1,4 @@
-{# ABOUTME: The computer manager: bullpen usage, the four rates, the hold on first, and filling lineups and the depth chart. #}
+{# ABOUTME: The computer manager: bullpen usage, the four rates, the hold on first, and filling the lineup cards. #}
 {# ABOUTME: Anyone can read it. The owner and the commissioner set the notches, and fill the lineup cards. #}
 {% extends "base.html" %}
 
@@ -61,8 +61,8 @@
     <form method="post" class="space-y-3 text-sm border-t border-gray-300 pt-4 mt-4">
         {% csrf_token %}
         <fieldset>
-            <legend class="font-bold mb-1">Lineups and depth charts</legend>
-            <p class="text-xs text-gray-600 mb-2">Fill both lineup cards and each position on the depth chart from the current roster. Hitters already filed at those positions are replaced. The rotation and the bullpen stay as they are.</p>
+            <legend class="font-bold mb-1">Lineups</legend>
+            <p class="text-xs text-gray-600 mb-2">Fill both lineup cards from the current roster. The hitters on the cards and their fill-ins are replaced. The rotation and the bullpen stay as they are.</p>
             <div data-lineup-strategy>
                 <div class="flex flex-wrap gap-1">
                     {% for strategy in lineup_strategies %}
@@ -73,7 +73,7 @@
                 <p class="lineup-strategy-note text-xs text-gray-600 mt-2">{{ lineup_strategies.0.note }}</p>
             </div>
         </fieldset>
-        <button type="submit" name="fill_lineups" value="1" class="bg-gray-800 text-white rounded px-4 py-2 font-bold">Fill lineups and depth charts</button>
+        <button type="submit" name="fill_lineups" value="1" class="bg-gray-800 text-white rounded px-4 py-2 font-bold">Fill lineups</button>
     </form>
     {% include "includes/card_board_script.html" %}
     {% endif %}

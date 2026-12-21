@@ -1,5 +1,5 @@
 {# ABOUTME: One lineup column, batting order 1-9, with a position on each slot. #}
-{# ABOUTME: Emergency gloves stay on that same button row, after the words Emergency only. A handle reorders the hitters. #}
+{# ABOUTME: Each spot shows its share of its plate appearances, and a capped starter gets a box of fill-ins under him. A handle reorders the hitters. #}
 <style>
     /* The drop well stays the height of a player card. An empty one is a grey well. */
     .lineup-column .slot-well {
@@ -18,8 +18,14 @@
         width: 100%;
         padding-right: 1.25rem;
     }
+    .lineup-column .cover-bar { height: 4px; background: #e5e7eb; }
+    .lineup-column .cover-bar > div { height: 4px; }
+    .lineup-column .fill-box { border-left: 2px solid #d1d5db; padding-left: 6px; }
+    .lineup-column .fill-drop { display: block; width: 100%; min-height: 36px; text-align: left; border: 1px dashed #9ca3af; background: #f9fafb; padding: 4px 6px; font-size: 12px; color: #374151; }
+    .lineup-column .fill-box.is-over .fill-drop, .lineup-column .fill-drop:hover { outline: 2px solid #111; outline-offset: 1px; }
+    .lineup-column .fill-note:empty { display: none; }
 </style>
-<div class="lineup-column" data-lineup="{{ prefix }}">
+<div class="lineup-column" data-lineup="{{ prefix }}"{% if slots.0.cover %} data-target="{{ slots.0.cover.target }}"{% endif %}>
     <div class="flex items-end justify-between gap-3 border-b border-gray-300 mb-2 pb-1">
         <h3 class="text-2xl font-bold leading-none">{{ label }}</h3>
         {% if editable %}
@@ -58,6 +64,41 @@
             <input type="hidden" class="player-id" name="{{ prefix }}_player_{{ slot.order }}" value="{{ slot.player_id }}">
             {% else %}
             <div class="text-xs font-bold">{{ slot.position }}</div>
+            {% endif %}
+            {% if slot.cover %}
+            <div class="spot-cover mt-0.5 text-xs" data-spot-cover>
+                <div class="flex items-baseline justify-between gap-2">
+                    <span class="text-gray-700" data-cover-line>{% if slot.cover.empty %}{{ slot.cover.target }} PA to cover{% elif slot.cover.unlimited %}Unlimited · covers all {{ slot.cover.target }} PA{% else %}{{ slot.cover.starter_pa }} of {{ slot.cover.target }} PA{% endif %}</span>
+                    <span class="font-bold" data-cover-percent style="color: {{ slot.cover.color }}">{{ slot.cover.percent }}%</span>
+                </div>
+                <div class="cover-bar"><div data-cover-bar style="width: {{ slot.cover.percent }}%; background: {{ slot.cover.color }}"></div></div>
+            </div>
+            {% endif %}
+            {% if editable %}
+            <div class="fill-box mt-1" data-fill-box{% if not slot.fill_open %} hidden{% endif %}>
+                <div class="text-xs text-gray-600">Fill-ins</div>
+                <div class="space-y-1" data-fill-list>
+                    {% for fill in slot.fills %}
+                    <div class="fill-item relative" data-fill-item>
+                        {% if fill.card %}{% include "includes/decision_card.html" with card=fill.card %}{% endif %}
+                        <div class="flex items-center justify-between text-xs"><span data-fill-pa>+{{ fill.pa }} PA</span><button type="button" data-fill-remove class="border border-gray-400 bg-white px-1 leading-none text-gray-700" aria-label="Remove this fill-in" title="Remove this fill-in">&times;</button></div>
+                        <input type="hidden" class="fill-id" name="{{ prefix }}_fill_{{ slot.order }}" value="{{ fill.player_id }}">
+                    </div>
+                    {% endfor %}
+                </div>
+                <button type="button" class="fill-drop" data-fill-drop>{% if slot.cover.short %}Short {{ slot.cover.short }} PA: drop a fill-in here{% else %}Covered. Drop a fill-in here to share the spot.{% endif %}</button>
+                <p class="fill-note text-xs text-red-800" data-fill-note></p>
+            </div>
+            {% elif slot.fills %}
+            <div class="fill-list mt-1 space-y-1">
+                <div class="text-xs text-gray-600">Fill-ins</div>
+                {% for fill in slot.fills %}
+                <div class="fill-item">
+                    {% if fill.card %}{% include "includes/decision_card.html" with card=fill.card %}{% endif %}
+                    <div class="text-xs" data-fill-pa>+{{ fill.pa }} PA</div>
+                </div>
+                {% endfor %}
+            </div>
             {% endif %}
         </li>
         {% endfor %}

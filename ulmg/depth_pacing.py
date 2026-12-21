@@ -1,21 +1,24 @@
-# ABOUTME: How the computer manager follows the depth chart: who starts at each position, which starters run out of planned starts, and which relievers are past their planned innings.
-# ABOUTME: Starts at a position go to whoever is furthest behind his share of it. The day's lineup card wins a near tie.
+# ABOUTME: How the computer manager follows the playing-time plan: who starts each lineup spot from the cards' fill-ins, which starters run out of planned starts, and which relievers are past their planned innings.
+# ABOUTME: Starts at a spot go to whoever is furthest behind his share of it, counted against that card's hand. The day's lineup card wins a near tie.
 
 from collections import Counter
 
 from django.db.models import Q
 
-from ulmg import depth, models
+from ulmg import depth, lineup_depth, models, plans
 
 # The lineup card's starter at a position keeps the job unless someone filed
 # there is at least this many starts further behind his share.
 CARD_EDGE = 1
 
 
-def position_starts(team, season):
+def position_starts(team, season, half=None, hand=None):
     """
     Starts at each position this season, from the lineups set in the team's
-    games, as Counter({(player id, position): starts}).
+    games, as Counter({(player id, position): starts}). half keeps one half's
+    games. hand, lineup_depth.VS_LHP or VS_RHP, keeps the games against a
+    starter who throws that way; a game whose opposing starter isn't known
+    counts against a right-hander.
     """
     counts = Counter()
     events = models.GameEvent.objects.filter(
@@ -25,9 +28,27 @@ def position_starts(team, season):
     ).filter(
         Q(log__game__series__home_team=team) | Q(log__game__series__road_team=team)
     ).select_related("log__game__series")
+    if half is not None:
+        events = events.filter(log__game__series__slot__half=half)
+    events = list(events)
+    throws = {}
+    if hand is not None:
+        starter_ids = {
+            starter
+            for event in events
+            for starter in ((event.payload or {}).get("starters") or {}).values()
+            if starter is not None
+        }
+        throws = dict(models.Player.objects.filter(id__in=starter_ids).values_list("id", "throws"))
     for event in events:
         series = event.log.game.series
         side = models.GameEvent.HOME if series.home_team_id == team.id else models.GameEvent.AWAY
+        if hand is not None:
+            other = models.GameEvent.AWAY if side == models.GameEvent.HOME else models.GameEvent.HOME
+            opposing = ((event.payload or {}).get("starters") or {}).get(other)
+            against = lineup_depth.VS_LHP if throws.get(opposing) == plans.LEFT else lineup_depth.VS_RHP
+            if against != hand:
+                continue
         for entry in (event.payload.get("lineups") or {}).get(side) or []:
             counts[(entry["player"], entry["position"])] += 1
     return counts
@@ -175,12 +196,19 @@ def pick_replacement(position, *, chart, candidates, used, available, defense):
     return None
 
 
-def lineup_pacer(team, season):
-    """The team's pacer, with the starts its games have already used."""
-    allotments = depth.allotments(team, season)
-    if not any(code not in (depth.STARTS, depth.BULLPEN) for code in allotments):
+def lineup_pacer(team, season, half, hand):
+    """
+    The team's pacer for one lineup card, lineup_depth.VS_LHP or VS_RHP,
+    from the fill-ins under that card's spots, with the starts its games
+    against that hand have already used this half.
+    """
+    plan = plans.find_plan(team, season, half)
+    if plan is None or not any((plan.lineup_fills or {}).values()):
         return LineupPacer({})
-    return LineupPacer(allotments, position_starts(team, season))
+    allotments = lineup_depth.describe(plan).allotments(hand)
+    if not allotments:
+        return LineupPacer({})
+    return LineupPacer(allotments, position_starts(team, season, half, hand))
 
 
 def start_limits(team, season):

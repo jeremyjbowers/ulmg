@@ -1,0 +1,284 @@
+{# ABOUTME: Fill-ins on the lineup editor: drop or tap a hitter into the box under a capped starter, and every spot's percent updates as the cards change. #}
+{# ABOUTME: The math matches ulmg.lineup_depth.cover: a capped starter's PA spread over his spots, then fill-ins give what they have left, vs LHP first, top to bottom. #}
+<script data-fill-script>
+(function () {
+    var COVERED = "#15803d";
+    var SHORT = "#c2410c";
+    var ORDER = ["vs_lhp", "vs_rhp"];
+
+    function columns() {
+        var found = {};
+        document.querySelectorAll(".lineup-column[data-lineup]").forEach(function (column) {
+            if (ORDER.indexOf(column.dataset.lineup) >= 0) found[column.dataset.lineup] = column;
+        });
+        return found;
+    }
+
+    function stackCard(id) {
+        return document.querySelector('[data-stack] .decision-card[data-player="' + id + '"][data-kind="h"]');
+    }
+
+    function budgetOf(id) {
+        var card = stackCard(id);
+        if (!card || card.dataset.budget === undefined || card.dataset.budget === "unlimited") return null;
+        return Number(card.dataset.budget);
+    }
+
+    function slotsOf(column) {
+        return Array.prototype.slice.call(column.querySelectorAll("li.lineup-slot"));
+    }
+
+    function starterOf(slot) {
+        var input = slot.querySelector(".player-id");
+        return input && input.value ? input.value : null;
+    }
+
+    function positionOf(slot) {
+        var input = slot.querySelector(".position-value");
+        return input ? input.value : "";
+    }
+
+    function fillIds(slot) {
+        return Array.prototype.map.call(slot.querySelectorAll("[data-fill-item] .fill-id"), function (input) {
+            return input.value;
+        });
+    }
+
+    function recompute() {
+        var cols = columns();
+        var demand = {};
+        var used = {};
+        var spots = {};
+        ORDER.forEach(function (hand) {
+            var column = cols[hand];
+            if (!column) return;
+            var target = Number(column.dataset.target || 0);
+            slotsOf(column).forEach(function (slot) {
+                var id = starterOf(slot);
+                if (id) demand[id] = (demand[id] || 0) + target;
+            });
+        });
+        ORDER.forEach(function (hand) {
+            var column = cols[hand];
+            if (!column) return;
+            var target = Number(column.dataset.target || 0);
+            spots[hand] = slotsOf(column).map(function (slot) {
+                var id = starterOf(slot);
+                var budget = id ? budgetOf(id) : null;
+                var mine = 0;
+                if (id && budget === null) mine = target;
+                else if (id) {
+                    mine = demand[id] ? Math.round(target * Math.min(1, budget / demand[id])) : 0;
+                    used[id] = (used[id] || 0) + mine;
+                }
+                return { slot: slot, id: id, target: target, mine: mine, unlimited: !!id && budget === null, fills: [] };
+            });
+        });
+        ORDER.forEach(function (hand) {
+            var starting = {};
+            (spots[hand] || []).forEach(function (spot) { if (spot.id) starting[spot.id] = true; });
+            (spots[hand] || []).forEach(function (spot) {
+                var covered = spot.mine;
+                fillIds(spot.slot).forEach(function (id) {
+                    var short = Math.max(0, spot.target - covered);
+                    var budget = budgetOf(id);
+                    var give;
+                    if (starting[id]) give = 0;
+                    else if (budget === null) give = short;
+                    else {
+                        give = Math.max(0, Math.min(short, budget - (used[id] || 0)));
+                        used[id] = (used[id] || 0) + give;
+                    }
+                    covered += give;
+                    spot.fills.push(give);
+                });
+                spot.covered = covered;
+            });
+        });
+        ORDER.forEach(function (hand) {
+            (spots[hand] || []).forEach(function (spot) { paint(hand, spot); });
+        });
+        document.querySelectorAll("[data-stack] .decision-card[data-kind=\"h\"]").forEach(function (card) {
+            var line = card.querySelector("[data-pa-left]");
+            if (!line) {
+                line = document.createElement("div");
+                line.setAttribute("data-pa-left", "");
+                card.appendChild(line);
+            }
+            if (card.dataset.budget === undefined || card.dataset.budget === "unlimited") {
+                line.textContent = "Unlimited PA";
+                return;
+            }
+            var budget = Number(card.dataset.budget);
+            var left = Math.max(0, budget - (used[card.dataset.player] || 0));
+            line.textContent = left + " of " + budget + " PA left this half";
+        });
+    }
+
+    function paint(hand, spot) {
+        var slot = spot.slot;
+        var order = slot.dataset.index;
+        var empty = !spot.id;
+        var percent = empty || spot.target <= 0 ? (empty ? 0 : 100) : Math.min(100, Math.round(100 * spot.covered / spot.target));
+        var short = empty ? spot.target : Math.max(0, spot.target - spot.covered);
+        var color = !empty && percent >= 100 ? COVERED : SHORT;
+        var line = slot.querySelector("[data-cover-line]");
+        if (line) {
+            if (empty) line.textContent = spot.target + " PA to cover";
+            else if (spot.unlimited) line.textContent = "Unlimited · covers all " + spot.target + " PA";
+            else line.textContent = spot.mine + " of " + spot.target + " PA";
+        }
+        var label = slot.querySelector("[data-cover-percent]");
+        if (label) {
+            label.textContent = percent + "%";
+            label.style.color = color;
+        }
+        var bar = slot.querySelector("[data-cover-bar]");
+        if (bar) {
+            bar.style.width = percent + "%";
+            bar.style.background = color;
+        }
+        var box = slot.querySelector("[data-fill-box]");
+        if (!box) return;
+        var items = box.querySelectorAll("[data-fill-item]");
+        items.forEach(function (item, index) {
+            var pa = item.querySelector("[data-fill-pa]");
+            if (pa) pa.textContent = "+" + (spot.fills[index] || 0) + " PA";
+            var input = item.querySelector(".fill-id");
+            if (input) input.name = hand + "_fill_" + order;
+        });
+        box.hidden = !items.length && (empty || spot.unlimited);
+        var drop = box.querySelector("[data-fill-drop]");
+        if (drop) drop.textContent = short ? "Short " + short + " PA: drop a fill-in here" : "Covered. Drop a fill-in here to share the spot.";
+    }
+
+    function note(box, text) {
+        var line = box.querySelector("[data-fill-note]");
+        if (line) line.textContent = text || "";
+    }
+
+    function nameOf(card) {
+        var link = card.querySelector("a");
+        return link ? link.textContent.trim() : "That hitter";
+    }
+
+    function canPlay(card, position) {
+        if (position === "DH") return true;
+        var codes = (card.dataset.positions || "").split(",").concat((card.dataset.emergency || "").split(","));
+        return codes.indexOf(position) >= 0;
+    }
+
+    function addFill(box, card) {
+        if (!card || card.dataset.kind !== "h") return;
+        var slot = box.closest("li.lineup-slot");
+        var column = box.closest(".lineup-column");
+        var id = card.dataset.player;
+        var position = positionOf(slot);
+        var name = nameOf(card);
+        if (!canPlay(card, position)) return note(box, name + " can't play " + position + ".");
+        var starts = slotsOf(column).some(function (other) { return starterOf(other) === id; });
+        if (starts) return note(box, name + " starts on this card, so he can't fill in here.");
+        if (fillIds(slot).indexOf(id) >= 0) return note(box, name + " is already filling in here.");
+        note(box, "");
+        var item = document.createElement("div");
+        item.className = "fill-item relative";
+        item.setAttribute("data-fill-item", "");
+        var copy = card.cloneNode(true);
+        copy.classList.remove("is-picked");
+        var left = copy.querySelector("[data-pa-left]");
+        if (left) left.remove();
+        item.appendChild(copy);
+        var row = document.createElement("div");
+        row.className = "flex items-center justify-between text-xs";
+        var pa = document.createElement("span");
+        pa.setAttribute("data-fill-pa", "");
+        row.appendChild(pa);
+        var remove = document.createElement("button");
+        remove.type = "button";
+        remove.setAttribute("data-fill-remove", "");
+        remove.className = "border border-gray-400 bg-white px-1 leading-none text-gray-700";
+        remove.setAttribute("aria-label", "Remove this fill-in");
+        remove.title = "Remove this fill-in";
+        remove.textContent = "\u00d7";
+        row.appendChild(remove);
+        item.appendChild(row);
+        var input = document.createElement("input");
+        input.type = "hidden";
+        input.className = "fill-id";
+        input.value = id;
+        item.appendChild(input);
+        box.querySelector("[data-fill-list]").appendChild(item);
+        card.classList.remove("is-picked");
+        recompute();
+    }
+
+    function pickedCard() {
+        return document.querySelector("[data-stack] .decision-card.is-picked");
+    }
+
+    document.addEventListener("dragover", function (event) {
+        var box = event.target.closest && event.target.closest("[data-fill-box]");
+        if (!box) return;
+        event.preventDefault();
+        event.stopPropagation();
+        document.querySelectorAll(".is-over").forEach(function (other) { if (other !== box) other.classList.remove("is-over"); });
+        box.classList.add("is-over");
+    }, true);
+
+    document.addEventListener("dragleave", function (event) {
+        var box = event.target.closest && event.target.closest("[data-fill-box]");
+        if (box && !box.contains(event.relatedTarget)) box.classList.remove("is-over");
+    }, true);
+
+    document.addEventListener("drop", function (event) {
+        var box = event.target.closest && event.target.closest("[data-fill-box]");
+        if (!box) return;
+        event.preventDefault();
+        event.stopPropagation();
+        box.classList.remove("is-over");
+        var payload = event.dataTransfer.getData("text/plain").split(":");
+        if (payload[0] !== "h") return;
+        addFill(box, stackCard(payload[1]));
+    }, true);
+
+    document.addEventListener("click", function (event) {
+        var box = event.target.closest && event.target.closest("[data-fill-box]");
+        if (!box) return;
+        if (event.target.closest("a")) return;
+        event.stopPropagation();
+        var remove = event.target.closest("[data-fill-remove]");
+        if (remove) {
+            event.preventDefault();
+            remove.closest("[data-fill-item]").remove();
+            note(box, "");
+            recompute();
+            return;
+        }
+        var card = pickedCard();
+        if (card) {
+            event.preventDefault();
+            addFill(box, card);
+        } else if (event.target.closest("[data-fill-drop]")) {
+            note(box, "Drag a hitter here, or pick one from the list and then tap this box.");
+        }
+    }, true);
+
+    // A finger dragged from the list onto a fill-in box adds him there, not as the starter.
+    document.addEventListener("pointerup", function (event) {
+        var card = event.target.closest && event.target.closest("[data-stack] .decision-card");
+        if (!card) return;
+        var under = document.elementFromPoint(event.clientX, event.clientY);
+        var box = under && under.closest("[data-fill-box]");
+        if (!box) return;
+        event.stopPropagation();
+        addFill(box, card);
+    }, true);
+
+    ["click", "drop", "dragend", "pointerup"].forEach(function (type) {
+        document.addEventListener(type, function () { window.setTimeout(recompute, 0); });
+    });
+    var form = document.querySelector(".lineup-column") && document.querySelector(".lineup-column").closest("form");
+    if (form) form.addEventListener("submit", recompute);
+    recompute();
+})();
+</script>

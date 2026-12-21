@@ -1,5 +1,5 @@
 {# ABOUTME: One team's public lineups for a half: vs Lefty on the left, vs Righty on the right. #}
-{# ABOUTME: Then the season's plate appearances by position. Readable by anyone; the owner and the commissioner get the link to set them. #}
+{# ABOUTME: Each spot shows how much of its plate appearances its starter and fill-ins cover. Readable by anyone; the owner and the commissioner get the link to set them. #}
 {% extends "base.html" %}
 
 {% block content %}
@@ -30,12 +30,11 @@
 {% if not plan %}
 <p class="text-sm">{{ team.abbreviation }} has not filed lineups for this half.</p>
 {% else %}
+{% include "includes/lineup_cover_note.html" %}
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 text-sm">
     {% for prefix, label, slots in lineup_columns %}
     {% include "includes/lineup_column.html" with editable=False %}
     {% endfor %}
 </div>
 {% endif %}
-{% include "includes/playing_time.html" with can_edit=False %}
-{% if can_edit and is_open %}<p class="text-sm"><a href="{{ playing_time_edit_url }}#playing-time" class="underline font-bold">Set playing time</a></p>{% endif %}
 {% endblock %}

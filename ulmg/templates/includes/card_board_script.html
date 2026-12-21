@@ -307,6 +307,9 @@
         var bChoices = b.querySelector("[data-position-main]");
         if (aChoices && bChoices) swapChildren(aChoices, bChoices);
         swapValue(a, b, ".position-value");
+        var aFills = a.querySelector("[data-fill-list]");
+        var bFills = b.querySelector("[data-fill-list]");
+        if (aFills && bFills) swapChildren(aFills, bFills);
         a.querySelectorAll(".is-picked").forEach(function (card) { card.classList.remove("is-picked"); });
         b.querySelectorAll(".is-picked").forEach(function (card) { card.classList.remove("is-picked"); });
         picked = null;
