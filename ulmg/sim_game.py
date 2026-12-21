@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from django.db import transaction
 from django.utils import timezone
 
-from ulmg import box_score, cards, computer_manager, depth_pacing, dice_card, engine_client, game_field, game_hud, models, park as home_park, plans, roster_moves, schedule, season_record, usage, utils
+from ulmg import box_score, cards, computer_manager, depth_pacing, dice_card, engine_client, game_field, game_hud, lineup_depth, models, park as home_park, plans, roster_moves, schedule, season_record, usage, utils
 
 Event = models.GameEvent
 
@@ -1477,11 +1477,12 @@ def _opening_starter(play, side, human, planned):
 def _opening_charts(play, side):
     """{position: player ids} for spots with a depth chart, in the order the filed card would start them."""
     team = team_for(play.game, side)
-    pacer = depth_pacing.lineup_pacer(team, play.season)
+    vs = play.sheet_side(side).get("vs")
+    hand = lineup_depth.VS_LHP if vs == plans.LEFT else lineup_depth.VS_RHP
+    pacer = depth_pacing.lineup_pacer(team, play.season, play.game.series.slot.half, hand)
     if not pacer:
         return {}
     plan = plans.find_plan(team, play.season, play.game.series.slot.half)
-    vs = play.sheet_side(side).get("vs")
     entries = []
     if plan is not None:
         entries = plan.lineup_vs_lhp if vs == plans.LEFT else plan.lineup_vs_rhp

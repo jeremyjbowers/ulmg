@@ -225,6 +225,79 @@ def lineup_errors(team, season, entries, label, roster_problem):
     return errors
 
 
+# The keys of a plan's fill-ins, one for each lineup card.
+FILL_VS_LHP = "vs_lhp"
+FILL_VS_RHP = "vs_rhp"
+FILL_LABELS = {FILL_VS_LHP: "Fill-ins vs LHP", FILL_VS_RHP: "Fill-ins vs RHP"}
+
+
+def fill_errors(team, season, fills, cards_by_hand, roster_problem):
+    """
+    Rule errors for the fill-ins under the lineup cards. fills are
+    {"vs_lhp" or "vs_rhp": {position: [Player]}} and cards_by_hand the
+    lineup entries for each card. A fill-in is a hitter on the roster who
+    can play the position and does not start on that card. He is down
+    once at a spot.
+    """
+    errors = []
+    for hand, by_position in (fills or {}).items():
+        label = FILL_LABELS.get(hand)
+        if label is None:
+            errors.append(f"{hand} is not a lineup card.")
+            continue
+        starting = {entry["player"].id for entry in cards_by_hand.get(hand) or []}
+        players = [player for group in by_position.values() for player in group]
+        card_rows = {
+            card.player_id: card
+            for card in models.Card.objects.filter(player__in=players, season=season - 1)
+        }
+        cards.load_played_positions(players, season - 1)
+        for position, group in by_position.items():
+            if position not in LINEUP_POSITIONS:
+                errors.append(f"{label}: {position} is not a lineup position.")
+                continue
+            seen = set()
+            for player in group:
+                if player.id in seen:
+                    errors.append(f"{label}: {player.name} is down twice at {position}.")
+                    continue
+                seen.add(player.id)
+                roster = roster_problem(player)
+                if roster:
+                    errors.append(f"{label}: {roster}")
+                if is_pitcher(player):
+                    errors.append(f"{label}: {player.name} is a pitcher; pitchers do not hit.")
+                    continue
+                if player.id in starting:
+                    errors.append(f"{label}: {player.name} starts on this card, so he can't fill in at {position}.")
+                    continue
+                card = card_rows.get(player.id)
+                reason = cards.cannot_play(
+                    player,
+                    position,
+                    card.defense if card is not None else None,
+                    cards.playing_primary(card, player),
+                    season,
+                )
+                if reason:
+                    errors.append(f"{label}: {reason}")
+    return errors
+
+
+def stored_fills(fills, dropped=()):
+    """Fill-ins as stored: {hand: {position: [player ids]}}, leaving out dropped players and empty spots."""
+    stored = {}
+    for hand, by_position in (fills or {}).items():
+        kept = {}
+        for position, group in by_position.items():
+            ids = [player.id for player in group if player.id not in dropped]
+            if ids:
+                kept[position] = ids
+        if kept:
+            stored[hand] = kept
+    return stored
+
+
 def stored_lineup(entries):
     """Lineup entries as stored: [{"player": id, "position": code}] in batting order."""
     return [
@@ -1143,12 +1216,15 @@ def _pull_player(plan, player_id):
 def save_lineups(
     plan, *, lineup_vs_lhp, lineup_vs_rhp, starter_hook=None,
     pinch_vs_rhp=None, pinch_vs_lhp=None, defensive_replacements=None,
+    lineup_fills=None,
 ):
     """
     Save the two lineup cards, the starter hook, and the pinch-hitter and
     defensive-replacement lists. A list of None keeps the plan's. Lineups
     stay until the next save. A player sent to AAA who is not on the home
     roster is left off the cards. Someone the home roster still names stays.
+    lineup_fills, {"vs_lhp" or "vs_rhp": {position: [Player]}}, are the
+    fill-ins under each card's spots. None keeps the plan's.
     This does not touch the rotation or the schedule's starters.
     """
     if not is_open(plan.half):
@@ -1168,6 +1244,14 @@ def save_lineups(
         rosters,
         [("Lineup vs LHP", lineup_vs_lhp), ("Lineup vs RHP", lineup_vs_rhp)],
     )
+    if lineup_fills is not None:
+        errors += fill_errors(
+            plan.team,
+            plan.season,
+            lineup_fills,
+            {FILL_VS_LHP: lineup_vs_lhp, FILL_VS_RHP: lineup_vs_rhp},
+            roster_problem,
+        )
     errors += starter_hook_errors(starter_hook)
     orders = {
         "pinch_vs_rhp": pinch_vs_rhp,
@@ -1184,8 +1268,14 @@ def save_lineups(
     if errors:
         raise PlanError(_unique_errors(errors))
 
+    filled = [
+        player
+        for by_position in (lineup_fills or {}).values()
+        for players in by_position.values()
+        for player in players
+    ]
     dropped = _away_sent_down_ids(
-        [entry["player"] for entry in lineup_vs_lhp + lineup_vs_rhp],
+        [entry["player"] for entry in lineup_vs_lhp + lineup_vs_rhp] + filled,
         plan.team,
         plan.season,
         plan.half,
@@ -1193,6 +1283,8 @@ def save_lineups(
     with transaction.atomic():
         plan.lineup_vs_lhp = stored_lineup(_without_sent_down_entries(lineup_vs_lhp, dropped))
         plan.lineup_vs_rhp = stored_lineup(_without_sent_down_entries(lineup_vs_rhp, dropped))
+        if lineup_fills is not None:
+            plan.lineup_fills = stored_fills(lineup_fills, dropped)
         if starter_hook is not None:
             plan.starter_hook = starter_hook
         for key, players in orders.items():
@@ -1821,10 +1913,11 @@ class PlanBook:
             self.players.update(_players_by_id(missing))
         return [self.players.get(i) for i in ids]
 
-    def _pacer(self, team):
-        if team.id not in self.pacers:
-            self.pacers[team.id] = depth_pacing.lineup_pacer(team, self.season)
-        return self.pacers[team.id]
+    def _pacer(self, team, vs):
+        hand = FILL_VS_LHP if vs == LEFT else FILL_VS_RHP
+        if (team.id, hand) not in self.pacers:
+            self.pacers[(team.id, hand)] = depth_pacing.lineup_pacer(team, self.season, self.half, hand)
+        return self.pacers[(team.id, hand)]
 
     def _is_capped(self, player_id):
         if player_id not in self.capped:
@@ -1832,13 +1925,13 @@ class PlanBook:
             self.capped[player_id] = player is None or is_capped_batter(player, self.season)
         return self.capped[player_id]
 
-    def _paced(self, game, team, stored, eligible):
+    def _paced(self, game, team, stored, eligible, vs):
         """
-        The card's lineup with the depth chart's starters for the day. Days
-        read in order count each paced lineup toward the next one, so a
-        plan page shows the split as it would play out.
+        The card's lineup with the fill-ins' starts for the day. vs is the
+        opposing starter's hand. Days read in order count each paced lineup
+        toward the next one, so a plan page shows the split as it would play out.
         """
-        pacer = self._pacer(team)
+        pacer = self._pacer(team, vs)
         if not pacer:
             return list(stored)
 
@@ -1956,7 +2049,7 @@ class PlanBook:
         players = self._resolve([e["player"] for e in stored])
         return [(p, e["position"]) for p, e in zip(players, stored) if p is not None]
 
-    def _without_ineligible(self, game, team, stored, eligible):
+    def _without_ineligible(self, game, team, stored, eligible, vs):
         """
         A lineup spot whose batter is not on this game's roster is open.
         Home games keep a player the half opened with. Road games drop a
@@ -1969,7 +2062,7 @@ class PlanBook:
             entry if entry.get("player") in eligible else {"player": None, "position": entry["position"]}
             for entry in stored
         ]
-        return self._fill_open_spots(game, team, list(stored), opened, self._pacer(team), eligible)
+        return self._fill_open_spots(game, team, list(stored), opened, self._pacer(team, vs), eligible)
 
     def live_side(self, game, team, opponent):
         """
@@ -1998,10 +2091,10 @@ class PlanBook:
             stored = manual
         elif plan:
             card = plan.lineup_vs_lhp if vs == LEFT else plan.lineup_vs_rhp
-            stored = self._paced(game, team, card, eligible)
+            stored = self._paced(game, team, card, eligible, vs)
         else:
             stored = []
-        stored = self._without_ineligible(game, team, stored, eligible)
+        stored = self._without_ineligible(game, team, stored, eligible, vs)
         if plan and not manual:
             paced = stored != list(card)
         lineup = self._lineup(stored)

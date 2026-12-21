@@ -1,9 +1,9 @@
-# ABOUTME: Fills both lineup cards and the position depth chart from the current roster.
+# ABOUTME: Fills both lineup cards from the current roster and clears the fill-ins under them.
 # ABOUTME: A strategy orders the nine batters by a stat the cards and rate lines already store.
 
 from django.db import transaction
 
-from ulmg import cards, depth, models, plans, roster_moves, usage
+from ulmg import cards, models, plans, roster_moves, usage
 
 # What the Computer page offers. The note is the ordering rule, in the words a manager reads.
 STRATEGIES = (
@@ -46,7 +46,7 @@ def strategy_choices():
 
 def fill(plan, strategy):
     """
-    Write both lineup cards and the nine position rows of the depth chart.
+    Write both lineup cards and clear the fill-ins under them.
 
     The same nine hitters start both cards, at the same positions. Against a
     left-handed starter the batting order uses the vs-left rate line, and
@@ -82,11 +82,8 @@ def fill(plan, strategy):
             plan,
             lineup_vs_lhp=_entries(vs_lhp),
             lineup_vs_rhp=_entries(vs_rhp),
+            lineup_fills={},
         )
-        try:
-            _write_depth(plan.team, plan.season, assigned)
-        except depth.DepthError as error:
-            raise plans.PlanError(error.errors)
     return plan
 
 
@@ -253,14 +250,6 @@ def _entries(order):
         {"order": index, "player": player, "position": position}
         for index, (player, position) in enumerate(order, start=1)
     ]
-
-
-def _write_depth(team, season, assigned):
-    """The nine starters, each unlimited at his position. Starts and bullpen innings stay."""
-    chart = depth.ensure(team, season)
-    chart.assignments.filter(bucket__in=plans.LINEUP_POSITIONS).delete()
-    for player, position in assigned:
-        depth.add_player(chart, player, position, None, True)
 
 
 def _line(card, hand):

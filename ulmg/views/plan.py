@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 
-from ulmg import computer_manager, decision_cards, depth, lineup_fill, models, plans, roster_moves, usage, utils
+from ulmg import computer_manager, decision_cards, depth, lineup_depth, lineup_fill, models, plans, roster_moves, usage, utils
 from ulmg.views import depth as depth_views
 from ulmg.season_paths import bounce, season_url
 
@@ -146,20 +146,29 @@ def _int_or_none(value):
 class FormState:
     """The lineup editor's selections, from a saved plan or from a posted form."""
 
-    def __init__(self, lineups, starter_hook, orders):
+    def __init__(self, lineups, starter_hook, orders, fills=None):
         self.lineups = lineups
         self.starter_hook = starter_hook
         self.orders = orders
+        # {prefix: {batting order: [player ids]}}: the fill-ins under each spot.
+        self.fills = fills or {prefix: {} for prefix, _ in LINEUP_COLUMNS}
 
     @classmethod
     def from_plan(cls, plan):
+        lineups = {
+            "vs_lhp": _lineup_rows(plan.lineup_vs_lhp),
+            "vs_rhp": _lineup_rows(plan.lineup_vs_rhp),
+        }
+        saved = lineup_depth.stored_fills(plan)
+        fills = {
+            prefix: {order: list(saved[prefix].get(position) or []) for order, _, position in rows}
+            for prefix, rows in lineups.items()
+        }
         return cls(
-            {
-                "vs_lhp": _lineup_rows(plan.lineup_vs_lhp),
-                "vs_rhp": _lineup_rows(plan.lineup_vs_rhp),
-            },
+            lineups,
             plan.starter_hook,
             {name: list(getattr(plan, name) or []) for name, _, _ in ORDER_LISTS},
+            fills,
         )
 
     @classmethod
@@ -168,7 +177,23 @@ class FormState:
             {prefix: _posted_lineup_rows(post, prefix) for prefix, _ in LINEUP_COLUMNS},
             post.get("starter_hook"),
             {name: _posted_ids(post, name) for name, _, _ in ORDER_LISTS},
+            {
+                prefix: {order: _posted_ids(post, f"{prefix}_fill_{order}") for order in range(1, plans.LINEUP_SIZE + 1)}
+                for prefix, _ in LINEUP_COLUMNS
+            },
         )
+
+    def fills_by_position(self):
+        """The fill-ins as {prefix: {position: [player ids]}}, each under the position its spot plays."""
+        result = {}
+        for prefix, rows in self.lineups.items():
+            by_position = {}
+            for order, _, position in rows:
+                ids = self.fills.get(prefix, {}).get(order) or []
+                if ids and position:
+                    by_position.setdefault(position, []).extend(ids)
+            result[prefix] = by_position
+        return result
 
 
 def _posted_lineup_rows(post, prefix):
@@ -231,13 +256,26 @@ def _lineup_fields(state):
         ids |= {player_id for _, player_id, _ in rows if player_id is not None}
     for player_ids in state.orders.values():
         ids |= set(player_ids)
+    fills = state.fills_by_position()
+    for by_position in fills.values():
+        for player_ids in by_position.values():
+            ids |= set(player_ids)
     players = models.Player.objects.in_bulk(ids)
     errors = []
     fields = {
         "lineup_vs_lhp": _entries(state.lineups["vs_lhp"], players, errors, "Lineup vs LHP"),
         "lineup_vs_rhp": _entries(state.lineups["vs_rhp"], players, errors, "Lineup vs RHP"),
         "starter_hook": state.starter_hook,
+        "lineup_fills": {},
     }
+    for prefix, by_position in fills.items():
+        for position, player_ids in by_position.items():
+            for player_id in player_ids:
+                player = players.get(player_id)
+                if player is None:
+                    errors.append(f"{plans.FILL_LABELS[prefix]}: that player is not a player.")
+                    continue
+                fields["lineup_fills"].setdefault(prefix, {}).setdefault(position, []).append(player)
     for name, label, _ in ORDER_LISTS:
         found = []
         for player_id in state.orders[name]:
@@ -632,13 +670,6 @@ def _half_note(half):
 
 # Where each page's playing time is: the lineup positions, the rotation's starts or the bullpen's innings.
 PLAYING_TIME_NOTES = {
-    "lineups": (
-        "Split each position's plate appearances for the season among the hitters who should get them. "
-        "A hitter can be down at more than one position, up to his PA cap. When the computer sets a lineup, "
-        "each position goes to whoever filed there is furthest behind his share, and the day's lineup card "
-        "breaks a near tie, so the card still decides which days against which hand. Whatever a position "
-        "is short goes to the card's starter there. A position with nobody filed plays the card."
-    ),
     "rotation": (
         "Give a starter a number of starts and the rotation skips his turn once he has made or is down for "
         "that many; the next starter in order takes it. A starter with no number pitches every turn up to "
@@ -655,10 +686,7 @@ PLAYING_TIME_NOTES = {
 def _playing_time(team, season, section, errors=()):
     """The page's part of the season depth chart: its spots, who they use, and the note on how the computer reads it."""
     chart = depth.describe(team, season)
-    if section == "lineups":
-        spots = chart.hitting
-        players = [line for line in chart.players if line.plate_appearances]
-    elif section == "rotation":
+    if section == "rotation":
         spots = [chart.rotation]
         players = [line for line in chart.players if line.starts]
     else:
@@ -681,6 +709,48 @@ def _saved_spot(request, team, season, url):
         return None, errors
     messages.success(request, "Saved the playing time.")
     return redirect(f"{url}#playing-time"), []
+
+
+# A spot at 100% is green. A spot still short is orange.
+COVERED_COLOR = "#15803d"
+SHORT_COLOR = "#c2410c"
+
+
+def _editor_coverage(team, season, half, state, hitters):
+    """The Coverage of the editor's two cards as they stand, with a budget for every hitter on the page."""
+    cards = {
+        prefix: [{"player": player_id, "position": position} for _, player_id, position in rows]
+        for prefix, rows in state.lineups.items()
+    }
+    fills = state.fills_by_position()
+    ids = {entry["player"] for entries in cards.values() for entry in entries if entry["player"] is not None}
+    ids |= {player_id for by_position in fills.values() for group in by_position.values() for player_id in group}
+    ids |= {player.id for player in hitters}
+    players = list(models.Player.objects.filter(id__in=ids))
+    half_count, season_count = lineup_depth.season_counts(team, season, half)
+    budgets = lineup_depth.budgets_for(players, season, half, half_count, season_count)
+    targets = lineup_depth.targets(half_count, season_count, lineup_depth.left_share(season))
+    return lineup_depth.cover(cards, fills, targets, budgets)
+
+
+def _cover_slots(slots, spots, cards):
+    """Put each spot's share, its percent and its fill-ins' cards on the lineup slots, in batting order."""
+    for slot, item in zip(slots, spots):
+        empty = item.starter is None
+        slot["cover"] = {
+            "percent": 0 if empty else item.percent,
+            "color": COVERED_COLOR if not empty and item.percent >= 100 else SHORT_COLOR,
+            "starter_pa": item.starter_pa,
+            "target": item.target,
+            "short": item.target if empty else item.short,
+            "unlimited": item.unlimited,
+            "empty": empty,
+        }
+        slot["fills"] = [
+            {"player_id": player_id, "pa": pa, "card": cards.get(player_id)}
+            for player_id, pa in item.fills
+        ]
+        slot["fill_open"] = bool(slot["fills"]) or (not empty and not item.unlimited)
 
 
 def _common(request, team, half, season):
@@ -723,6 +793,14 @@ def team_plan(request, abbreviation, half, season=None):
         players = list(models.Player.objects.filter(id__in=hitters))
         cards = _built_cards(players, season, "h")
         capped = {player.id for player in players if plans.is_capped_batter(player, season)}
+        coverage = lineup_depth.describe(plan)
+        filled = {
+            player_id
+            for spots in coverage.spots.values()
+            for item in spots
+            for player_id, _ in item.fills
+        }
+        cards = _with_missing(cards, list(filled), season, "h")
         columns = []
         for prefix, label in LINEUP_COLUMNS:
             stored = plan.lineup_vs_lhp if prefix == "vs_lhp" else plan.lineup_vs_rhp
@@ -730,27 +808,40 @@ def team_plan(request, abbreviation, half, season=None):
             for slot in slots:
                 if slot["card"] is not None:
                     slot["card"] = {**slot["card"], "capped": slot["card"]["player"].id in capped}
+            _cover_slots(slots, coverage.spots.get(prefix, []), cards)
             columns.append((prefix, label, slots))
         context["lineup_columns"] = columns
-    context["playing_time"] = _playing_time(team, season, "lineups")
-    context["playing_time_edit_url"] = _edit_url(team, half, season)
+        context["lineup_targets"] = coverage.targets
     return render(request, "team_plan.html", context)
 
 
-def _editor_context(request, team, half, season, state, errors, spot_errors=()):
+def _editor_context(request, team, half, season, state, errors):
     context = _common(request, team, half, season)
-    context["playing_time"] = _playing_time(team, season, "lineups", spot_errors)
     roster = _roster(team, season, half)
     cards = _built_cards(roster["hitters"], season, "h")
+    coverage = _editor_coverage(team, season, half, state, roster["hitters"])
+    for player_id, card in cards.items():
+        budget = coverage.budgets.get(player_id)
+        card["budget"] = "unlimited" if budget is None else str(budget)
+    filled = [
+        player_id
+        for by_order in state.fills.values()
+        for player_ids in by_order.values()
+        for player_id in player_ids
+    ]
+    slot_cards = _with_missing(cards, filled, season, "h")
+    columns = []
+    for prefix, label in LINEUP_COLUMNS:
+        slots = _slots(state.lineups[prefix], slot_cards, season, "h")
+        _cover_slots(slots, coverage.spots.get(prefix, []), slot_cards)
+        columns.append((prefix, label, slots))
     context.update(roster)
     context.update(
         {
             "errors": errors,
             "hitter_cards": list(cards.values()),
-            "lineup_columns": [
-                (prefix, label, _slots(state.lineups[prefix], cards, season, "h"))
-                for prefix, label in LINEUP_COLUMNS
-            ],
+            "lineup_columns": columns,
+            "lineup_targets": coverage.targets,
             "order_lists": [
                 {
                     "name": name,
@@ -780,13 +871,7 @@ def team_plan_edit(request, abbreviation, half, season=None):
     plan = plans.find_plan(team, season, half) or models.HalfPlan(team=team, season=season, half=half)
 
     errors = []
-    spot_errors = []
-    if depth_views.is_spot_post(request):
-        done, spot_errors = _saved_spot(request, team, season, _edit_url(team, half, season))
-        if done:
-            return done
-        state = FormState.from_plan(plan)
-    elif request.method == "POST" and request.POST.get("clear_lineup"):
+    if request.method == "POST" and request.POST.get("clear_lineup"):
         which = request.POST.get("clear_lineup")
         try:
             plans.clear_lineup(plan, which)
@@ -810,8 +895,8 @@ def team_plan_edit(request, abbreviation, half, season=None):
     else:
         state = FormState.from_plan(plan)
 
-    context = _editor_context(request, team, half, season, state, errors, spot_errors)
-    return render(request, "team_plan_edit.html", context, status=400 if errors or spot_errors else 200)
+    context = _editor_context(request, team, half, season, state, errors)
+    return render(request, "team_plan_edit.html", context, status=400 if errors else 200)
 
 
 @never_cache
@@ -1047,7 +1132,7 @@ def team_plan_bullpen(request, abbreviation, half, season=None):
 
 @never_cache
 def team_plan_computer(request, abbreviation, half, season=None):
-    """Bullpen usage, the four rates, and filling lineups and the depth chart."""
+    """Bullpen usage, the four rates, and filling the lineup cards."""
     team = _team_and_half(abbreviation, half)
     bounced = bounce(
         request,
@@ -1074,7 +1159,7 @@ def team_plan_computer(request, abbreviation, half, season=None):
             except plans.PlanError as error:
                 errors = error.errors
             else:
-                messages.success(request, "Filled the lineups and the depth chart.")
+                messages.success(request, "Filled the lineups.")
                 return redirect(_computer_url(team, half, season))
         else:
             state = _manager_from_post(request.POST)
