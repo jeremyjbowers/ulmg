@@ -1,5 +1,5 @@
 {# ABOUTME: The closer, single-inning relief, multi-inning relief, and one starter MIRP. #}
-{# ABOUTME: Anyone can read it. The owner and the commissioner drag pitchers into the roles, save, and plan each reliever's innings. Usage is on the Computer page. #}
+{# ABOUTME: Anyone can read it. The owner and the commissioner drag pitchers into the roles, save, and see each group's innings this half fill to 100%. Usage is on the Computer page. #}
 {% extends "base.html" %}
 
 {% block content %}
@@ -49,10 +49,16 @@
                 <p class="text-xs text-gray-600 mt-1">{{ note }}</p>
                 {% endfor %}
             </div>
+            {% include "includes/bullpen_innings.html" %}
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {% for group in bullpen_groups %}
-                <div data-bullpen-group="{{ group.name }}">
-                    <h3 class="font-bold border-b border-gray-300 mb-1">{{ group.label }}</h3>
+                <div data-bullpen-group="{{ group.name }}" data-target="{{ group.cover.target_outs }}">
+                    <div class="flex items-end justify-between gap-2 border-b border-gray-300 mb-1">
+                        <h3 class="font-bold">{{ group.label }}</h3>
+                        <span class="font-bold" data-cover-percent style="color: {{ group.cover.color }}">{{ group.cover.percent }}%</span>
+                    </div>
+                    <div class="text-xs text-gray-700" data-cover-line>Needs {{ group.cover.target }} IP &middot; covered {{ group.cover.covered }}</div>
+                    <div class="pen-bar mb-1"><div data-cover-bar style="width: {{ group.cover.percent }}%; background: {{ group.cover.color }}"></div></div>
                     <p class="text-xs text-gray-600 mb-2">{{ group.note }}</p>
                     <div class="space-y-2">
                         {% for slot in group.slots %}
@@ -64,11 +70,13 @@
                             <div class="slot-body">
                                 {% if slot.card %}{% include "includes/decision_card.html" with card=slot.card %}{% endif %}
                             </div>
+                            <p class="text-xs text-gray-700" data-arm-note>{% if slot.arm %}{% if slot.arm.spare %}{{ slot.arm.give }} IP here &middot; {{ slot.arm.spare }} spare{% else %}{{ slot.arm.give }} IP here{% endif %}{% endif %}</p>
                             {% if can_edit %}<input type="hidden" class="player-id" name="{{ group.name }}" value="{{ slot.player_id }}">{% endif %}
                             {% if can_edit %}{% include "includes/pitcher_hook.html" with pitcher_hooks=pitcher_hooks %}{% endif %}
                         </div>
                         {% endfor %}
                     </div>
+                    <p class="pen-short text-xs mt-1" data-group-short{% if not group.cover.short %} hidden{% endif %}>Short {{ group.cover.short }} IP{% if can_edit %}: drag a reliever into an empty slot{% endif %}.</p>
                 </div>
                 {% endfor %}
             </div>
@@ -77,7 +85,7 @@
             {% endif %}
         </form>
     </div>
-    {% if can_edit %}{% include "includes/card_board_script.html" %}{% endif %}
+    {% if can_edit %}{% include "includes/card_board_script.html" %}{% include "includes/bullpen_innings_script.html" %}{% endif %}
     {% include "includes/playing_time.html" %}
     {% endif %}
 </div>

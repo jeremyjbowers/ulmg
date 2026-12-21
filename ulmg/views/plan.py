@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 
-from ulmg import computer_manager, decision_cards, depth, lineup_depth, lineup_fill, models, plans, roster_moves, usage, utils
+from ulmg import bullpen_depth, computer_manager, decision_cards, depth, lineup_depth, lineup_fill, models, plans, roster_moves, usage, utils
 from ulmg.views import depth as depth_views
 from ulmg.season_paths import bounce, season_url
 
@@ -20,7 +20,13 @@ from ulmg.season_paths import bounce, season_url
 ROTATION_SLOTS = 6
 # Empty slots on the bullpen page. A role that already names more arms shows every one of them.
 BULLPEN_GROUPS = (
-    ("closer", "Closer", 1, "The 9th or later, in a save."),
+    (
+        "closer",
+        "Closer",
+        2,
+        "The 9th or later, in a save. Arms under him are backup closers, used in order "
+        "when he has no innings or rest left.",
+    ),
     (
         "sirp",
         "SIRP",
@@ -581,7 +587,7 @@ def _posted_starter_mirp(post, errors):
 
 def _bullpen_from_plan(plan):
     return {
-        "closer": [plan.closer_id] if plan.closer_id else [],
+        "closer": ([plan.closer_id] if plan.closer_id else []) + list(plan.closer_backups or []),
         "sirp": list(plan.sirp or []),
         "mirp": list(plan.mirp or []),
         "bullpen_logic": plan.bullpen_logic or models.HalfPlan.TRADITIONAL_PEN,
@@ -653,7 +659,7 @@ def _tendency_fields(kind, selected):
 
 def _bullpen_from_post(post):
     return {
-        "closer": _posted_ids(post, "closer")[:1],
+        "closer": _posted_ids(post, "closer"),
         "sirp": _posted_ids(post, "sirp"),
         "mirp": _posted_ids(post, "mirp"),
         "bullpen_logic": post.get("bullpen_logic"),
@@ -1011,21 +1017,36 @@ def _bullpen_context(
         adv_values = computer_manager.form_values(
             computer_manager.rules_for_display(logic, state.get("bullpen_rules"))
         )
+    plan = plans.find_plan(team, season, half) or models.HalfPlan(team=team, season=season, half=half)
+    plan.bullpen_logic, plan.bullpen_rules = logic, state.get("bullpen_rules") or {}
+    pen = _pen_coverage(plan, state, rotation_ids, cards)
+    can_edit = context.get("can_edit")
     context.update(
         {
             "errors": errors,
             "pitcher_cards": list(cards.values()),
+            "pen": pen,
             "bullpen_groups": [
                 {
                     "name": name,
                     "label": label,
                     "note": note,
-                    "slots": _annotate_hooks(
-                        _padded_slots(
-                            state[name], cards, season, count, half=half, extra_mirp_id=starter_mirp_id
+                    "cover": pen["groups"][name],
+                    "slots": _with_arm_notes(
+                        _annotate_hooks(
+                            _padded_slots(
+                                state[name],
+                                cards,
+                                season,
+                                max(count, len([i for i in state[name] if i]) + 1) if can_edit else count,
+                                half=half,
+                                extra_mirp_id=starter_mirp_id,
+                            ),
+                            hooks,
+                            lambda index, group=name: f"{group}_{index}",
                         ),
-                        hooks,
-                        lambda index, group=name: f"{group}_{index}",
+                        pen["groups"][name],
+                        pen["budgets"],
                     ),
                 }
                 for name, label, count, note in BULLPEN_GROUPS
@@ -1053,6 +1074,80 @@ def _bullpen_context(
     context["starter_mirp_id"] = starter_mirp_id
     context["starter_mirp"] = next((player for player in choices if player.id == starter_mirp_id), None)
     return context
+
+
+def _cover_color(percent):
+    return COVERED_COLOR if percent >= 100 else SHORT_COLOR
+
+
+def _group_cover(group):
+    """One bullpen group's innings for the page: target, covered, percent, short, and each arm's share."""
+    return {
+        "target": bullpen_depth.innings(group.target),
+        "target_outs": group.target,
+        "covered": bullpen_depth.innings(group.covered),
+        "percent": group.percent,
+        "short": bullpen_depth.innings(group.short),
+        "color": _cover_color(group.percent),
+        "arms": {
+            arm.player: {"give": bullpen_depth.innings(arm.give), "spare": bullpen_depth.innings(arm.spare)}
+            for arm in group.arms
+        },
+    }
+
+
+def _pen_coverage(plan, state, rotation_ids, cards):
+    """
+    The bullpen's innings this half as the page shows them, for the arms in
+    state and the plan's rotation. Each pitcher card gets the relief outs he
+    can give, for the page's script.
+    """
+    groups = {name: [player_id for player_id in state[name] if player_id] for name, _, _, _ in BULLPEN_GROUPS}
+    found = bullpen_depth.inputs(plan, groups=groups, rotation=rotation_ids, others=list(cards))
+    coverage = bullpen_depth.describe_inputs(found, plan.bullpen_logic, plan.bullpen_rules)
+    for player_id, card in cards.items():
+        card["relief_outs"] = found.budgets.get(player_id)
+    labels = dict(models.HalfPlan.BULLPEN_LOGIC_CHOICES)
+    comparison = [
+        {
+            "label": row.label,
+            "current": row.logic == plan.bullpen_logic,
+            "cells": [
+                {"percent": group.percent, "color": _cover_color(group.percent)}
+                for group in (row.coverage.groups[name] for name in bullpen_depth.GROUPS)
+            ],
+            "in_group": bullpen_depth.innings(row.coverage.covered),
+        }
+        for row in bullpen_depth.compare(plan, found=found)
+    ]
+    short = bullpen_depth.innings(coverage.short)
+    return {
+        "games": coverage.games,
+        "start_innings": round(coverage.start_outs / 3, 1),
+        "need": bullpen_depth.innings(coverage.need),
+        "need_outs": coverage.need,
+        "covered": bullpen_depth.innings(coverage.covered),
+        "spare": bullpen_depth.innings(coverage.spare),
+        "short": short,
+        "short_color": _cover_color(0 if short else 100),
+        "usage_label": labels.get(plan.bullpen_logic, labels[models.HalfPlan.TRADITIONAL_PEN]),
+        "advanced": plan.bullpen_logic == models.HalfPlan.ADVANCED_PEN,
+        "closer_outings": coverage.closer_outings,
+        "one_arm_outings": coverage.one_arm_outings,
+        "needs_backup": coverage.closer_outings > coverage.one_arm_outings and len(groups["closer"]) < 2,
+        "groups": {name: _group_cover(coverage.groups[name]) for name in bullpen_depth.GROUPS},
+        "comparison": comparison,
+        "budgets": found.budgets,
+    }
+
+
+def _with_arm_notes(slots, cover, budgets):
+    """Each filled slot's innings: what his group takes from him and what is left over."""
+    for slot in slots:
+        slot["arm"] = cover["arms"].get(slot["player_id"]) if slot["player_id"] else None
+        if slot["card"] is not None and slot["player_id"]:
+            slot["card"]["relief_outs"] = budgets.get(slot["player_id"])
+    return slots
 
 
 @never_cache
@@ -1100,6 +1195,7 @@ def team_plan_bullpen(request, abbreviation, half, season=None):
                 warnings = plans.save_bullpen(
                     plan,
                     closer=found["closer"][0] if found["closer"] else None,
+                    closer_backups=found["closer"][1:],
                     sirp=found["sirp"],
                     mirp=found["mirp"],
                     bullpen_logic=state["bullpen_logic"],

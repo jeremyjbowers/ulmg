@@ -59,6 +59,7 @@ def _card_reasons(plan, day):
     pitcher_ids = [starter.id]
     if plan.closer_id:
         pitcher_ids.append(plan.closer_id)
+    pitcher_ids.extend(plan.closer_backups or [])
     pitcher_ids.extend(plan.sirp or [])
     pitcher_ids.extend(plan.mirp or [])
     hitter_ids = [entry["player"] for entry in list(plan.lineup_vs_lhp) + list(plan.lineup_vs_rhp)]

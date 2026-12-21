@@ -650,7 +650,8 @@ class Play:
         closer = self.player(sheet["closer"]) if sheet.get("closer") else None
         sirp_ids, mirp_ids = plans.sheet_relief_ids(sheet)
         groups = {
-            computer_manager.CLOSER: [closer] if closer is not None else [],
+            computer_manager.CLOSER: ([closer] if closer is not None else [])
+            + self.players(sheet.get("closer_backups") or []),
             computer_manager.SIRP: self.players(sirp_ids),
             computer_manager.MIRP: self.players(mirp_ids),
         }
@@ -670,7 +671,7 @@ class Play:
     def group_of(self, side, player):
         """The bullpen role the side's plan gives a pitcher, or OTHER."""
         sheet = self.sheet_side(side)
-        if sheet.get("closer") == player.id:
+        if sheet.get("closer") == player.id or player.id in (sheet.get("closer_backups") or []):
             return computer_manager.CLOSER
         sirp_ids, mirp_ids = plans.sheet_relief_ids(sheet)
         if player.id in sirp_ids:
@@ -724,7 +725,7 @@ class Play:
         closer = groups[computer_manager.CLOSER]
         order = computer_manager.bullpen_order(
             closer[0] if closer else None,
-            groups[computer_manager.SIRP],
+            closer[1:] + groups[computer_manager.SIRP],
             groups[computer_manager.MIRP],
             groups[computer_manager.OTHER],
         )
@@ -1432,7 +1433,7 @@ def _filed_card_problems(play, side):
     problems = []
     sirp_ids, mirp_ids = plans.sheet_relief_ids(sheet)
     pitchers = play.players(
-        [sheet.get("starter"), sheet.get("closer"), *sirp_ids, *mirp_ids]
+        [sheet.get("starter"), sheet.get("closer"), *(sheet.get("closer_backups") or []), *sirp_ids, *mirp_ids]
     )
     hitters = play.players([e["player"] for e in sheet.get("lineup") or []] + list(sheet.get("bench", [])))
     for p in pitchers:

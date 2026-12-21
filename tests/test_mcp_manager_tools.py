@@ -315,6 +315,24 @@ class ManagerGameToolsTest(TestCase):
         plan.refresh_from_db()
         self.assertEqual(plan.rotation, ids)
 
+    def test_the_bullpen_tools_save_backup_closers_and_read_the_innings(self):
+        backup = self.roster.relievers[1]
+        manager_ops.set_rotation(self.owner, season=SEASON, half=1, rotation=[p.id for p in self.roster.starters])
+        saved = manager_ops.set_bullpen(
+            self.owner, season=SEASON, half=1, closer=self.roster.relievers[0].id,
+            closer_backups=[backup.id], sirp=[], mirp=[self.roster.swingman.id],
+        )
+        self.assertEqual([p["id"] for p in saved["closer_backups"]], [backup.id])
+        innings = saved["innings"]
+        self.assertEqual(innings["usage"], "traditional")
+        self.assertEqual([g["group"] for g in innings["groups"]], ["closer", "sirp", "mirp"])
+        self.assertEqual([arm["id"] for arm in innings["groups"][0]["arms"]], [self.roster.relievers[0].id, backup.id])
+        self.assertIn("short", innings)
+        kept = manager_ops.set_bullpen(
+            self.owner, season=SEASON, half=1, closer=self.roster.relievers[0].id, sirp=[], mirp=[],
+        )
+        self.assertEqual([p["id"] for p in kept["closer_backups"]], [backup.id])
+
     def test_a_roster_move_is_the_roster_tabs_pair(self):
         before = manager_ops.get_roster_moves(self.other, abbreviation="ATL", season=SEASON, half=1)
         self.assertEqual(before["page"], f"/teams/atl/plan/1/{SEASON}/roster/")

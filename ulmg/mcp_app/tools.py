@@ -828,7 +828,7 @@ def _register_local_manager_tools(mcp: FastMCP) -> None:
         season: Optional[int] = None,
         half: Optional[int] = None,
     ) -> str:
-        """Club manager tool. Read the closer, SIRP, and MIRP. Same as the Game tab Bullpen page. Omit abbreviation for your club. Any key can read; the page is public."""
+        """Club manager tool. Read the closer, his backups, SIRP, and MIRP, and the innings each group needs this half under the club's usage and how much its arms cover. Same as the Game tab Bullpen page. Omit abbreviation for your club. Any key can read; the page is public."""
         owner = get_current_owner()
         try:
             data = await db_sync(
@@ -848,8 +848,9 @@ def _register_local_manager_tools(mcp: FastMCP) -> None:
         sirp: Optional[list] = None,
         mirp: Optional[list] = None,
         reliever_hooks: Optional[dict] = None,
+        closer_backups: Optional[list] = None,
     ) -> str:
-        """Club manager tool. Save the closer, SIRP, and MIRP. Same as the Game tab Bullpen page. reliever_hooks maps a pitcher id to quick, normal, or slow, or to {within, runs, fatigue} for his advanced hook. Bullpen usage stays on the Computer page. Needs a read-write key. Only that club's manager or the commissioner can save."""
+        """Club manager tool. Save the closer, his backups, SIRP, and MIRP. Same as the Game tab Bullpen page. closer_backups are pitcher ids the computer turns to, in order, when the closer has no innings or rest left; leave it out to keep the ones filed. reliever_hooks maps a pitcher id to quick, normal, or slow, or to {within, runs, fatigue} for his advanced hook. Bullpen usage stays on the Computer page. Needs a read-write key. Only that club's manager or the commissioner can save."""
         if not current_token_allows_write():
             return _dump(_READ_ONLY)
         owner = require_current_owner()
@@ -858,6 +859,7 @@ def _register_local_manager_tools(mcp: FastMCP) -> None:
                 manager_ops.set_bullpen, owner,
                 abbreviation=abbreviation, season=season, half=half,
                 closer=closer, sirp=sirp, mirp=mirp, reliever_hooks=reliever_hooks,
+                closer_backups=closer_backups,
             )
         except manager_ops.ManagerError as exc:
             return _dump(_manager_error(exc))
@@ -1210,11 +1212,13 @@ def _register_remote_manager_tools(mcp: FastMCP) -> None:
         sirp: Optional[list] = None,
         mirp: Optional[list] = None,
         reliever_hooks: Optional[dict] = None,
+        closer_backups: Optional[list] = None,
     ) -> str:
-        """Club manager tool. Save the bullpen roles. Same as the Game tab Bullpen page. reliever_hooks maps a pitcher id to quick, normal, or slow, or to {within, runs, fatigue} for his advanced hook. Needs a read-write key."""
+        """Club manager tool. Save the bullpen roles. Same as the Game tab Bullpen page. closer_backups are pitcher ids used, in order, when the closer has no innings or rest left. reliever_hooks maps a pitcher id to quick, normal, or slow, or to {within, runs, fatigue} for his advanced hook. Needs a read-write key."""
         body = _manager_body(
             abbreviation=abbreviation, season=season, half=half,
             closer=closer, sirp=sirp, mirp=mirp, reliever_hooks=reliever_hooks,
+            closer_backups=closer_backups,
         )
         return _dump(_http_json("POST", "/api/mcp/v1/bullpen/", body=body))
 

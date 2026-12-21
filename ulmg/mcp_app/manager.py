@@ -1,6 +1,6 @@
 # ABOUTME: Club-manager reads and writes for the Game tab.
 # ABOUTME: Lineups, rotation, bullpen, the computer manager, and roster moves call the page's own functions.
-from ulmg import computer_manager, league, models, plans, roster_moves, utils
+from ulmg import bullpen_depth, computer_manager, league, models, plans, roster_moves, utils
 from ulmg.mcp_app import serializers
 
 
@@ -360,21 +360,65 @@ def get_bullpen(owner, abbreviation=None, season=None, half=None):
         **_common(owner, team, season, half),
         "page": pages["bullpen"],
         "closer": _player(closer),
+        "closer_backups": _listed(plan.closer_backups if plan is not None else []),
         "sirp": _listed(plan.sirp if plan is not None else []),
         "mirp": _listed(plan.mirp if plan is not None else []),
         "reliever_hooks": {
             str(key): value for key, value in ((plan.reliever_hooks or {}) if plan is not None else {}).items()
         },
+        "innings": _bullpen_innings(plan),
+    }
+
+
+def _bullpen_innings(plan):
+    """The Bullpen page's innings coverage: what the pen owes this half and each group's share, in innings."""
+    if plan is None or plan.pk is None:
+        return None
+    coverage = bullpen_depth.describe(plan)
+    return {
+        "usage": coverage.logic,
+        "pen_needs": bullpen_depth.innings(coverage.need),
+        "covered_in_group": bullpen_depth.innings(coverage.covered),
+        "spare": bullpen_depth.innings(coverage.spare),
+        "short": bullpen_depth.innings(coverage.short),
+        "groups": [
+            {
+                "group": group.name,
+                "target": bullpen_depth.innings(group.target),
+                "covered": bullpen_depth.innings(group.covered),
+                "percent": group.percent,
+                "arms": [
+                    {
+                        "id": arm.player,
+                        "innings": bullpen_depth.innings(arm.give),
+                        "spare": bullpen_depth.innings(arm.spare),
+                    }
+                    for arm in group.arms
+                ],
+            }
+            for group in coverage.groups.values()
+        ],
     }
 
 
 def set_bullpen(
     owner, *, abbreviation=None, season=None, half=None, closer=None, sirp=None, mirp=None, reliever_hooks=None,
+    closer_backups=None,
 ):
-    """Save the three bullpen roles and each reliever's hook. Usage stays on the computer manager."""
+    """
+    Save the three bullpen roles and each reliever's hook. Usage stays on the
+    computer manager. closer_backups left out keeps the backups filed.
+    """
     team, season, half = _scope(owner, abbreviation, season, half)
     _editor(owner, team, _BULLPEN_DENIED)
     closer_player, sirp_players, mirp_players = _arms(closer, sirp, mirp)
+    backups = None
+    backup_ids = _ids(closer_backups, "closer_backups")
+    if backup_ids is not None:
+        found = _players(backup_ids)
+        if any(player_id not in found for player_id in backup_ids):
+            raise ManagerError("That pitcher is not a player.")
+        backups = [found[player_id] for player_id in backup_ids]
     plan = _plan(team, season, half)
     try:
         warnings = plans.save_bullpen(
@@ -383,6 +427,7 @@ def set_bullpen(
             sirp=sirp_players,
             mirp=mirp_players,
             reliever_hooks=reliever_hooks,
+            closer_backups=backups,
         )
     except plans.PlanError as error:
         _raise_plan(error)

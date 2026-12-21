@@ -2654,6 +2654,8 @@ class HalfPlan(BaseModel):
     closer = models.ForeignKey(
         Player, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # Backup closers, in order. The computer goes to them when the closer has no innings or rest left.
+    closer_backups = ArrayField(models.IntegerField(), default=list, blank=True)
     sirp = ArrayField(models.IntegerField(), default=list, blank=True)
     mirp = ArrayField(models.IntegerField(), default=list, blank=True)
     starter_mirp = models.ForeignKey(
