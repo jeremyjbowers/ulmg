@@ -1,0 +1,34 @@
+{# ABOUTME: The bullpen page's innings this half: what the pen owes after the rotation, how the usage splits it, and how far the arms filed cover it. #}
+{# ABOUTME: Expects `pen` from the bullpen view. The page's script keeps the totals current as arms are dragged in and out. #}
+<style>
+    .pen-bar { height: 4px; background: #e5e7eb; }
+    .pen-bar > div { height: 4px; }
+    .pen-short { border: 1px dashed #c2410c; color: #7c2d12; padding: 4px 6px; }
+    .pen-compare th, .pen-compare td { padding: 2px 8px 2px 0; text-align: left; }
+    .pen-compare td.n, .pen-compare th.n { text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+<div class="border border-gray-300 p-2" data-pen-cover data-need="{{ pen.need_outs }}">
+    <h3 class="font-bold border-b border-gray-300 mb-1">Innings this half</h3>
+    <p class="text-xs text-gray-700">{{ pen.games }} games. The rotation goes about {{ pen.start_innings }} innings a start, which leaves the pen about {{ pen.need }} innings. {{ pen.usage_label }}{% if pen.advanced %} (read as its nearest shortcut){% endif %} gives the closer {{ pen.groups.closer.target }}, SIRP {{ pen.groups.sirp.target }} and MIRP {{ pen.groups.mirp.target }}. Usage is set on the Computer page.</p>
+    <p class="text-sm mt-1"><span data-pen-covered>{{ pen.covered }}</span> innings covered in the right group &middot; <span data-pen-spare>{{ pen.spare }}</span> spare in a group that is already full &middot; <strong data-pen-short style="color: {{ pen.short_color }}">{% if pen.short %}{{ pen.short }} short{% else %}none short{% endif %}</strong> once spare arms pitch out of their group.</p>
+    <p class="text-xs text-gray-600 mt-1">Each arm gives his share of this half from his innings cap, or from his planned bullpen innings when those are fewer. A starter with no innings cap gives his card season's innings. Spare innings get used only after the right group runs out of arms.</p>
+    {% if pen.needs_backup %}
+    <p class="pen-short text-xs mt-1">This usage calls the closer about {{ pen.closer_outings }} times this half. One arm can pitch about {{ pen.one_arm_outings }} of these games, since nobody pitches three straight games in a series. Add a backup closer under him.</p>
+    {% endif %}
+    <details class="mt-1 text-xs">
+        <summary class="cursor-pointer">The same arms under each usage</summary>
+        <table class="pen-compare mt-1">
+            <thead><tr><th scope="col">Usage</th><th scope="col" class="n">Closer</th><th scope="col" class="n">SIRP</th><th scope="col" class="n">MIRP</th><th scope="col" class="n">IP in the right group</th></tr></thead>
+            <tbody>
+                {% for row in pen.comparison %}
+                <tr{% if row.current %} class="font-bold"{% endif %}>
+                    <td>{{ row.label }}{% if row.current %} (yours){% endif %}</td>
+                    {% for cell in row.cells %}<td class="n" style="color: {{ cell.color }}">{{ cell.percent }}%</td>{% endfor %}
+                    <td class="n">{{ row.in_group }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        <p class="text-gray-600 mt-1">As saved. Each usage's split was counted from 40,000 simulated games run through the computer's bullpen rules.</p>
+    </details>
+</div>

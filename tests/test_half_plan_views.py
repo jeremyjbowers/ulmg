@@ -611,6 +611,43 @@ class EditPlanTestCase(PlanViewsTestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.saved_plan().closer_id, self.roster.relievers[0].id)
 
+    def test_the_bullpen_page_shows_each_groups_innings_and_saves_backup_closers(self):
+        backup = create_pitcher(self.atl, "ATL Backup Closer", stats={"g": 60, "gs": 0, "ip": "65.0", "relief_minusip": "65.0"})
+        self.roster.file()
+        client = self.as_user(self.owner)
+        body = client.get(BULLPEN_URL).content.decode()
+        self.assertIn("Innings this half", body)
+        self.assertIn("Traditional closer gives the closer", body)
+        self.assertIn("The same arms under each usage", body)
+        self.assertIn("data-pen-script", body)
+        for group in ("closer", "sirp", "mirp"):
+            self.assertRegex(body, rf'data-bullpen-group="{group}" data-target="\d+"')
+        self.assertRegex(body, r'data-cover-percent style="color: #(15803d|c2410c)">\d+%')
+        self.assertRegex(body, rf'data-player="{self.roster.relievers[0].id}" data-kind="p"[^>]*data-relief-outs="\d+"')
+        self.assertIn("IP here", body)
+        # An arm in no group yet still carries what he could give, for the page's script.
+        self.assertRegex(body, rf'data-player="{backup.id}" data-kind="p"[^>]*data-relief-outs="[1-9]\d*"')
+
+        response = client.post(
+            BULLPEN_URL,
+            {
+                "closer": [self.roster.relievers[0].id, backup.id],
+                "sirp": [self.roster.relievers[1].id],
+                "mirp": [self.roster.swingman.id],
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        plan = self.saved_plan()
+        self.assertEqual(plan.closer_id, self.roster.relievers[0].id)
+        self.assertEqual(plan.closer_backups, [backup.id])
+        page = client.get(BULLPEN_URL).content.decode()
+        closer_column = page[page.index('data-bullpen-group="closer"'):page.index('data-bullpen-group="sirp"')]
+        self.assertIn(f'value="{backup.id}"', closer_column)
+
+        reader = self.as_user(self.other_owner).get(BULLPEN_URL).content.decode()
+        self.assertIn("Innings this half", reader)
+        self.assertNotIn("data-pen-script", reader)
+
     def test_the_lineup_page_saves_pinch_hitters_and_defensive_replacements(self):
         client = self.as_user(self.owner)
         page = client.get(EDIT_URL).content.decode()

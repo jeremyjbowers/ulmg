@@ -1,0 +1,70 @@
+{# ABOUTME: Keeps the bullpen page's innings current as arms are dragged in and out: each group's percent and bar, each arm's innings, and the pen's totals. #}
+{# ABOUTME: The math matches ulmg.bullpen_depth.cover: arms give their half's relief outs in list order until the group's target is met; the rest is spare. #}
+<script data-pen-script>
+(function () {
+    var COVERED = "#15803d";
+    var SHORT = "#c2410c";
+
+    function innings(outs) {
+        return Math.floor(outs / 3 + 0.5);
+    }
+
+    function budgetOf(slot, id) {
+        var card = slot.querySelector(".decision-card[data-relief-outs]")
+            || document.querySelector('[data-stack] .decision-card[data-player="' + id + '"][data-relief-outs]');
+        return card ? Number(card.dataset.reliefOuts) : 0;
+    }
+
+    function recompute() {
+        var cover = document.querySelector("[data-pen-cover]");
+        if (!cover) return;
+        var need = Number(cover.dataset.need || 0);
+        var covered = 0;
+        var spare = 0;
+        document.querySelectorAll("[data-bullpen-group]").forEach(function (group) {
+            var target = Number(group.dataset.target || 0);
+            var taken = 0;
+            group.querySelectorAll(".lineup-slot").forEach(function (slot) {
+                var input = slot.querySelector(".player-id");
+                var note = slot.querySelector("[data-arm-note]");
+                var id = input && input.value;
+                if (!id) {
+                    if (note) note.textContent = "";
+                    return;
+                }
+                var budget = budgetOf(slot, id);
+                var give = Math.max(0, Math.min(budget, target - taken));
+                taken += give;
+                spare += budget - give;
+                if (note) {
+                    note.textContent = innings(give) + " IP here" + (budget - give >= 2 ? " \u00b7 " + innings(budget - give) + " spare" : "");
+                }
+            });
+            covered += taken;
+            var percent = target > 0 ? Math.min(100, Math.round(100 * taken / target)) : 100;
+            var color = percent >= 100 ? COVERED : SHORT;
+            var percentEl = group.querySelector("[data-cover-percent]");
+            percentEl.textContent = percent + "%";
+            percentEl.style.color = color;
+            var bar = group.querySelector("[data-cover-bar]");
+            bar.style.width = percent + "%";
+            bar.style.background = color;
+            group.querySelector("[data-cover-line]").textContent = "Needs " + innings(target) + " IP \u00b7 covered " + innings(taken);
+            var short = group.querySelector("[data-group-short]");
+            var gap = innings(Math.max(0, target - taken));
+            short.hidden = gap === 0;
+            short.textContent = "Short " + gap + " IP: drag a reliever into an empty slot.";
+        });
+        var shortOuts = Math.max(0, need - covered - spare);
+        cover.querySelector("[data-pen-covered]").textContent = innings(covered);
+        cover.querySelector("[data-pen-spare]").textContent = innings(spare);
+        var shortEl = cover.querySelector("[data-pen-short]");
+        shortEl.textContent = innings(shortOuts) ? innings(shortOuts) + " short" : "none short";
+        shortEl.style.color = innings(shortOuts) ? SHORT : COVERED;
+    }
+
+    ["click", "drop", "dragend", "pointerup"].forEach(function (type) {
+        document.addEventListener(type, function () { window.setTimeout(recompute, 0); });
+    });
+})();
+</script>

@@ -436,6 +436,7 @@ def bullpen(request):
             sirp=body.get("sirp"),
             mirp=body.get("mirp"),
             reliever_hooks=body.get("reliever_hooks"),
+            closer_backups=body.get("closer_backups"),
         )
 
     return _read_or_write(request, read, write)

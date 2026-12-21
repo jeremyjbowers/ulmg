@@ -720,9 +720,15 @@ def _release_blanks(plan):
         plan.days.filter(day__in=open_days, blank_starter=True).update(blank_starter=False)
 
 
+def _resolved_ids(ids):
+    """Players for these ids, in order. An id with no player is left out."""
+    found = models.Player.objects.in_bulk(list(ids))
+    return [found[player_id] for player_id in ids if player_id in found]
+
+
 def _bullpen_ids(plan):
     """Player ids named in any bullpen role, including the starter MIRP."""
-    ids = set(plan.sirp or []) | set(plan.mirp or [])
+    ids = set(plan.sirp or []) | set(plan.mirp or []) | set(plan.closer_backups or [])
     if plan.closer_id:
         ids.add(plan.closer_id)
     if plan.starter_mirp_id:
@@ -1178,7 +1184,7 @@ def _pull_player(plan, player_id):
     if plan.closer_id == player_id:
         plan.closer = None
         changed = True
-    for name in ("sirp", "mirp"):
+    for name in ("closer_backups", "sirp", "mirp"):
         kept = [i for i in (getattr(plan, name) or []) if i != player_id]
         if kept != list(getattr(plan, name) or []):
             setattr(plan, name, kept)
@@ -1404,11 +1410,12 @@ def clear_starters(plan):
 
 def save_bullpen(
     plan, *, closer, sirp, mirp, bullpen_logic=None, bullpen_rules=None, reliever_hooks=None,
-    starter_mirp=KEEP,
+    starter_mirp=KEEP, closer_backups=None,
 ):
     """
-    Save the closer, single-inning relief, multi-inning relief, the one
-    starter MIRP and the bullpen usage. Lineups, the rotation and the
+    Save the closer, his backups, single-inning relief, multi-inning relief,
+    the one starter MIRP and the bullpen usage. closer_backups of None keeps
+    the plan's backups. Lineups, the rotation and the
     schedule's starters stay as they are. A player sent to AAA who is not
     on the home roster is left out of every bullpen role. Someone the home
     roster still names stays filed for home games, and road games skip him.
@@ -1424,37 +1431,47 @@ def save_bullpen(
     else:
         chosen = starter_mirp
         naming = True
+    if closer_backups is None:
+        closer_backups = _resolved_ids(plan.closer_backups if plan.pk else [])
+    closer_backups = list(closer_backups)
     rosters = roster_moves.HalfRosters(plan.team, plan.season, plan.half)
     errors = bullpen_errors(
-        plan.team, closer, sirp, mirp, rosters.all, season=plan.season, half=plan.half, starter_mirp=chosen
+        plan.team, closer, list(closer_backups) + list(sirp), mirp, rosters.all,
+        season=plan.season, half=plan.half, starter_mirp=chosen,
     )
+    if closer_backups and closer is None:
+        errors.append("Name a closer before his backups.")
     if naming:
         errors += starter_mirp_errors(plan, chosen, rosters.all)
     errors += bullpen_logic_errors(bullpen_logic)
     errors += bullpen_rules_errors(bullpen_logic, bullpen_rules)
-    errors += reliever_hooks_errors(reliever_hooks, _bullpen_hook_ids(closer, sirp, mirp))
+    errors += reliever_hooks_errors(reliever_hooks, _bullpen_hook_ids(closer, closer_backups + list(sirp), mirp))
     if errors:
         raise PlanError(_unique_errors(errors))
 
     sent_down = _away_sent_down_ids(
-        ([closer] if closer else []) + list(sirp) + list(mirp),
+        ([closer] if closer else []) + closer_backups + list(sirp) + list(mirp),
         plan.team,
         plan.season,
         plan.half,
     )
     if closer is not None and closer.id in sent_down:
         closer = None
+    closer_backups = _without_sent_down(closer_backups, sent_down)
     sirp = _without_sent_down(list(sirp), sent_down)
     mirp = _without_sent_down(list(mirp), sent_down)
     previous = _bullpen_ids(plan) if plan.pk else set()
     previous_mirp = plan.starter_mirp if plan.pk else None
     with transaction.atomic():
         plan.closer = closer
+        plan.closer_backups = [p.id for p in closer_backups] if closer is not None else []
         plan.sirp = [p.id for p in sirp]
         plan.mirp = [p.id for p in mirp]
         if naming:
             plan.starter_mirp = chosen
-        plan.reliever_hooks = _kept_reliever_hooks(plan, _bullpen_hook_ids(closer, sirp, mirp), reliever_hooks)
+        plan.reliever_hooks = _kept_reliever_hooks(
+            plan, _bullpen_hook_ids(closer, closer_backups + list(sirp), mirp), reliever_hooks
+        )
         _assign_bullpen_logic(plan, bullpen_logic, bullpen_rules)
         plan.save()
         if naming and (previous_mirp is None or chosen is None or previous_mirp.id != chosen.id):
@@ -2117,6 +2134,7 @@ class PlanBook:
             "pinch_vs_lhp": on_roster(self._resolve(plan.pinch_vs_lhp)) if plan else [],
             "defensive_replacements": on_roster(self._resolve(plan.defensive_replacements)) if plan else [],
             "closer": closer if closer is not None and closer.id in eligible else None,
+            "closer_backups": on_roster(self._resolve(plan.closer_backups)) if plan else [],
             "sirp": on_roster(self._resolve(plan.sirp)) if plan else [],
             "mirp": on_roster(self._resolve(plan.mirp)) if plan else [],
             "starter_hook": resolved_starter_hook(plan, starter),
@@ -2124,6 +2142,7 @@ class PlanBook:
                 pitcher.id
                 for pitcher in (
                     ([closer] if closer is not None and closer.id in eligible else [])
+                    + (on_roster(self._resolve(plan.closer_backups)) if plan else [])
                     + (on_roster(self._resolve(plan.sirp)) if plan else [])
                     + (on_roster(self._resolve(plan.mirp)) if plan else [])
                 )
@@ -2161,6 +2180,7 @@ class PlanBook:
             "pinch_vs_lhp": self._resolve(sheet.get("pinch_vs_lhp") or []),
             "defensive_replacements": self._resolve(sheet.get("defensive_replacements") or []),
             "closer": closer,
+            "closer_backups": self._resolve(sheet.get("closer_backups") or []),
             "sirp": self._resolve(sirp_ids),
             "mirp": self._resolve(mirp_ids),
             "starter_hook": sheet.get("starter_hook", models.HalfPlan.NORMAL_HOOK),
@@ -2210,6 +2230,7 @@ def _frozen_side(side):
         "pinch_vs_lhp": [p.id for p in side["pinch_vs_lhp"] if p],
         "defensive_replacements": [p.id for p in side["defensive_replacements"] if p],
         "closer": side["closer"].id if side["closer"] else None,
+        "closer_backups": [p.id for p in side.get("closer_backups") or [] if p],
         "sirp": [p.id for p in side["sirp"] if p],
         "mirp": [p.id for p in side["mirp"] if p],
         "starter_hook": side["starter_hook"],

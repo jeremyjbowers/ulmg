@@ -7,7 +7,8 @@ from django.db import transaction
 
 from tests import game_fixtures as gf
 from tests.test_sim_game import SimGameTestCase
-from ulmg import autoplay, computer_manager, models, sim_game, usage
+from tests.plan_fixtures import RELIEVER_STATS, SEASON, create_pitcher
+from ulmg import autoplay, computer_manager, models, plans, sim_game, usage
 
 Event = models.GameEvent
 AWAY, HOME = sim_game.AWAY, sim_game.HOME
@@ -124,6 +125,25 @@ class BullpenRolesTestCase(ComputerGameTestCase):
         decision = decision_before(log, change)
         self.assertEqual(decision.payload["skipped"][0][0], closer.id)
         self.assertIn("faced 9 batters", decision.text)
+
+    def test_a_tired_closer_gives_way_to_his_backup(self):
+        closer = self.home.relievers[0]
+        backup = create_pitcher(self.home.team, "Home Backup Closer", stats=RELIEVER_STATS)
+        self.tireless(backup)
+        plan = plans.find_plan(self.home.team, SEASON, 1)
+        plans.save_bullpen(
+            plan, closer=closer, closer_backups=[backup], sirp=[self.home.relievers[1]], mirp=[self.home.swingman]
+        )
+        next_game = models.ScheduleGame.objects.get(series=self.game.series, day=self.game.day + 1)
+        models.UsageAppearance.objects.create(player=closer, game=next_game, batters_faced=9, pitches=40, outs=6)
+        log = self.hand_off(self.open(), self.home.starters[0], 24, HOME)
+        change = changes(log, HOME)[0]
+        self.assertEqual(change.payload["pitcher"], backup.id)
+        decision = decision_before(log, change)
+        self.assertEqual(decision.payload["role"], computer_manager.CLOSER)
+        self.assertEqual(decision.payload["group"], computer_manager.CLOSER)
+        self.assertEqual(decision.payload["skipped"][0][0], closer.id)
+        self.assertEqual(plans.game_sheet(self.game)["home"]["closer_backups"], [backup])
 
     def test_a_single_inning_reliever_stays_for_the_next_inning_through_one_and_two_thirds(self):
         # His reported length would let him pitch three innings. The computer's outing ends at 1.2.
