@@ -84,7 +84,7 @@
                 <div class="mb-3">
                     <h3 class="font-bold text-lg text-gray-900">
                         <a href="/teams/{{ team.abbreviation|lower }}/" class="hover:text-blue-600">
-                            {{ team.city }} {{ team.nickname }}
+                            {% team_mark team "1.6em" %}{{ team.city }} {{ team.nickname }}
                         </a>
                     </h3>
                     {% if team.home_field.name %}

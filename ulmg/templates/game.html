@@ -15,7 +15,7 @@
 <div class="flex mb-2">{% include "includes/stats_view_toggle.html" %}</div>
 <div class="hud-page{% if not log or engine_down %} max-w-3xl{% endif %}">
     {% if not log or engine_down %}
-    <h1 class="text-lg font-bold mb-1">{% if game.exhibition %}Exhibition{% else %}Day {{ game.day }}{% endif %}: {{ game.series.road_team.abbreviation }} at {{ game.series.home_team.abbreviation }}</h1>
+    <h1 class="text-lg font-bold mb-1">{% if game.exhibition %}Exhibition{% else %}Day {{ game.day }}{% endif %}: {% team_mark game.series.road_team %}{{ game.series.road_team.abbreviation }} at {% team_mark game.series.home_team %}{{ game.series.home_team.abbreviation }}</h1>
     <p class="text-sm text-gray-600 mb-4">
         <a href="/teams/{{ game.series.road_team.abbreviation|lower }}/schedule/{{ game.series.slot.season }}/" class="underline">{{ game.series.road_team.abbreviation }} schedule</a> ·
         <a href="/teams/{{ game.series.home_team.abbreviation|lower }}/schedule/{{ game.series.slot.season }}/" class="underline">{{ game.series.home_team.abbreviation }} schedule</a>
@@ -73,7 +73,7 @@
         {% for side in sides %}
         {% if not side.editor %}
         <div class="border border-gray-300 p-3">
-            <h2 class="font-bold mb-1">{{ side.team.abbreviation }} {% if side.side == "away" %}(away){% else %}(home){% endif %}</h2>
+            <h2 class="font-bold mb-1">{% team_mark side.team %}{{ side.team.abbreviation }} {% if side.side == "away" %}(away){% else %}(home){% endif %}</h2>
             <p class="mb-1">Starter: {{ side.starter.name|default:"none planned" }}</p>
             <ol class="list-decimal ml-5 mb-2">
                 {% for player, position in side.lineup %}<li>{{ player.name }} {{ position }}</li>{% endfor %}

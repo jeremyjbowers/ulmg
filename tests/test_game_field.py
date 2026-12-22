@@ -383,8 +383,9 @@ class ClubLookTest(SimpleTestCase):
         self.assertEqual(self.home["primary"], "#CE1141")
         self.assertEqual(self.home["secondary"], "#13274F")
         self.assertEqual(self.home["abbreviation"], "ATL")
-        self.assertEqual(self.home["logo"], "")
+        self.assertEqual(self.home["logo"], "/team-logos/atl.svg")
         self.assertEqual(self.away["logo"], "/media/wch.svg")
+        self.assertEqual(game_field.club_look(_club("NEW", []))["logo"], "")
         self.assertIsNone(game_field.club_look(None))
         plain = game_field.club_look(_club("NEW", []))
         self.assertIsNone(plain["primary"])
@@ -410,7 +411,9 @@ class ClubLookTest(SimpleTestCase):
     def test_an_on_deck_circle_shows_the_club_logo_or_else_its_letters(self):
         svg = _field_svg(self.rules, home=self.home, away=self.away)
         self.assertIn('href="/media/wch.svg"', svg)
-        self.assertIn(">ATL</text>", svg)
+        self.assertIn('href="/team-logos/atl.svg"', svg)
+        letters_only = _field_svg(self.rules, home=game_field.club_look(_club("NEW", ["#0E3386"])), away=self.away)
+        self.assertIn(">NEW</text>", letters_only)
 
 
 class CrowdTest(SimpleTestCase):

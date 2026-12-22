@@ -20,7 +20,7 @@ from nameparser import HumanName
 logger = logging.getLogger(__name__)
 
 from ulmg import cards, league, utils
-from ulmg.team_logo import logo_upload_to, team_logo_storage, validate_team_logo
+from ulmg.team_logo import logo_upload_to, team_logo_storage, team_logo_url, validate_team_logo
 from ulmg.constants import HITTING_STATS, PITCHING_STATS, STAT_THRESHOLDS
 
 
@@ -285,7 +285,7 @@ class Team(BaseModel):
         blank=True,
         storage=team_logo_storage,
         validators=[validate_team_logo],
-        help_text="SVG logo. Leave this empty until the art is ready.",
+        help_text="SVG logo. Empty means the site's built-in lettering for this club.",
     )
     division = models.CharField(max_length=255, null=True, blank=True)
     owner_obj = models.ForeignKey(
@@ -348,6 +348,11 @@ class Team(BaseModel):
 
     def __unicode__(self):
         return self.abbreviation
+
+    @property
+    def logo_url(self):
+        """The uploaded logo, or the built-in lettering, or an empty string."""
+        return team_logo_url(self)
 
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)

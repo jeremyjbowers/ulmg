@@ -7,6 +7,8 @@ import math
 import random
 import re
 
+from ulmg.team_logo import team_logo_url
+
 # The SVG's frame. Home plate is at HOME; the field opens upward.
 HOME = (300.0, 492.0)
 VIEWBOX = "20 8 560 536"
@@ -660,10 +662,9 @@ def club_look(team):
     if team is None:
         return None
     colors = [color.hex for color in team.colors.all() if not _near_white(color.hex)]
-    logo = getattr(team, "logo", None)
     return {
         "abbreviation": team.abbreviation,
-        "logo": logo.url if logo else "",
+        "logo": team_logo_url(team),
         "primary": colors[0] if colors else None,
         "secondary": colors[1] if len(colors) > 1 else None,
     }

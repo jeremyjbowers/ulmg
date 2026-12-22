@@ -1,5 +1,6 @@
 {# ABOUTME: The game HUD: line score, the opposing batting order, batter card, the field, pitcher card with this plate appearance's odds and a platoon edge, the calls, the dice card, the last plays and a box score. #}
 {# ABOUTME: Expects the context sim_game.page builds. Every call is a plain form POST carrying the log position it was drawn from. A final offers the box score. #}
+{% load ulmg_tags %}
 <div id="hud" class="hud" data-game="{{ game.id }}"{% if last_play %} data-last-play="{{ last_play.sequence }}"{% endif %}>
     <script>
     (function () {
@@ -87,7 +88,7 @@
             <tbody>
                 {% for row in scoreboard.rows %}
                 <tr id="line-{{ row.side }}">
-                    <td class="team">{{ row.team.abbreviation }}</td>
+                    <td class="team">{% if row.team.logo_url %}<img src="{{ row.team.logo_url }}" alt="" class="hud-logo">{% endif %}{{ row.team.abbreviation }}</td>
                     {% for cell in row.cells %}<td class="{% if cell.now %}now{% endif %}{% if cell.dim %} dim{% endif %}{% if cell.early %} early{% endif %}" data-inning="{{ cell.inning }}">{{ cell.value }}</td>{% endfor %}
                     <td class="tot runs" data-total="r">{{ row.r }}</td><td>{{ row.h }}</td><td>{{ row.e }}</td>
                 </tr>
@@ -226,7 +227,7 @@
             {% endif %}
         </div>
         <div class="hud-group hud-offense{% if not controls.offense.mine %} computer{% endif %}">
-            <h3>Offense · <b>{{ controls.offense.team.abbreviation }} {% if controls.offense.mine %}(you){% else %}computer{% endif %}</b></h3>
+            <h3>Offense · {% team_mark controls.offense.team %}<b>{{ controls.offense.team.abbreviation }} {% if controls.offense.mine %}(you){% else %}computer{% endif %}</b></h3>
             <form method="post" action="/games/{{ game.id }}/step/" class="hud-btns">
                 {% csrf_token %}
                 <input type="hidden" name="expected" value="{{ expected }}">
@@ -235,7 +236,7 @@
             {% if controls.offense.why %}<p class="hud-why">{{ controls.offense.why }}</p>{% endif %}
         </div>
         <div class="hud-group hud-defense{% if not controls.defense.mine %} computer{% endif %}">
-            <h3>Defense · <b>{{ controls.defense.team.abbreviation }} {% if controls.defense.mine %}(you){% else %}computer{% endif %}</b></h3>
+            <h3>Defense · {% team_mark controls.defense.team %}<b>{{ controls.defense.team.abbreviation }} {% if controls.defense.mine %}(you){% else %}computer{% endif %}</b></h3>
             <form method="post" action="/games/{{ game.id }}/step/" class="hud-btns">
                 {% csrf_token %}
                 <input type="hidden" name="expected" value="{{ expected }}">

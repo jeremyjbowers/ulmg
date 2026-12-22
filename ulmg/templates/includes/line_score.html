@@ -1,5 +1,6 @@
 {# ABOUTME: The inning line score as HTML: runs by inning, then runs, hits and errors. #}
 {# ABOUTME: Shared by the live game screen and the final box. Unplayed innings are a dash, not a zero. #}
+{% load ulmg_tags %}
 <div class="overflow-x-auto">
     <table class="line-score w-full text-xs border-collapse border border-gray-200">
         <thead class="bg-gray-50">
@@ -13,14 +14,14 @@
         </thead>
         <tbody>
             <tr class="border-b border-gray-100">
-                <td class="py-1 px-2 font-bold"><a href="/teams/{{ game.series.road_team.abbreviation|lower }}/" class="underline">{{ game.series.road_team.abbreviation }}</a></td>
+                <td class="py-1 px-2 font-bold">{% team_mark game.series.road_team %}<a href="/teams/{{ game.series.road_team.abbreviation|lower }}/" class="underline">{{ game.series.road_team.abbreviation }}</a></td>
                 {% for runs in box.line.away %}<td class="text-center py-1 px-1">{{ runs }}</td>{% endfor %}
                 <td class="text-center py-1 px-1 font-bold">{{ box.totals.away.r }}</td>
                 <td class="text-center py-1 px-1">{{ box.totals.away.h }}</td>
                 <td class="text-center py-1 px-1">{{ box.totals.away.e }}</td>
             </tr>
             <tr>
-                <td class="py-1 px-2 font-bold"><a href="/teams/{{ game.series.home_team.abbreviation|lower }}/" class="underline">{{ game.series.home_team.abbreviation }}</a></td>
+                <td class="py-1 px-2 font-bold">{% team_mark game.series.home_team %}<a href="/teams/{{ game.series.home_team.abbreviation|lower }}/" class="underline">{{ game.series.home_team.abbreviation }}</a></td>
                 {% for runs in box.line.home %}<td class="text-center py-1 px-1">{{ runs }}</td>{% endfor %}
                 <td class="text-center py-1 px-1 font-bold">{{ box.totals.home.r }}</td>
                 <td class="text-center py-1 px-1">{{ box.totals.home.h }}</td>

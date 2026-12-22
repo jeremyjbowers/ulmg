@@ -1,13 +1,20 @@
-# ABOUTME: Checks and storage for a club's SVG logo.
-# ABOUTME: The file goes to Spaces when credentials exist, and to local media otherwise.
+# ABOUTME: Checks and storage for a club's SVG logo, and the built-in lettering used until one is uploaded.
+# ABOUTME: Uploads go to Spaces when credentials exist, local media otherwise; built-in art ships in ulmg/static/team-logos.
 
 import os
+import re
 import tempfile
+from pathlib import Path
 
 from django.core.exceptions import ValidationError
 from django.core.files.storage import FileSystemStorage
 
 _MAX_BYTES = 512 * 1024
+
+# Felt-letter art for each league club, one file per abbreviation, served by this site.
+BUILT_IN_DIR = Path(__file__).resolve().parent / "static" / "team-logos"
+BUILT_IN_URL = "/team-logos/"
+_BUILT_IN_NAME = re.compile(r"^[a-z]{3}$")
 
 
 def validate_team_logo(upload):
@@ -46,3 +53,26 @@ def team_logo_storage():
     root = os.path.join(tempfile.gettempdir(), "ulmg-team-logos")
     os.makedirs(root, exist_ok=True)
     return FileSystemStorage(location=root, base_url="/media/")
+
+
+def built_in_logo_path(abbreviation):
+    """The club's built-in SVG on disk, or None when there is no art for it."""
+    name = (abbreviation or "").strip().lower()
+    if not _BUILT_IN_NAME.match(name):
+        return None
+    path = BUILT_IN_DIR / f"{name}.svg"
+    return path if path.is_file() else None
+
+
+def built_in_logo_url(abbreviation):
+    """Where the page loads the club's built-in logo, or an empty string."""
+    path = built_in_logo_path(abbreviation)
+    return f"{BUILT_IN_URL}{path.name}" if path else ""
+
+
+def team_logo_url(team):
+    """The uploaded logo when a club has one, then its built-in lettering, then nothing."""
+    logo = getattr(team, "logo", None)
+    if logo:
+        return logo.url
+    return built_in_logo_url(getattr(team, "abbreviation", ""))

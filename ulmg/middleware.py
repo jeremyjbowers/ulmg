@@ -42,6 +42,7 @@ class LoginRequiredMiddleware:
             or request.path.startswith('/media/')
             or request.path.startswith('/favicon.ico')
             or request.path == '/sw.js'
+            or request.path.startswith('/team-logos/')
         ):
             return True
 
