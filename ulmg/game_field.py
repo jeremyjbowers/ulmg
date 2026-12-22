@@ -139,6 +139,8 @@ MOUND_FT = 10
 MINUS = "−"
 # The engine starts each line of its log with the half inning and the count: "Top 3, 2-1: ".
 LOG_PREFIX = re.compile(r"^(Top|Bottom) \d+, (\d-\d): ")
+# Older log lines ended with the pitch count of that plate appearance.
+PITCH_COUNT_TAIL = re.compile(r" \d+ pitch(?:es)?\.$")
 
 # World landing spots of batted balls, in feet: +x is toward first base, +z toward center field.
 LANDINGS = {
@@ -733,11 +735,17 @@ def park_drawing(rules, home=None, away=None):
     }
 
 
+def without_pitch_count(text):
+    """A log line with a trailing pitch count taken off. Fatigue and the page count batters faced."""
+    return PITCH_COUNT_TAIL.sub("", text or "")
+
+
 def split_log_text(text):
     """An engine log line as (count, the play): "Top 3, 2-1: Reyes singled." is ("2-1", "Reyes singled.")."""
-    match = LOG_PREFIX.match(text or "")
+    text = without_pitch_count(text)
+    match = LOG_PREFIX.match(text)
     if not match:
-        return "", text or ""
+        return "", text
     return match.group(2), text[match.end():]
 
 

@@ -502,8 +502,10 @@ class BallTrackTest(SimpleTestCase):
 
 class LogTextTest(SimpleTestCase):
     def test_the_half_inning_and_count_come_off_the_front_of_a_log_line(self):
-        self.assertEqual(game_field.split_log_text("Top 3, 2-1: Reyes singled. 4 pitches."), ("2-1", "Reyes singled. 4 pitches."))
+        self.assertEqual(game_field.split_log_text("Top 3, 2-1: Reyes singled. 4 pitches."), ("2-1", "Reyes singled."))
+        self.assertEqual(game_field.split_log_text("Top 3, 2-1: Reyes singled."), ("2-1", "Reyes singled."))
         self.assertEqual(game_field.split_log_text("Reyes singled."), ("", "Reyes singled."))
+        self.assertEqual(game_field.without_pitch_count("Top 3, 2-1: Reyes singled. 1 pitch."), "Top 3, 2-1: Reyes singled.")
 
 
 class RunnerMoveTest(SimpleTestCase):

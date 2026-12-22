@@ -127,7 +127,7 @@ class CardTest(GameHudTestCase):
         self.assertIn(f"On deck: <b>{self.road.hitters[1].name}</b>", card)
         self.assertIn(f"In the hole: <b>{self.road.hitters[2].name}</b>", card)
 
-    def test_the_pitcher_card_shows_his_role_batters_faced_and_innings_left(self):
+    def test_the_pitcher_card_shows_his_role_and_batters_faced(self):
         self.post("open", seats="away,home")
         self.post("step", expected=self.expected())
         card = self.section(self.page(), 'class="hud-card hud-pitcher"', 'class="hud-controls"')
@@ -136,10 +136,26 @@ class CardTest(GameHudTestCase):
         self.assertIn(starter.name, card)
         self.assertIn("Starter · throws right", card)
         self.assertEqual(fatigue["batters"], 1)
+        self.assertLess(fatigue["ceiling"], 50, "the line is batters faced, not a pitch count")
         self.assertIn(f"<b>1</b> batters · tires near <b>{round(fatigue['ceiling'])}</b> batters", card)
         self.assertNotIn("pitches", card)
-        self.assertIn("IP left this outing: <b>", card)
+        self.assertNotIn("IP left this outing", card)
         self.assertNotIn("Gassed", card)
+
+    def test_the_pitch_event_does_not_count_pitches(self):
+        gf.set_rates([self.road.hitters[0]], SINGLE)
+        self.post("open", seats="away,home")
+        html = self.post("step", expected=self.expected()).content.decode()
+        event = gf.events(self.log(), Event.PLATE_APPEARANCE)[-1]
+        play = self.last_play(html)
+        book = self.section(html, 'class="game-play-by-play', "</ol>")
+        recent = self.section(html, 'class="hud-recent"', "</ol>")
+        pitch_count = re.compile(r"\d+ pitches?")
+        self.assertIsNone(pitch_count.search(event.text), event.text)
+        self.assertIsNone(pitch_count.search(play["text"]), play["text"])
+        self.assertIsNone(pitch_count.search(book), book)
+        self.assertNotIn("pitches", recent)
+        self.assertIn(f"{self.road.hitters[0].name} singled.", play["text"])
 
     def test_the_plate_appearance_odds_sit_with_the_batter_when_the_manager_is_hitting(self):
         self.post("open", seats="away,home")

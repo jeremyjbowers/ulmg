@@ -423,12 +423,12 @@ impl Game {
             format!("{} {}, 0-0: {}", half.name(), inning, before.trim())
         } else {
             format!(
-                "{} {}, {count}: {before}{batter_sentence}{after}{} pitch{}.",
+                "{} {}, {count}: {before}{batter_sentence}{after}",
                 half.name(),
-                inning,
-                pitches,
-                if pitches == 1 { "" } else { "es" }
+                inning
             )
+            .trim_end()
+            .to_string()
         };
         self.log.push(LogEntry { inning, half, text });
 

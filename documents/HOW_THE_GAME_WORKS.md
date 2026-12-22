@@ -97,7 +97,7 @@ When the batting side is the computer, and the plate appearance was not sent in 
 
 The outcome is drawn first. The engine then builds a legal pitch sequence that ends in that outcome. Balls and strikes come from a short-count distribution, a two-strike count adds zero, one, or two fouls, and the last pitch is the kind the outcome needs. An intentional walk is four balls. A steal throws no pitches. A league-average game throws 15 to 16 pitches an inning.
 
-Those pitches are what the log prints and what the usage ledger stores as the pitch count. Fatigue does not read them: it counts batters. They are a telling of a result that has already been decided. The count does not cause the out or the hit.
+The usage ledger still stores the pitch count. The log does not print it. Fatigue does not read the pitches: it counts batters. They are a telling of a result that has already been decided. The count does not cause the out or the hit.
 
 Past his fatigue line, the plate appearance uses the stay-in rates below. Before the line, fatigue does not change the draw. Weather is accepted and ignored. The postseason flag only changes whether extra innings place a runner on second.
 
@@ -185,7 +185,7 @@ The caps come from the card season, the same year the card's rates come from.
 
 A play that starts with room for one more out may record two or three, as a double play does. The extra outs count, and they are kept on the appearance as allowance. Season innings, starts, and rest refuse the next batter.
 
-The page shows what is left on the card in front of the manager: plate appearances left, or starts left, season innings left, and innings left in this outing. A player who cannot be brought in is listed and disabled, with the reason beside his name.
+The page shows what is left on the card in front of the manager: plate appearances left, or starts left and season innings left. The pitcher card shows batters faced against his fatigue line. A player who cannot be brought in is listed and disabled, with the reason beside his name.
 
 When season innings, starts, or rest refuse the pitcher on the mound, he has to come out. When nobody on the roster can legally face the next batter, the game pauses. The page shows why every arm was refused. Play resumes when a roster move provides a legal pitcher, or when the commissioner grants an override. An owner can request one from the paused game. The commissioner grants it for one player, one cap, one game, with a reason, and the grant is logged. The override makes that action legal. It does not erase the innings.
 
@@ -215,7 +215,7 @@ The manager holding a seat plays the next plate appearance with one button, and 
 
 Every form carries the log position it was drawn from. A second click, or a click from a tab that has fallen behind, changes nothing. If the engine is not answering, the page says so and writes nothing; the log is where it was.
 
-The play-by-play under the forms is the log: the starters, each call, each computer decision and the players it skipped, each plate appearance with its count, each substitution, and the final. At the end, the box score replaces the buttons.
+The play-by-play under the forms is the log: the starters, each call, each computer decision and the players it skipped, each plate appearance with its count, each substitution, and the final. The plate appearance does not print a pitch count. At the end, the box score replaces the buttons.
 
 ## Where the code is
 
