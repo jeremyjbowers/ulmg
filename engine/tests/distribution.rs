@@ -640,12 +640,12 @@ fn league_average_games_land_in_the_run_and_double_play_bands() {
             if result.outcome == PlateOutcome::ReachedOnError {
                 errors += 1;
                 assert!(result.fielding.error.is_some());
-                // The plate appearance is the log line that counts the pitches.
+                // The plate appearance is the log line that names the error.
                 let line = game
                     .log
                     .iter()
                     .rev()
-                    .find(|entry| entry.text.contains(" pitch"))
+                    .find(|entry| entry.text.contains("reached on an error by"))
                     .expect("the plate appearance is in the log");
                 assert!(
                     line.text.contains("reached on an error by"),

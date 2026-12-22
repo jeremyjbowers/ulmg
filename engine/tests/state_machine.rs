@@ -532,6 +532,14 @@ fn a_plate_appearance_without_a_call_does_not_mention_one() {
 }
 
 #[test]
+fn a_plate_appearance_log_line_does_not_count_pitches() {
+    let text = play_line(baseball_engine::harness::pitches_only(4));
+    assert!(text.contains("walked"), "{text}");
+    assert!(!text.contains(" pitch."), "{text}");
+    assert!(!text.contains(" pitches."), "{text}");
+}
+
+#[test]
 fn a_stolen_base_is_named_before_the_batter() {
     let game = game(false);
     let runner = game.away.lineup[8].clone();

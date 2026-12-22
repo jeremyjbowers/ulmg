@@ -4,6 +4,14 @@ from decimal import Decimal
 register = template.Library()
 
 
+@register.filter
+def without_pitch_count(text):
+    """A play-by-play line without a trailing pitch count."""
+    from ulmg import game_field
+
+    return game_field.without_pitch_count(text)
+
+
 @register.simple_tag
 def play_next_href(team, user, season=None):
     """The next away game this viewer may open, or an empty string when there is none.

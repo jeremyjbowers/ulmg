@@ -360,7 +360,7 @@ def batting_order(play, user, teams):
 
 
 def pitcher_card(play, box, teams, odds):
-    """The man on the mound: role, arm, today's line, batters faced against his fatigue line, innings left this outing, and the odds."""
+    """The man on the mound: role, arm, today's line, batters faced against his fatigue line, and the odds."""
     from ulmg import sim_game
 
     state = play.state
@@ -378,7 +378,6 @@ def pitcher_card(play, box, teams, odds):
     effort = fatigue.get("effort") or 0
     ceiling = fatigue.get("ceiling") or 0
     share = float(effort) / float(ceiling) if ceiling else 0.0
-    check = usage.check_pitcher(player, play.game, starting=starter, reads=play.usage)
     return {
         "side": side,
         "team": teams[side],
@@ -396,7 +395,6 @@ def pitcher_card(play, box, teams, odds):
         "gassed": sim_game.pitcher_is_spent(fatigue),
         "meter": max(0, min(100, round(share * 100))),
         "tone": "hot" if share > 0.9 else "warm" if share > 0.7 else "ok",
-        "ip_left": usage.outs_to_innings(check.remaining.get("game_outs") or 0),
         "odds": _odds(odds),
     }
 

@@ -1,6 +1,7 @@
 {# ABOUTME: The sim game page: accept a lineup, then play it from the HUD one plate appearance per POST, with the substitution panel beside it. #}
 {# ABOUTME: Every form carries the log position it expects. A seat nobody holds is the computer's. A final stays in the HUD until the box score is chosen. #}
 {% extends "base.html" %}
+{% load ulmg_tags %}
 
 {% block extrahead %}
 {% include "includes/game_style.html" %}
@@ -112,7 +113,7 @@
     <section class="hud-box">
     <h2>Play-by-play</h2>
     <ol class="game-play-by-play hud-pbp">
-        {% for event in events %}<li>{{ event.text }}</li>{% endfor %}
+        {% for event in events %}<li>{{ event.text|without_pitch_count }}</li>{% endfor %}
     </ol>
     </section>
     </div>
