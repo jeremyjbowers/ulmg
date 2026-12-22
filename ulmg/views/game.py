@@ -7,7 +7,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
-from ulmg import autoplay, box_score, engine_client, models, sim_game, utils
+from ulmg import autoplay, box_score, engine_client, models, plans, sim_game, utils
 
 
 def _game(game_id):
@@ -69,9 +69,29 @@ def _opening_choices(request, game):
     return choices or None
 
 
+def _save_remaining_away(request, game, user, entries):
+    """File this lineup as the remaining-away card for the opposing starter's hand."""
+    if not request.POST.get("remaining_away") or game.exhibition or entries is None:
+        return
+    team = game.series.road_team
+    if not plans.can_edit(user, team):
+        raise sim_game.GameRefused("Only this team's owner and the commissioner can set remaining away lineups.")
+    vs = plans.game_sheet(game)["road"]["vs"]
+    plan = plans.plan_for(team, game.series.slot.season, game.series.slot.half)
+    try:
+        if vs == plans.LEFT:
+            plans.save_away_lineups(plan, lineup_vs_lhp=entries)
+        else:
+            plans.save_away_lineups(plan, lineup_vs_rhp=entries)
+    except plans.PlanError as error:
+        raise sim_game.GameRefused(error.errors)
+
+
 def _open(request, game, user):
     """Open the game, use a posted lineup when it differs from the one just seated, and accept the seats he took."""
     seats = [side for side in request.POST.get("seats", "").split(",") if side]
+    if sim_game.AWAY in seats:
+        _save_remaining_away(request, game, user, _optional_lineup(request, "away-"))
     log = sim_game.open_game(game, user, seats, opening=_opening_choices(request, game))
     for side in seats:
         entries = _optional_lineup(request, f"{side}-")
@@ -161,6 +181,8 @@ def _act(request, game, action):
     elif action == "proceed":
         side = _posted_side(request)
         entries = _posted_lineup(request)
+        if side == sim_game.AWAY:
+            _save_remaining_away(request, game, user, entries)
         play = sim_game.Play(log)
         current = [(int(entry["id"]), entry["position"]) for entry in play.state[side]["lineup"]]
         if sim_game.same_batting_order(current, entries):
