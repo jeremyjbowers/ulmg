@@ -1,6 +1,6 @@
 # ABOUTME: Club-manager reads and writes for the Game tab.
 # ABOUTME: Lineups, rotation, bullpen, the computer manager, and roster moves call the page's own functions.
-from ulmg import bullpen_depth, computer_manager, league, models, plans, roster_moves, utils
+from ulmg import bullpen_depth, computer_manager, league, models, plans, reverse_splits, roster_moves, utils
 from ulmg.mcp_app import serializers
 
 
@@ -309,8 +309,23 @@ def get_rotation(owner, abbreviation=None, season=None, half=None):
         "page": pages["rotation"],
         "schedule_page": pages["schedule"],
         "starter_hook": (plan.starter_hook if plan is not None else None) or models.HalfPlan.NORMAL_HOOK,
-        "rotation": [_player(players[pk]) for pk in ids if pk in players],
+        "rotation": [_starter(players[pk], season) for pk in ids if pk in players],
         "starter_hooks": {str(key): value for key, value in hooks.items()},
+    }
+
+
+def _starter(player, season):
+    """
+    A rotation entry: the player, plus his engine card's platoon gap (wOBA points
+    an opposite-side hitter gains over a same-side one; negative is reverse) and
+    whether it plays reverse, so opponents face their other lineup card.
+    """
+    card = plans.card_for(player, season)
+    gap = reverse_splits.platoon_gap(card, player.throws)
+    return {
+        **_player(player),
+        "platoon_gap": round(gap * 1000) if gap is not None else None,
+        "plays_reverse": reverse_splits.plays_reverse(card, player.throws),
     }
 
 

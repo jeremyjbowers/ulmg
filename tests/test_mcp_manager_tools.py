@@ -315,6 +315,38 @@ class ManagerGameToolsTest(TestCase):
         plan.refresh_from_db()
         self.assertEqual(plan.rotation, ids)
 
+    def test_the_rotation_shows_each_starters_platoon_gap_and_reverse_flag(self):
+        reverse, normal, uncarded = self.roster.starters[:3]
+        league = dict(
+            k=0.22, bb=0.08, hbp=0.01, single=0.14, double=0.045, triple=0.004, hr=0.03, bip_out=0.471
+        )
+        models.LeaguePlatoonLine.objects.create(
+            season=SEASON - 1, cells={cell: dict(league, pa=5000) for cell in cards.PLATOON_CELLS}
+        )
+        card = models.Card.objects.get(player=reverse, season=SEASON - 1)
+        tough = dict(card.pitcher_rates, h=0.14, hr=0.015)
+        if reverse.throws == "L":
+            card.pitcher_rates_vs_lhh, card.pitcher_rates_vs_rhh = dict(card.pitcher_rates), tough
+        else:
+            card.pitcher_rates_vs_lhh, card.pitcher_rates_vs_rhh = tough, dict(card.pitcher_rates)
+        card.save()
+        card = models.Card.objects.get(player=normal, season=SEASON - 1)
+        card.pitcher_rates_vs_lhh = dict(card.pitcher_rates)
+        card.pitcher_rates_vs_rhh = dict(card.pitcher_rates)
+        card.save()
+        models.Card.objects.filter(player=uncarded).delete()
+        manager_ops.set_rotation(self.owner, season=SEASON, half=1, rotation=[reverse.id, normal.id, uncarded.id])
+
+        rotation = manager_ops.get_rotation(self.owner, season=SEASON, half=1)["rotation"]
+        shown = {starter["id"]: starter for starter in rotation}
+        self.assertTrue(shown[reverse.id]["plays_reverse"])
+        self.assertLess(shown[reverse.id]["platoon_gap"], -10)
+        self.assertIsInstance(shown[reverse.id]["platoon_gap"], int)
+        self.assertFalse(shown[normal.id]["plays_reverse"])
+        self.assertEqual(shown[normal.id]["platoon_gap"], 0)
+        self.assertFalse(shown[uncarded.id]["plays_reverse"])
+        self.assertIsNone(shown[uncarded.id]["platoon_gap"])
+
     def test_the_bullpen_tools_save_backup_closers_and_read_the_innings(self):
         backup = self.roster.relievers[1]
         manager_ops.set_rotation(self.owner, season=SEASON, half=1, rotation=[p.id for p in self.roster.starters])

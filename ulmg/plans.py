@@ -6,13 +6,14 @@ from collections import defaultdict
 from django.db import transaction
 from django.utils import timezone
 
-from ulmg import cards, computer_manager, depth_pacing, league, models, roster_moves, schedule, usage, utils
+from ulmg import cards, computer_manager, depth_pacing, league, models, reverse_splits, roster_moves, schedule, usage, utils
 
 LINEUP_POSITIONS = ["C", "1B", "2B", "3B", "SS", "LF", "CF", "RF", "DH"]
 LINEUP_SIZE = len(LINEUP_POSITIONS)
 CATCHER = "C"
 
-# A lineup card is chosen by the throwing hand of the opposing starter.
+# A lineup card is chosen by the throwing hand of the opposing starter, or by
+# the other hand when his engine card plays reverse (ulmg/reverse_splits.py).
 LEFT = "L"
 RIGHT = "R"
 LINEUP_LABELS = {LEFT: "vs LHP", RIGHT: "vs RHP"}
@@ -136,6 +137,20 @@ def is_locked(game):
 def card_for(player, season):
     """The engine card a ULMG season plays with: the previous MLB season's."""
     return models.Card.objects.filter(player=player, season=season - 1).first()
+
+
+def lineup_hand(starter, card):
+    """
+    The lineup card a team plays against this opposing starter: the one for his
+    arm, or the other arm's when his engine card plays reverse. No starter, or
+    an arm that isn't L, gets the vs RHP card.
+    """
+    if starter is None:
+        return RIGHT
+    arm = LEFT if starter.throws == LEFT else RIGHT
+    if reverse_splits.plays_reverse(card, starter.throws):
+        return RIGHT if arm == LEFT else LEFT
+    return arm
 
 
 def _players_by_id(ids):
@@ -2100,7 +2115,11 @@ class PlanBook:
         _, opponent_row = self._row(opponent, game.day)
         starter = row.starter if row else None
         opponent_starter = opponent_row.starter if opponent_row else None
-        vs = LEFT if opponent_starter is not None and opponent_starter.throws == LEFT else RIGHT
+        opponent_card = None
+        if opponent_starter is not None:
+            self._load_cards([opponent_starter.id])
+            opponent_card = self._cards[opponent_starter.id]
+        vs = lineup_hand(opponent_starter, opponent_card)
         manual = row.manual_lineup if row else None
         paced = False
         card = []
