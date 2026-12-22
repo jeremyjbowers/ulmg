@@ -1306,6 +1306,9 @@ def computer_move(play, need, options):
             move_fielders(play, need.side, {need.slot: position}, computer=True)
         else:
             put_in_lineup(play, need.side, need.slot, choice.player, role=DEFENSE, computer=True)
+            pending = play.state[need.side].get("pending") or []
+            if str(choice.player.id) in pending:
+                move_fielders(play, need.side, {need.slot: position}, computer=True)
     else:
         position = play.state[need.side]["lineup"][need.slot]["position"]
         choice = _designated_choice(
@@ -1945,6 +1948,71 @@ def _substitute_problem(play, side, player, position=None):
     return play.batter_problem(side, player, position)
 
 
+def _cover_problem(play, players, positions):
+    """Why these players cannot fill every field position, or None when an assignment exists."""
+    eligible = {
+        position: [player for player in players if play.position_problem(player, position) is None]
+        for position in positions
+    }
+    match = {}
+
+    def place(player, seen):
+        for position in positions:
+            if player not in eligible[position] or position in seen:
+                continue
+            seen.add(position)
+            held = match.get(position)
+            if held is None or place(held, seen):
+                match[position] = player
+                return True
+        return False
+
+    for player in players:
+        place(player, set())
+    if len(match) == len(positions):
+        return None
+    missing = [position for position in positions if not eligible[position]]
+    if len(missing) == 1:
+        return f"Nobody left can play {missing[0]}."
+    if missing:
+        return "Nobody left can play " + ", ".join(missing[:-1]) + f" or {missing[-1]}."
+    return "The players left cannot cover every fielding position."
+
+
+def fielding_hole_after(play, side, slot, incoming):
+    """
+    Why putting `incoming` in this batting-order slot would leave the club
+    unable to field a legal defense, or None. The designated hitter is not
+    a fielder. Bench players who can still enter count, because a later
+    defensive replacement can fill a hole.
+    """
+    lineup = play.state[side]["lineup"]
+    if lineup[slot]["position"] == DH:
+        return None
+    fielders = []
+    for index, entry in enumerate(lineup):
+        if entry["position"] == DH:
+            continue
+        fielders.append(incoming if index == slot else play.player(entry["id"]))
+    bench = [
+        option.player
+        for option in play.bench_options(side, None)
+        if option.legal and option.player.id != incoming.id
+    ]
+    positions = [entry["position"] for entry in lineup if entry["position"] != DH]
+    return _cover_problem(play, fielders + bench, positions)
+
+
+def pinch_hit_options(play, side):
+    """Bench options for a pinch hitter, including a hole he would leave in the field."""
+    slot = play.state[side]["batter_index"]
+    options = []
+    for option in play.bench_options(side, None):
+        problem = option.problem or fielding_hole_after(play, side, slot, option.player)
+        options.append(Option(option.player, problem))
+    return options
+
+
 def pinch_hit(log, user, side, player, expected, seeds=engine_client.new_seed):
     """The side's holder sends a pinch hitter up for the batter due up. He takes that batting-order slot."""
     with transaction.atomic():
@@ -1952,6 +2020,9 @@ def pinch_hit(log, user, side, player, expected, seeds=engine_client.new_seed):
         problem = _substitute_problem(play, side, player)
         if problem:
             raise GameRefused(problem)
+        hole = fielding_hole_after(play, side, play.state[side]["batter_index"], player)
+        if hole:
+            raise GameRefused(hole)
         put_in_lineup(play, side, play.state[side]["batter_index"], player, role=PINCH_HITTER, user=user)
         settle(play)
         play.save_state()
@@ -1968,6 +2039,9 @@ def pinch_run(log, user, side, base, player, expected, seeds=engine_client.new_s
         if problem:
             raise GameRefused(problem)
         slot = [entry["id"] for entry in play.state[side]["lineup"]].index(runner)
+        hole = fielding_hole_after(play, side, slot, player)
+        if hole:
+            raise GameRefused(hole)
         put_in_lineup(play, side, slot, player, role=PINCH_RUNNER, base=base, user=user)
         settle(play)
         play.save_state()
@@ -1979,11 +2053,20 @@ def defensive_substitution(log, user, side, slot, player, expected, seeds=engine
         play = _begin_substitution(log, user, side, expected, seeds, batting=False)
         if slot not in range(len(play.state[side]["lineup"])):
             raise GameRefused("Pick a batting-order slot.")
-        position = play.state[side]["lineup"][slot]["position"]
+        pending = set(play.state[side].get("pending") or [])
+        replaced = play.state[side]["lineup"][slot]
+        inherited = replaced["position"]
+        waiting = replaced["id"] in pending
+        # A pending pinch hitter or runner has not been given a position yet, so
+        # the replacement need not play the slot he inherited. He stays pending
+        # until positions are set, unless he can play that inherited position.
+        position = None if waiting else inherited
         problem = _substitute_problem(play, side, player, position)
         if problem:
             raise GameRefused(problem)
         put_in_lineup(play, side, slot, player, role=DEFENSE, user=user)
+        if waiting and inherited != DH and play.position_problem(player, inherited) is None:
+            move_fielders(play, side, {slot: inherited}, user=user)
         settle(play)
         play.save_state()
 
@@ -2803,6 +2886,7 @@ def substitution_choices(play, user, need):
                 (base, play.player(state["bases"][base])) for base in BASES if state["bases"].get(base)
             ],
             "options": play.bench_options(batting, None),
+            "pinch_options": pinch_hit_options(play, batting),
         }
     if fold.holds(user, fielding) and (need is None or (need.kind == POSITION_NEED and need.side == fielding)):
         pending = set(state[fielding].get("pending") or [])

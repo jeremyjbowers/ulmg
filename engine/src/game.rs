@@ -707,9 +707,10 @@ impl Game {
             role,
             SubstituteRole::PinchHitter | SubstituteRole::PinchRunner
         );
+        let was_pending = self.club(side).pending.iter().any(|id| id == &replaced.id);
         let club = self.club_mut(side);
         club.pending.retain(|id| id != &replaced.id);
-        if pinch && card.position != Position::Dh {
+        if (pinch || was_pending) && card.position != Position::Dh {
             club.pending.push(card.id.clone());
         }
         club.in_game.push(card.id.clone());
