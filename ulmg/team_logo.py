@@ -55,13 +55,17 @@ def team_logo_storage():
     return FileSystemStorage(location=root, base_url="/media/")
 
 
+def _built_in_files():
+    """The art on disk, by lowercase abbreviation. Paths come from the folder listing, never from a request."""
+    if not BUILT_IN_DIR.is_dir():
+        return {}
+    return {path.stem: path for path in BUILT_IN_DIR.glob("*.svg") if _BUILT_IN_NAME.match(path.stem)}
+
+
 def built_in_logo_path(abbreviation):
     """The club's built-in SVG on disk, or None when there is no art for it."""
     name = (abbreviation or "").strip().lower()
-    if not _BUILT_IN_NAME.match(name):
-        return None
-    path = BUILT_IN_DIR / f"{name}.svg"
-    return path if path.is_file() else None
+    return _built_in_files().get(name)
 
 
 def built_in_logo_url(abbreviation):
