@@ -2676,6 +2676,10 @@ class HalfPlan(BaseModel):
     defensive_replacements = ArrayField(models.IntegerField(), default=list, blank=True)
     lineup_vs_lhp = models.JSONField(default=list, blank=True)
     lineup_vs_rhp = models.JSONField(default=list, blank=True)
+    # Remaining road games use these when they are filed. Empty means the half cards.
+    # Home games always play lineup_vs_lhp and lineup_vs_rhp.
+    away_lineup_vs_lhp = models.JSONField(default=list, blank=True)
+    away_lineup_vs_rhp = models.JSONField(default=list, blank=True)
     # Fill-ins under the lineup cards' capped starters: {"vs_lhp" or "vs_rhp": {position: [Player ids]}}.
     # They share the spot's plate appearances with its starter. ulmg.lineup_depth reads them.
     lineup_fills = models.JSONField(default=dict, blank=True)

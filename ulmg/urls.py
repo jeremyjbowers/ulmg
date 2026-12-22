@@ -112,6 +112,16 @@ urlpatterns = [
         name="team_plan_edit",
     ),
     path(
+        "teams/<str:abbreviation>/plan/<int:half>/away/",
+        views.plan.team_plan_away,
+        name="team_plan_away",
+    ),
+    path(
+        "teams/<str:abbreviation>/plan/<int:half>/<int:season>/away/",
+        views.plan.team_plan_away,
+        name="team_plan_away",
+    ),
+    path(
         "teams/<str:abbreviation>/plan/<int:half>/rotation/",
         views.plan.team_plan_rotation,
         name="team_plan_rotation",

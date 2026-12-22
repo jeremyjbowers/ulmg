@@ -1,0 +1,40 @@
+{# ABOUTME: Set the lineups remaining away games play, vs Lefty and vs Righty, from the current road roster. #}
+{# ABOUTME: Home games keep the filed half lineups. Only the owner and the commissioner get here. #}
+{% extends "base.html" %}
+
+{% block content %}
+{% include 'includes/team_topper.html' %}
+{% include "includes/team_tabs.html" with team_tab="game" %}
+{% include "includes/game_tabs.html" with game_section="lineups" %}
+
+<div>
+    <h2 class="text-lg font-bold mb-1">Remaining away lineups</h2>
+    <p class="text-sm text-gray-600 mb-4">These lineups play the rest of this half's away games. Home games keep the filed lineups. A call-up can bat here. <a href="{{ edit_url }}" class="underline">Set half lineups</a></p>
+    {% include 'includes/plan_errors.html' %}
+
+    {% if not is_open %}
+    <p class="plan-closed text-sm">{{ closed_message }}</p>
+    {% else %}
+    <div class="flex flex-col lg:grid lg:grid-cols-12 lg:gap-4">
+        <div class="order-2 max-h-64 overflow-y-auto lg:order-none lg:max-h-none lg:col-span-4 mb-4" data-stack>
+            <h3 class="font-bold border-b border-gray-300 mb-2">Hitters</h3>
+            <div class="space-y-2">
+                {% for card in hitter_cards %}
+                {% include "includes/decision_card.html" %}
+                {% endfor %}
+            </div>
+        </div>
+        <form method="post" class="order-1 lg:order-none lg:col-span-8 space-y-4 text-sm">
+            {% csrf_token %}
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {% for prefix, label, slots in lineup_columns %}
+                {% include "includes/lineup_column.html" with editable=True %}
+                {% endfor %}
+            </div>
+            <button type="submit" class="bg-gray-800 text-white rounded px-4 py-2 font-bold">Save remaining away lineups</button>
+        </form>
+    </div>
+    {% include "includes/card_board_script.html" %}
+    {% endif %}
+</div>
+{% endblock %}

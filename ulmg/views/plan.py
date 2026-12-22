@@ -1,5 +1,5 @@
 # ABOUTME: Lineup, pinch hitter, defensive replacement, rotation, bullpen and computer-manager pages for one half, plus the one-day lineup override.
-# ABOUTME: Anyone can read them. Only the team's owner and the commissioner can change them.
+# ABOUTME: Anyone can read them. Only the team's owner and the commissioner can change them. Remaining away lineups are filed on their own page.
 from django.contrib import messages
 from django.http import (
     Http404,
@@ -91,6 +91,12 @@ def _edit_url(team, half, season):
     )
 
 
+def _away_url(team, half, season):
+    return season_url(
+        "teams", team.abbreviation.lower(), "plan", half, season=season, tail=("away",)
+    )
+
+
 def _rotation_url(team, half, season):
     return season_url(
         "teams", team.abbreviation.lower(), "plan", half, season=season, tail=("rotation",)
@@ -176,6 +182,15 @@ class FormState:
             {name: list(getattr(plan, name) or []) for name, _, _ in ORDER_LISTS},
             fills,
         )
+
+    @classmethod
+    def from_away_plan(cls, plan):
+        """Away cards when filed; otherwise the half cards remaining road games currently play."""
+        lineups = {
+            "vs_lhp": _lineup_rows(plan.away_lineup_vs_lhp or plan.lineup_vs_lhp),
+            "vs_rhp": _lineup_rows(plan.away_lineup_vs_rhp or plan.lineup_vs_rhp),
+        }
+        return cls(lineups, plan.starter_hook, {name: [] for name, _, _ in ORDER_LISTS})
 
     @classmethod
     def from_post(cls, post):
@@ -772,6 +787,8 @@ def _common(request, team, half, season):
             "half_note": _half_note(half),
             "positions": plans.LINEUP_POSITIONS,
             "designation_url": _designation_url(team, half, season),
+            "away_url": _away_url(team, half, season),
+            "edit_url": _edit_url(team, half, season),
         }
     )
     return context
@@ -903,6 +920,90 @@ def team_plan_edit(request, abbreviation, half, season=None):
 
     context = _editor_context(request, team, half, season, state, errors)
     return render(request, "team_plan_edit.html", context, status=400 if errors else 200)
+
+
+def _away_roster(team, season, half):
+    """Hitters on the current road roster, including call-ups and a hitter on neither roster with plate appearances left."""
+    rosters = roster_moves.HalfRosters(team, season, half)
+    ids = rosters.road
+    roster = by_last_name(models.Player.objects.filter(id__in=ids))
+    return {
+        "pitchers": [player for player in roster if plans.can_pitch(player)],
+        "hitters": by_last_name(plans.lineup_hitters(ids, season)),
+    }
+
+
+def _away_editor_context(request, team, half, season, state, errors):
+    context = _common(request, team, half, season)
+    roster = _away_roster(team, season, half)
+    cards = _built_cards(roster["hitters"], season, "h")
+    columns = []
+    for prefix, label in LINEUP_COLUMNS:
+        slots = _slots(state.lineups[prefix], cards, season, "h")
+        columns.append((prefix, label, slots))
+    context.update(roster)
+    context.update(
+        {
+            "errors": errors,
+            "hitter_cards": list(cards.values()),
+            "lineup_columns": columns,
+            "editable": True,
+        }
+    )
+    return context
+
+
+@never_cache
+def team_plan_away(request, abbreviation, half, season=None):
+    """File the lineups remaining road games play. Home games keep the half cards."""
+    team = _team_and_half(abbreviation, half)
+    bounced = bounce(
+        request, "teams", team.abbreviation.lower(), "plan", half, season=season, tail=("away",)
+    )
+    if bounced:
+        return bounced
+    season = int(season)
+    if not plans.can_edit(request.user, team):
+        return HttpResponseForbidden("Only this team's owner and the commissioner can edit its lineups.")
+    plan = plans.find_plan(team, season, half) or models.HalfPlan(team=team, season=season, half=half)
+
+    errors = []
+    if request.method == "POST" and request.POST.get("clear_lineup"):
+        which = request.POST.get("clear_lineup")
+        try:
+            plans.clear_away_lineup(plan, which)
+        except plans.PlanError as error:
+            errors = error.errors
+            state = FormState.from_away_plan(plan)
+        else:
+            messages.success(request, f"Cleared the remaining away {dict(LINEUP_COLUMNS)[which]} lineup.")
+            return redirect(_away_url(team, half, season))
+    elif request.method == "POST":
+        state = FormState.from_post(request.POST)
+        fields, errors = _lineup_fields(state)
+        if not errors:
+            try:
+                plans.save_away_lineups(
+                    plan,
+                    lineup_vs_lhp=fields["lineup_vs_lhp"],
+                    lineup_vs_rhp=fields["lineup_vs_rhp"],
+                )
+            except plans.PlanError as error:
+                errors = error.errors
+            else:
+                messages.success(request, "Saved the remaining away lineups.")
+                return redirect(_away_url(team, half, season))
+    else:
+        state = FormState.from_away_plan(plan)
+        road = roster_moves.HalfRosters(team, season, half).road
+        for prefix, rows in state.lineups.items():
+            state.lineups[prefix] = [
+                (order, player_id if player_id in road else None, position)
+                for order, player_id, position in rows
+            ]
+
+    context = _away_editor_context(request, team, half, season, state, errors)
+    return render(request, "team_plan_away.html", context, status=400 if errors else 200)
 
 
 @never_cache

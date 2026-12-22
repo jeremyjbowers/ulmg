@@ -349,7 +349,7 @@ def _call_up_card_errors(team, season, half, rosters, cards):
         return []
     return [
         f"{label}: {player.name} is a call-up and can be planned into road games only; "
-        "the lineup cards also cover home days. Open that road day on the schedule and set its lineup."
+        "the lineup cards also cover home days. Set remaining away lineups, or open that road day on the schedule."
         for label, player in carded
         if player.id in call_ups
     ]
@@ -1187,6 +1187,9 @@ def pull_from_plans(player, season):
 def _pull_player(plan, player_id):
     rosters = roster_moves.HalfRosters(plan.team, plan.season, plan.half)
     if player_id in rosters.home:
+        away = _drop_from_away_cards(plan, player_id)
+        if away:
+            plan.save()
         if _clear_road_assignments(plan, player_id):
             _fill_vacant_starts(plan, rosters)
         return
@@ -1204,7 +1207,7 @@ def _pull_player(plan, player_id):
         if kept != list(getattr(plan, name) or []):
             setattr(plan, name, kept)
             changed = True
-    for name in ("lineup_vs_lhp", "lineup_vs_rhp"):
+    for name in ("lineup_vs_lhp", "lineup_vs_rhp", "away_lineup_vs_lhp", "away_lineup_vs_rhp"):
         kept = [entry for entry in (getattr(plan, name) or []) if entry.get("player") != player_id]
         if kept != list(getattr(plan, name) or []):
             setattr(plan, name, kept)
@@ -1313,6 +1316,76 @@ def save_lineups(
                 setattr(plan, key, [player.id for player in players])
         plan.save()
     return []
+
+
+def _drop_from_away_cards(plan, player_id):
+    """Take this player off the remaining-away cards. Home cards stay as filed."""
+    changed = False
+    for name in ("away_lineup_vs_lhp", "away_lineup_vs_rhp"):
+        kept = [entry for entry in (getattr(plan, name) or []) if entry.get("player") != player_id]
+        if kept != list(getattr(plan, name) or []):
+            setattr(plan, name, kept)
+            changed = True
+    return changed
+
+
+def _road_roster_problem(player, team, rosters):
+    """Why a player can't be on a remaining-away lineup, or None."""
+    if player.id in rosters.road:
+        return None
+    if player.id in rosters.home:
+        return f"{player.name} was sent down and can be planned into home games only."
+    return _roster_error(player, team, rosters.road)
+
+
+def save_away_lineups(plan, *, lineup_vs_lhp=None, lineup_vs_rhp=None):
+    """
+    Save the remaining-away lineup cards. A card of None keeps the plan's.
+    Road games without a day lineup use these cards. Home games keep the
+    half cards. A call-up may be filed here. A send-down may not. A hitter
+    on neither roster who still has plate appearances left may.
+    """
+    if not is_open(plan.half):
+        raise PlanError([closed_message(plan.half)])
+    rosters = roster_moves.HalfRosters(plan.team, plan.season, plan.half)
+
+    def roster_problem(player):
+        return _road_roster_problem(player, plan.team, rosters)
+
+    errors = []
+    cards = []
+    if lineup_vs_lhp is not None:
+        cards.append(("Away lineup vs LHP", lineup_vs_lhp, "away_lineup_vs_lhp"))
+    if lineup_vs_rhp is not None:
+        cards.append(("Away lineup vs RHP", lineup_vs_rhp, "away_lineup_vs_rhp"))
+    if not cards:
+        raise PlanError(["Choose an away lineup vs LHP or vs RHP."])
+    for label, entries, _field in cards:
+        errors += lineup_errors(plan.team, plan.season, entries, label, roster_problem)
+    if errors:
+        raise PlanError(_unique_errors(errors))
+
+    with transaction.atomic():
+        for _label, entries, field in cards:
+            setattr(plan, field, stored_lineup(entries))
+        plan.save()
+    return []
+
+
+def clear_away_lineup(plan, which):
+    """
+    Unfile one remaining-away lineup card. which is vs_lhp or vs_rhp.
+    Road games for that hand go back to the half card. Home games stay.
+    """
+    field = {"vs_lhp": "away_lineup_vs_lhp", "vs_rhp": "away_lineup_vs_rhp"}.get(which)
+    if field is None:
+        raise PlanError(["Choose the lineup vs LHP or the lineup vs RHP."])
+    if not is_open(plan.half):
+        raise PlanError([closed_message(plan.half)])
+    if not plan.pk:
+        return
+    setattr(plan, field, [])
+    plan.save(update_fields=[field, "last_modified"])
 
 
 def clear_lineup(plan, which):
@@ -1922,6 +1995,7 @@ class PlanBook:
             ids |= set(plan.bench) | set(plan.sirp) | set(plan.mirp)
             ids |= set(plan.pinch_vs_rhp) | set(plan.pinch_vs_lhp) | set(plan.defensive_replacements)
             ids |= {e["player"] for e in plan.lineup_vs_lhp + plan.lineup_vs_rhp}
+            ids |= {e["player"] for e in (plan.away_lineup_vs_lhp or []) + (plan.away_lineup_vs_rhp or [])}
         for row in self.rows.values():
             ids |= {e["player"] for e in row.manual_lineup or []}
         self.players = _players_by_id(ids)
@@ -2077,6 +2151,18 @@ class PlanBook:
             filled.append({"player": pick, "position": position})
         return filled
 
+    def _card_for(self, plan, game, team, vs):
+        """
+        The lineup card this game plays. Home games use the half cards.
+        A road game uses the remaining-away card for this hand when that
+        card is filed, and the half card otherwise.
+        """
+        if not self._rosters(team).is_home(game):
+            away = plan.away_lineup_vs_lhp if vs == LEFT else plan.away_lineup_vs_rhp
+            if away:
+                return away
+        return plan.lineup_vs_lhp if vs == LEFT else plan.lineup_vs_rhp
+
     def _lineup(self, stored):
         players = self._resolve([e["player"] for e in stored])
         return [(p, e["position"]) for p, e in zip(players, stored) if p is not None]
@@ -2126,7 +2212,7 @@ class PlanBook:
         if manual:
             stored = manual
         elif plan:
-            card = plan.lineup_vs_lhp if vs == LEFT else plan.lineup_vs_rhp
+            card = self._card_for(plan, game, team, vs)
             stored = self._paced(game, team, card, eligible, vs)
         else:
             stored = []

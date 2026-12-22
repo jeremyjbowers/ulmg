@@ -366,7 +366,7 @@ class PlanEligibilityTestCase(RosterMoveTestCase):
             problems,
             [
                 "Lineup vs RHP: ATL Called Hitter is a call-up and can be planned into road games only; "
-                "the lineup cards also cover home days. Open that road day on the schedule and set its lineup."
+                "the lineup cards also cover home days. Set remaining away lineups, or open that road day on the schedule."
             ],
         )
         self.plan.refresh_from_db()

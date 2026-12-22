@@ -23,7 +23,8 @@
     {% if not is_open %}
     <p class="plan-closed text-sm mt-2">{{ closed_message }}</p>
     {% elif can_edit %}
-    <p class="text-sm mt-2"><a href="/teams/{{ team.abbreviation|lower }}/plan/{{ half }}/{{ plan_season }}/edit/" class="plan-edit-link underline font-bold">Set lineups</a></p>
+    <p class="text-sm mt-2"><a href="/teams/{{ team.abbreviation|lower }}/plan/{{ half }}/{{ plan_season }}/edit/" class="plan-edit-link underline font-bold">Set lineups</a>
+    · <a href="{{ away_url }}" class="underline">Set remaining away lineups</a></p>
     {% endif %}
 </div>
 

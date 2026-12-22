@@ -45,6 +45,10 @@
             {% include "includes/lineup_editor.html" with team=side.team rows=side.editor.rows hitters=side.editor.hitters positions=side.editor.positions prefix=side.prefix note="This lineup is for this game. Plate appearances left are what he has left this season. Your plan doesn't change." %}
             {% else %}
             {% include "includes/lineup_editor.html" with team=side.team rows=side.editor.rows hitters=side.editor.hitters positions=side.editor.positions prefix=side.prefix note="This lineup is for today. Plate appearances left are what he has left this season. Your plan doesn't change." %}
+            {% if side.side == "away" %}
+            <label class="mt-2 block"><input type="checkbox" name="remaining_away" value="1"> Use this lineup for remaining away games</label>
+            <p class="text-xs text-gray-600">Later away games against this starter's hand use it. Home games keep the filed lineups.</p>
+            {% endif %}
             {% endif %}
             {% if side.can_edit_plan %}<a href="{{ side.plan_day_url }}" class="underline text-xs">Spot-start or change this day in the plan</a>{% endif %}
         </div>
@@ -95,6 +99,10 @@
         <input type="hidden" name="expected" value="{{ expected }}">
         <input type="hidden" name="side" value="{{ lineup.side }}">
         {% include "includes/lineup_editor.html" with team=lineup.team rows=lineup.rows hitters=lineup.hitters positions=lineup.positions prefix="" note="Before the first pitch you can change it from this game's roster, call-ups included. Your plan doesn't change." %}
+        {% if lineup.side == "away" and not game.exhibition %}
+        <label class="mt-2 block"><input type="checkbox" name="remaining_away" value="1"> Use this lineup for remaining away games</label>
+        <p class="text-xs text-gray-600">Later away games against this starter's hand use it. Home games keep the filed lineups.</p>
+        {% endif %}
         <button type="submit" class="hud-btn">Proceed with this lineup</button>
     </form>
     {% endfor %}
