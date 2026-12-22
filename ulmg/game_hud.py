@@ -1021,6 +1021,8 @@ def defense_tab(play, choices):
     for row in defense["rows"]:
         rating = (lineup[row["slot"]].get("defense") or {}).get("rating")
         row["rating"] = None if row["position"] == "DH" else game_field.rating_label(game_field.rating_runs(rating))
+        card = play.card(row["player"])
+        row["glove"] = ", ".join(f"{p} {game_field.rating_label(r)}" for p, r in card.defense_display()) if card is not None else "—"
     defense["bench"] = _hitter_rows(play, defense["options"], None)
     for row in defense["bench"]:
         if row["legal"]:
@@ -1051,7 +1053,7 @@ def panel(play, user, need, choices, pitcher_options, teams):
             "action": "pinch_hit",
             "title": f"Pinch hit for {batter.name}",
             "confirm": "Send him up",
-            **pinch_hit_tab(play, choices["pinch"]["options"], batter, batting),
+            **pinch_hit_tab(play, choices["pinch"]["pinch_options"], batter, batting),
         }
         if choices["pinch"]["runners"]:
             tabs["pr"] = {

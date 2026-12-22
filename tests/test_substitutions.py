@@ -11,8 +11,12 @@ AWAY, HOME = sim_game.AWAY, sim_game.HOME
 
 CATCHER_SLOT = 0
 FIRST_BASE_SLOT = 1
+SECOND_BASE_SLOT = 2
 THIRD_BASE_SLOT = 3
+SHORTSTOP_SLOT = 4
 DH_SLOT = 8
+
+OUTFIELD_GLOVE = {"LF": 1.0, "CF": 1.0, "RF": 1.0, "1B": 0.0}
 
 
 class SubstitutionTestCase(SimGameTestCase):
@@ -54,6 +58,21 @@ class SubstitutionTestCase(SimGameTestCase):
 
     def line_for(self, log, side, player):
         return next(line for line in box_score.box_score(gf.refresh(log)).batting[side] if line.player == player)
+
+    def glove(self, player, defense, primary):
+        models.Card.objects.filter(player=player).update(defense=defense, primary_position=primary)
+
+    def only_shortstop_can_play_short(self):
+        """Leave the starting shortstop as the only man who can play SS."""
+        self.glove(self.road.hitters[SECOND_BASE_SLOT], {"2B": 1.5, **OUTFIELD_GLOVE}, "CF")
+        self.glove(self.road.hitters[THIRD_BASE_SLOT], {"3B": 1.5, **OUTFIELD_GLOVE}, "CF")
+        for player in self.road.bench:
+            self.glove(player, OUTFIELD_GLOVE, "LF")
+
+    def bench_cannot_play_short(self):
+        """The bench can play the outfield and second, and nobody on it can play SS."""
+        for player in self.road.bench:
+            self.glove(player, {**OUTFIELD_GLOVE, "2B": 0.5}, "LF")
 
 
 class PinchHitterTestCase(SubstitutionTestCase):
@@ -180,6 +199,32 @@ class PinchHitterTestCase(SubstitutionTestCase):
             self.pinch_hit(log, self.road.bench[0])
         self.assertIn("while your club bats", str(refused.exception))
 
+    def test_a_pinch_hitter_is_refused_when_nobody_left_can_play_the_position(self):
+        self.only_shortstop_can_play_short()
+        log = self.open()
+        self.batting_with(log, AWAY, slot=SHORTSTOP_SLOT)
+        with self.assertRaises(sim_game.GameRefused) as refused:
+            self.pinch_hit(log, self.road.bench[0])
+        self.assertIn("Nobody left can play SS", str(refused.exception))
+        self.assertEqual(
+            self.play(log).state[AWAY]["lineup"][SHORTSTOP_SLOT]["id"],
+            str(self.road.hitters[SHORTSTOP_SLOT].id),
+        )
+
+    def test_the_same_bench_bat_can_pinch_hit_when_shortstop_is_still_covered(self):
+        self.only_shortstop_can_play_short()
+        log = self.open()
+        self.batting_with(log, AWAY, slot=FIRST_BASE_SLOT)
+        play = self.pinch_hit(log, self.road.bench[0])
+        self.assertEqual(play.state[AWAY]["lineup"][FIRST_BASE_SLOT]["id"], str(self.road.bench[0].id))
+
+    def test_a_pinch_hitter_who_cannot_play_short_is_allowed_when_another_fielder_can(self):
+        self.bench_cannot_play_short()
+        log = self.open()
+        self.batting_with(log, AWAY, slot=SHORTSTOP_SLOT)
+        play = self.pinch_hit(log, self.road.bench[0])
+        self.assertEqual(play.state[AWAY]["lineup"][SHORTSTOP_SLOT]["id"], str(self.road.bench[0].id))
+
 
 class PinchRunnerTestCase(SubstitutionTestCase):
     def test_a_pinch_runner_takes_the_base_and_the_batting_order_slot(self):
@@ -257,6 +302,28 @@ class DefensiveReplacementTestCase(SubstitutionTestCase):
         with self.assertRaises(sim_game.GameRefused) as refused:
             self.positions(log, {1: "1B"})
         self.assertIn("1B is played twice", str(refused.exception))
+
+    def test_a_pending_pinch_hitter_can_be_replaced_by_a_man_who_cannot_play_that_position(self):
+        self.bench_cannot_play_short()
+        log = self.open()
+        self.batting_with(log, AWAY, slot=SHORTSTOP_SLOT)
+        pinch = self.road.bench[0]
+        replacement = self.road.bench[1]
+        self.pinch_hit(log, pinch)
+        self.fielding(log, AWAY)
+        sim_game.defensive_substitution(
+            log, self.manager, AWAY, SHORTSTOP_SLOT, replacement, self.sequence(log), seeds=self.next_seed
+        )
+        play = self.play(log)
+        self.assertEqual(play.state[AWAY]["lineup"][SHORTSTOP_SLOT]["id"], str(replacement.id))
+        self.assertEqual(play.need().kind, sim_game.POSITION_NEED)
+        self.assertIn(str(replacement.id), play.state[AWAY]["pending"])
+        play = self.positions(log, {SECOND_BASE_SLOT: "SS", SHORTSTOP_SLOT: "2B"})
+        self.assertIsNone(play.need())
+        lineup = play.state[AWAY]["lineup"]
+        self.assertEqual(lineup[SECOND_BASE_SLOT]["position"], "SS")
+        self.assertEqual(lineup[SHORTSTOP_SLOT]["id"], str(replacement.id))
+        self.assertEqual(lineup[SHORTSTOP_SLOT]["position"], "2B")
 
 
 class TesterAndComputerTestCase(SubstitutionTestCase):
@@ -364,3 +431,32 @@ class SubstitutionPageTestCase(SubstitutionTestCase):
         response = self.post("positions", side=AWAY, expected=self.sequence(log), **data)
         self.assertContains(response, "Play the next plate appearance")
         self.assertIsNone(self.play(log).need())
+
+    def test_the_positions_form_shows_each_fielder_his_defensive_ratings(self):
+        models.Card.objects.filter(player=self.road.hitters[SECOND_BASE_SLOT]).update(
+            defense={"2B": 1.5, "SS": 2.0}
+        )
+        log = self.open()
+        self.batting_with(log, AWAY, slot=FIRST_BASE_SLOT)
+        self.pinch_hit(log, self.road.bench[0])
+        self.fielding(log, AWAY)
+        self.client.force_login(self.manager)
+        html = self.client.get(f"/games/{self.game.id}/").content.decode()
+        form = html.split('action="/games/%d/positions/"' % self.game.id, 1)[1].split("</form>", 1)[0]
+        self.assertIn(self.road.hitters[SECOND_BASE_SLOT].name, form)
+        self.assertIn("2B +1.5", form)
+        self.assertIn("SS +2.0", form)
+
+    def test_the_page_refuses_a_pinch_hitter_who_would_leave_shortstop_empty(self):
+        self.only_shortstop_can_play_short()
+        log = self.open()
+        self.batting_with(log, AWAY, slot=SHORTSTOP_SLOT)
+        self.client.force_login(self.manager)
+        html = self.client.get(f"/games/{self.game.id}/").content.decode()
+        self.assertIn("Nobody left can play SS", html)
+        self.assertIn(f'id="ph-{self.road.bench[0].id}" disabled', html)
+        response = self.post(
+            "pinch_hit", side=AWAY, player=self.road.bench[0].id, expected=self.sequence(log)
+        )
+        self.assertContains(response, "Nobody left can play SS")
+        self.assertEqual(self.play(log).state[AWAY]["lineup"][SHORTSTOP_SLOT]["id"], str(self.road.hitters[SHORTSTOP_SLOT].id))

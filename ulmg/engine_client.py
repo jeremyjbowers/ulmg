@@ -98,7 +98,8 @@ def substitute(state, side, index, batter, role=None):
     `role` is None for a plain replacement, or "pinch_hitter" (for the batter due up),
     "pinch_runner" (for a runner on base, whose base he takes) or "defense" (while his
     club is in the field). A pinch hitter or runner for anyone but the DH is listed in
-    the club's "pending" until set_positions gives him a position. Draws nothing. Returns the state.
+    the club's "pending" until set_positions gives him a position. Replacing a pending
+    player leaves the new man pending too. Draws nothing. Returns the state.
     """
     payload = {"state": state, "side": side, "index": index, "batter": batter}
     if role is not None:

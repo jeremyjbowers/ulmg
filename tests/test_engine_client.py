@@ -219,6 +219,22 @@ class EngineClientTestCase(SimpleTestCase):
         self.assertEqual(changed["away"]["lineup"][2]["id"], "a-sub")
         self.assertIn(replaced["id"], changed["away"]["unavailable"])
 
+    def test_replacing_a_pending_pinch_hitter_leaves_the_new_man_pending(self):
+        state = self.opening_state(seed=2)
+        slot = next(i for i, batter in enumerate(state["away"]["lineup"]) if batter["position"] != "DH")
+        state["away"]["batter_index"] = slot
+        state["half"] = "top"
+        position = state["away"]["lineup"][slot]["position"]
+        pinch = dict(state["away"]["lineup"][slot], id="a-ph", name="Pinch Hitter")
+        after_pinch = engine_client.substitute(state, "away", slot, pinch, role="pinch_hitter")
+        self.assertEqual(after_pinch["away"]["pending"], ["a-ph"])
+        after_pinch["half"] = "bottom"
+        glove = dict(pinch, id="a-glove", name="Defensive Replacement")
+        changed = engine_client.substitute(after_pinch, "away", slot, glove, role="defense")
+        self.assertEqual(changed["away"]["lineup"][slot]["id"], "a-glove")
+        self.assertEqual(changed["away"]["lineup"][slot]["position"], position)
+        self.assertEqual(changed["away"]["pending"], ["a-glove"])
+
     def test_a_pinch_runner_takes_the_base_and_needs_a_position(self):
         state = self.runner_on_first()[0]
         replaced = state["away"]["lineup"][8]

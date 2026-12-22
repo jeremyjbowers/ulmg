@@ -1098,6 +1098,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn replacing_a_pending_pinch_hitter_leaves_the_new_man_waiting_for_a_position() {
+        let state = started(2).await;
+        let opening = game(&state);
+        let slot = field_slot(&opening, crate::model::Side::Away);
+        let state = due_up(&state, crate::model::Side::Away, slot);
+        let position = position_of(&opening.away.lineup[slot]);
+        let (status, body) = substitute_as(
+            &state,
+            "away",
+            slot,
+            bench_card("a-ph", &position),
+            "pinch_hitter",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let fielding = turned_over(&body["state"]);
+        let (status, replaced) = substitute_as(
+            &fielding,
+            "away",
+            slot,
+            bench_card("a-glove", &position),
+            "defense",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{replaced}");
+        let changed = game(&replaced["state"]);
+        assert_eq!(changed.away.lineup[slot].id, "a-glove");
+        assert_eq!(changed.away.pending, vec!["a-glove".to_string()]);
+        let (status, refused) =
+            post("/step", json!({ "state": replaced["state"], "seed": 3 })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert!(refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("a-glove needs a fielding position"));
+    }
+
+    #[tokio::test]
     async fn a_pinch_hitter_must_replace_the_batter_due_up() {
         let state = started(2).await;
         let opening = game(&state);

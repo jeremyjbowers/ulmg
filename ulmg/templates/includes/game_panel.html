@@ -105,9 +105,10 @@
         <p class="hud-section" style="margin-top:0">Positions</p>
         <p class="hud-note" style="margin:0 0 6px">A pinch hitter or runner must be given a position before the next pitch. The designated hitter stays the designated hitter.</p>
         <table class="hud-pick">
+            <thead><tr><th scope="col">#</th><th scope="col">In the game</th><th scope="col">Rating at each position</th><th scope="col">Position</th></tr></thead>
             <tbody>
             {% for row in defense.rows %}
-            <tr><td>{{ row.order }}</td><td>{{ row.player.name }}{% if row.pending %} (needs a position){% endif %}</td><td>
+            <tr><td>{{ row.order }}</td><td>{{ row.player.name }}{% if row.pending %} (needs a position){% endif %}</td><td>{{ row.glove|default:"—" }}</td><td>
                 {% if row.position == "DH" %}DH{% else %}
                 <select name="position-{{ row.order }}" aria-label="Position for {{ row.player.name }}">
                     {% for code in defense.positions %}<option value="{{ code }}"{% if code == row.position %} selected{% endif %}>{{ code }}</option>{% endfor %}
