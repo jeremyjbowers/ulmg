@@ -2,6 +2,7 @@
 # ABOUTME: Uses the checked-in data file and real Venue rows matched by MLB venue id.
 
 import json
+import math
 import tempfile
 from io import StringIO
 from pathlib import Path
@@ -14,6 +15,14 @@ from ulmg import models, park
 
 FENWAY = "3"
 COORS = "19"
+
+
+def _wall_ft(fence):
+    points = []
+    for degrees, feet in fence:
+        radians = math.radians(degrees)
+        points.append((feet * math.sin(radians), feet * math.cos(radians)))
+    return sum(math.dist(a, b) for a, b in zip(points, points[1:]))
 
 
 def _venue(venue_id, name, **fields):
@@ -100,6 +109,34 @@ class DimensionFileTest(SimpleTestCase):
         self.assertEqual(fenway["distances_ft"]["rf_line"], 302)
         self.assertIn("Monster", fenway["ground_rules"])
 
+    def test_every_park_stores_outfield_seating_length_and_depth_from_its_diagram(self):
+        for venue_id, entry in self.parks.items():
+            seating = entry["outfield_seating"]
+            self.assertEqual(park.clean_rules(entry)["outfield_seating"], seating, entry["name"])
+            self.assertGreaterEqual(len(seating), 2, entry["name"])
+            wall = _wall_ft(entry["fence_ft"])
+            stored = sum(length for length, _ in seating)
+            self.assertAlmostEqual(stored, wall, delta=8, msg=entry["name"])
+            for length, depth in seating:
+                self.assertGreater(length, 0, entry["name"])
+                self.assertTrue(0 <= depth <= 90, (entry["name"], length, depth))
+            depths = [depth for _, depth in seating]
+            self.assertGreater(max(depths) - min(depths), 8, entry["name"])
+
+    def test_fenway_monster_seats_are_shallower_than_the_center_field_bleachers(self):
+        seating = self.parks[FENWAY]["outfield_seating"]
+        self.assertLess(seating[0][1], max(depth for _, depth in seating))
+
+    def test_oracle_park_right_field_seating_is_shallower_than_left(self):
+        seating = self.parks["2395"]["outfield_seating"]
+        self.assertLess(seating[-1][1], seating[0][1])
+
+    def test_dodger_stadium_pavilions_are_deeper_than_center_field(self):
+        seating = self.parks["22"]["outfield_seating"]
+        middle = seating[len(seating) // 2][1]
+        self.assertGreater(seating[0][1], middle)
+        self.assertGreater(seating[-1][1], middle)
+
 
 class LoadParkDimensionsTest(TestCase):
     def test_parks_are_matched_by_venue_id_and_their_rules_written(self):
@@ -116,6 +153,7 @@ class LoadParkDimensionsTest(TestCase):
         self.assertEqual(fenway.sprites, {"plate_svg": "<g></g>"})
         self.assertEqual(coors.rules["distances_ft"]["center"], 415)
         self.assertEqual(fenway.rules["fence_ft"], park.dimension_file()[FENWAY]["fence_ft"])
+        self.assertEqual(fenway.rules["outfield_seating"], park.dimension_file()[FENWAY]["outfield_seating"])
         self.assertEqual(coors.rules["foul_ft"], 40, "a stored foul distance the file does not set stays")
         text = out.getvalue()
         self.assertIn("Stored dimensions for 2 parks.", text)
