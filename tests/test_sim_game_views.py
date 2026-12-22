@@ -94,6 +94,20 @@ class GamePageTestCase(gf.EngineMixin, TestCase):
         self.assertNotContains(hud, 'id="filter-section"')
         self.assertNotContains(hud, 'action="/search/filter/"')
 
+    def test_the_hud_drops_the_site_nav(self):
+        self.client.force_login(self.manager)
+        lineup = self.client.get(self.url)
+        self.assertContains(lineup, "THE ULMG")
+        self.assertContains(lineup, 'id="mobile-menu-button"')
+        hud = self.post("open", seats="away")
+        self.assertContains(hud, 'id="hud"')
+        self.assertNotContains(hud, "THE ULMG")
+        self.assertNotContains(hud, 'id="mobile-menu-button"')
+        self.assertNotContains(hud, 'id="mobile-search-toggle"')
+        box = self.client.get(f"{self.url}box/")
+        self.assertContains(box, "THE ULMG")
+        self.assertContains(box, 'id="mobile-menu-button"')
+
     def test_a_day_lineup_saved_without_the_checkbox_is_what_play_next_shows(self):
         bench = self.road.bench[1]
         entries = self.road.lineup()

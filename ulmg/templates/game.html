@@ -6,6 +6,7 @@
 {% include "includes/game_style.html" %}
 {% endblock %}
 
+{% block site_header %}{% if not log or engine_down %}{{ block.super }}{% endif %}{% endblock %}
 {% block play_bar %}{% if not log or engine_down %}{{ block.super }}{% endif %}{% endblock %}
 {% block player_filter %}{% if not log or engine_down %}{{ block.super }}{% endif %}{% endblock %}
 

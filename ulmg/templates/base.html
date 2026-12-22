@@ -32,9 +32,11 @@
     <!-- Fixed header and filter section -->
     <div class="fixed-header">
         <!-- Simple header navigation -->
+        {% block site_header %}
         <header class="border-b border-gray-300 p-2">
             {% include "includes/nav.html" %}
         </header>
+        {% endblock %}
 
         {% block play_bar %}{% play_bar %}{% endblock %}
 

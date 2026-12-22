@@ -202,22 +202,26 @@
     {% endif %}
 
     <section class="hud-controls" aria-label="Calls">
-        <div class="hud-playdock">
-            {% if final %}
-            <a class="hud-btn play" id="hud-box" href="/games/{{ game.id }}/box/">Box score <small>The game is over</small></a>
-            {% else %}
-            <form method="post" action="/games/{{ game.id }}/step/" class="game-step">
-                {% csrf_token %}
-                <input type="hidden" name="expected" value="{{ expected }}">
-                {% if controls.play.enabled %}
-                <button type="submit" name="call" value="" class="hud-btn play" id="hud-play" aria-label="Play the next plate appearance" aria-keyshortcuts="Space">Play <small class="play-end">{{ controls.play.sub }}</small>{% if during %}<small class="play-during">{{ during.play_sub }}</small>{% endif %}</button>
+        <div class="hud-play">
+            <div class="hud-playdock">
+                {% if final %}
+                <a class="hud-btn play" id="hud-box" href="/games/{{ game.id }}/box/">Box score <small>The game is over</small></a>
                 {% else %}
-                <button type="button" class="hud-btn play" id="hud-play" disabled>Play <small class="play-end">{{ controls.play.sub }}</small>{% if during %}<small class="play-during">{{ during.play_sub }}</small>{% endif %}</button>
+                <form method="post" action="/games/{{ game.id }}/step/" class="game-step">
+                    {% csrf_token %}
+                    <input type="hidden" name="expected" value="{{ expected }}">
+                    {% if controls.play.enabled %}
+                    <button type="submit" name="call" value="" class="hud-btn play" id="hud-play" aria-label="Play the next plate appearance" aria-keyshortcuts="Space">Play <small class="play-end">{{ controls.play.sub }}</small>{% if during %}<small class="play-during">{{ during.play_sub }}</small>{% endif %}</button>
+                    {% else %}
+                    <button type="button" class="hud-btn play" id="hud-play" disabled>Play <small class="play-end">{{ controls.play.sub }}</small>{% if during %}<small class="play-during">{{ during.play_sub }}</small>{% endif %}</button>
+                    {% endif %}
+                </form>
+                {% if controls.play.why %}<p class="hud-why">{{ controls.play.why }}</p>{% endif %}
+                <button type="button" class="hud-btn small hud-pace" hidden id="hud-fast" aria-pressed="false" title="No animation">Fast</button>
+                <button type="button" class="hud-btn small hud-pace" hidden id="hud-skip-dice" aria-pressed="false" title="Field only">Skip the dice</button>
                 {% endif %}
-            </form>
-            {% if controls.play.why %}<p class="hud-why">{{ controls.play.why }}</p>{% endif %}
-            <button type="button" class="hud-btn small hud-pace" hidden id="hud-fast" aria-pressed="false" title="No animation">Fast</button>
-            <button type="button" class="hud-btn small hud-pace" hidden id="hud-skip-dice" aria-pressed="false" title="Field only">Skip the dice</button>
+            </div>
+            {% if not final %}
             {% include "includes/game_autoplay.html" %}
             {% endif %}
         </div>
