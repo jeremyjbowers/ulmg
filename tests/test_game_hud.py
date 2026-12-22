@@ -229,6 +229,21 @@ class OpponentLineupTest(GameHudTestCase):
         self.assertIn(self.order_row(self.road.hitters[0], "C", 1, "Now", "now"), prior)
         self.assertIn(self.order_row(self.road.hitters[1], "1B", 2, "On deck", "deck"), prior)
 
+    def test_the_narrow_order_stylesheet_fills_each_column_before_the_next(self):
+        css = open("ulmg/templates/includes/game_style.html").read()
+        rule = css.split("@media (max-width: 980px) {\n  .hud-board", 1)[1].split(".hud-order ol {", 1)[1].split("}", 1)[0]
+        self.assertIn("grid-template-columns: repeat(3, minmax(0, 1fr))", rule)
+        self.assertIn("grid-template-rows: repeat(3, auto)", rule)
+        self.assertIn("grid-auto-flow: column", rule)
+
+    def test_the_game_page_ships_column_flow_and_keeps_slots_one_through_nine(self):
+        self.post("open", seats="home")
+        html = self.page()
+        self.assertIn("grid-template-rows: repeat(3, auto)", html)
+        self.assertIn("grid-auto-flow: column", html)
+        slots = re.findall(r'<span class="slot">(\d)</span>', self.order(html))
+        self.assertEqual(slots, [str(n) for n in range(1, 10)])
+
 
 class FieldTest(GameHudTestCase):
     def test_fielders_are_tagged_with_their_slotted_rating_in_runs(self):

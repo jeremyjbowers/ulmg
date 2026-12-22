@@ -321,7 +321,7 @@ dialog.hud-autoplay p { flex-basis: 100%; margin: 0; }
   .hud-field { grid-column: 1 / -1; order: -1; border: 0 !important; border-bottom: 1px solid var(--rule) !important; }
   .hud-field + .hud-card { border-left: 1px solid var(--rule); }
   .hud-card + .hud-field { border-left: 0; }
-  .hud-order ol { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .hud-order ol { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); grid-auto-flow: column; }
   .hud-controls { grid-template-columns: 1fr; }
   .hud-btn.play { width: 100%; }
 }

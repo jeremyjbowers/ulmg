@@ -88,6 +88,13 @@ async function openTab(page, tab) {
   await page.waitForTimeout(2500);
   check(await page.locator('.hud-board').isVisible(), 'the scoreboard is on the page');
   check((await page.locator('#hud-fielders .fielder').count()) === 9, 'nine fielders are drawn');
+  const desktopSlots = await page.locator('#hud-order .slot').evaluateAll((els) => els.map((el) => {
+    const box = el.getBoundingClientRect();
+    return { n: Number(el.textContent), x: box.x, y: box.y };
+  }));
+  check(desktopSlots.length === 9, 'the desktop batting order has nine slots');
+  check(desktopSlots.every((slot, i) => slot.n === i + 1), 'the desktop batting order lists slots 1 through 9');
+  check(desktopSlots.every((slot) => Math.abs(slot.y - desktopSlots[0].y) < 8), 'on a desktop the batting order stays one row');
   check(/[+−]\d\.\d/.test(await page.locator('#hud-fielders').textContent()), 'fielders carry ratings in runs');
   await shot(page, 'desktop_start');
 
@@ -173,6 +180,23 @@ async function openTab(page, tab) {
   await phone.reload();
   await phone.waitForTimeout(2500);
   await shot(phone, 'phone_start');
+  const phoneSlots = await phone.locator('#hud-order .slot').evaluateAll((els) => els.map((el) => {
+    const box = el.getBoundingClientRect();
+    return { n: Number(el.textContent), x: box.x, y: box.y };
+  }));
+  check(phoneSlots.length === 9, 'the phone batting order has nine slots');
+  check(phoneSlots.every((slot, i) => slot.n === i + 1), 'the phone batting order lists slots 1 through 9');
+  const bySlot = Object.fromEntries(phoneSlots.map((slot) => [slot.n, slot]));
+  const sameCol = (a, b) => Math.abs(bySlot[a].x - bySlot[b].x) < 8;
+  const sameRow = (a, b) => Math.abs(bySlot[a].y - bySlot[b].y) < 8;
+  check(sameCol(1, 2) && sameCol(2, 3), 'on a phone slots 1-3 share a column');
+  check(sameCol(4, 5) && sameCol(5, 6), 'on a phone slots 4-6 share a column');
+  check(sameCol(7, 8) && sameCol(8, 9), 'on a phone slots 7-9 share a column');
+  check(sameRow(1, 4) && sameRow(4, 7), 'on a phone the first row is 1, 4, 7');
+  check(sameRow(2, 5) && sameRow(5, 8), 'on a phone the second row is 2, 5, 8');
+  check(sameRow(3, 6) && sameRow(6, 9), 'on a phone the third row is 3, 6, 9');
+  check(bySlot[1].x < bySlot[4].x && bySlot[4].x < bySlot[7].x, 'on a phone the columns run left to right');
+  check(bySlot[1].y < bySlot[2].y && bySlot[2].y < bySlot[3].y, 'on a phone each column runs top to bottom');
   const field = await phone.locator('#hud-field').boundingBox();
   const batterCard = await phone.locator('.hud-batter').boundingBox();
   check(field.y < batterCard.y, 'on a phone the field comes before the cards');
