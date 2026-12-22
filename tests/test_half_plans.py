@@ -8,6 +8,7 @@ from django.test.utils import CaptureQueriesContext
 
 from ulmg import computer_manager, models, plans, schedule, usage
 from tests.plan_fixtures import (
+    CARD_SEASON,
     SEASON,
     Roster,
     create_hitter,
@@ -291,6 +292,31 @@ class LineupTestCase(PlanTestCase):
         self.assertEqual(side(self.game, self.opponent)["starter"].throws, "R")
         self.assertEqual(side(self.game, self.atl)["vs"], "R")
         self.assertEqual(self.sheet_ids(), self.lineup_ids(self.vs_rhp))
+
+    def test_a_reverse_starter_gets_the_other_arms_lineup(self):
+        # The day-1 left-hander's card is much tougher on right-handed batters.
+        lefty = side(self.game, self.opponent)["starter"]
+        self.assertEqual(lefty.throws, "L")
+        league = dict(
+            k=0.22, bb=0.08, hbp=0.01, single=0.14, double=0.045, triple=0.004, hr=0.03, bip_out=0.471
+        )
+        models.LeaguePlatoonLine.objects.create(
+            season=CARD_SEASON, cells={cell: dict(league, pa=5000) for cell in ("LvL", "LvR", "RvL", "RvR")}
+        )
+        card = models.Card.objects.get(player=lefty, season=CARD_SEASON)
+        card.pitcher_rates_vs_lhh = dict(card.pitcher_rates)
+        card.pitcher_rates_vs_rhh = dict(card.pitcher_rates, h=0.14, hr=0.015)
+        card.save()
+        sheet = side(self.game, self.atl)
+        self.assertEqual(sheet["opponent_starter"], lefty)
+        self.assertEqual(sheet["vs"], "R")
+        self.assertEqual(self.sheet_ids(), self.lineup_ids(self.vs_rhp))
+
+        # A lineup filed for the day still plays.
+        custom = self.roster.lineup()
+        custom[8] = {"order": 9, "player": self.roster.bench[1], "position": "DH"}
+        plans.save_day(self.plan, self.day, lineup=custom)
+        self.assertEqual(self.sheet_ids(), self.lineup_ids(custom))
 
     def test_lineup_override_kept_through_a_flip(self):
         custom = self.roster.lineup()

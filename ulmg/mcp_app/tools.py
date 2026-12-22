@@ -789,7 +789,7 @@ def _register_local_manager_tools(mcp: FastMCP) -> None:
         season: Optional[int] = None,
         half: Optional[int] = None,
     ) -> str:
-        """Club manager tool. Read a club's rotation and each starter's hook. Same as the Game tab Rotation page. Omit abbreviation for your club. Any key can read; the page is public."""
+        """Club manager tool. Read a club's rotation and each starter's hook. Same as the Game tab Rotation page. Each starter has platoon_gap, the wOBA points an opposite-side hitter gains over a same-side one against his engine card (negative is reverse), and plays_reverse: opponents play the lineup for his other arm against him. Omit abbreviation for your club. Any key can read; the page is public."""
         owner = get_current_owner()
         try:
             data = await db_sync(

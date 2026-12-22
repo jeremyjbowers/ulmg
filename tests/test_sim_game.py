@@ -1243,3 +1243,27 @@ class PlatoonEdgeSimTestCase(SimGameTestCase):
         opening, pa = self.first_plate_appearance()
         self.assertIsNone(opening.payload["platoon"])
         self.assertEqual(pa.payload["inputs"]["pitcher_rates"], self.PITCHER_SPLIT)
+
+
+class ReverseStarterSimTestCase(SimGameTestCase):
+    """The home starter throws right but his engine card is much tougher on left-handed batters."""
+
+    def test_the_visitor_plays_his_vs_lhp_card_against_a_reverse_right_hander(self):
+        from tests.test_platoon_edge import fixture_cells
+
+        models.LeaguePlatoonLine.objects.create(season=gf.CARD_SEASON, cells=fixture_cells())
+        starter = self.home.starters[0]
+        self.assertEqual(starter.throws, "R")
+        card = models.Card.objects.get(player=starter, season=gf.CARD_SEASON)
+        card.pitcher_rates_vs_lhh = dict(card.pitcher_rates, h=0.12, hr=0.01)
+        card.pitcher_rates_vs_rhh = dict(card.pitcher_rates)
+        card.save()
+        vs_lhp = self.road.lineup(self.road.hitters[:-1] + [self.road.bench[0]])
+        self.road.file(half=1, lineup_vs_lhp=vs_lhp, lineup_vs_rhp=self.road.lineup())
+
+        log = self.open()
+        opening = gf.events(log, Event.OPEN)[0]
+        self.assertEqual(opening.payload["sheet"]["road"]["vs"], "L")
+        state = gf.refresh(log).state
+        self.assertEqual(state[HOME]["pitcher_slot"], str(starter.id))
+        self.assertEqual([b["id"] for b in state[AWAY]["lineup"]], [str(e["player"].id) for e in vs_lhp])
