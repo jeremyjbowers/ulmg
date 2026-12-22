@@ -117,6 +117,26 @@ class FieldContractTest(SimpleTestCase):
         self.assertEqual(park.rule_problems({"foul_line_ft": {"third": good}}), ["foul_line_ft"])
         self.assertEqual(park.rule_problems({"backstop_ft": -3}), ["backstop_ft"])
 
+    def test_a_field_has_no_outfield_seating_until_one_is_stored(self):
+        self.assertEqual(park.rules(_venue())["outfield_seating"], [])
+        seating = [[180, 14], [220, 48], [200, 32]]
+        self.assertEqual(park.rules(_venue(rules={"outfield_seating": seating}))["outfield_seating"], seating)
+
+    def test_outfield_seating_is_length_and_depth_along_the_wall(self):
+        good = [[180, 14], [220, 48]]
+        for seating in (
+            [[180, 14]],
+            [[0, 14], [220, 48]],
+            [[180, -4], [220, 48]],
+            [[180, 14], [220, "deep"]],
+            [[180, 14], [220, True]],
+            [[180, 14, 2], [220, 48]],
+            "bleachers",
+        ):
+            self.assertEqual(park.rules(_venue(rules={"outfield_seating": seating}))["outfield_seating"], [], seating)
+        self.assertEqual(park.rules(_venue(rules={"outfield_seating": good}))["outfield_seating"], good)
+        self.assertEqual(park.rule_problems({"outfield_seating": [[180, 14]]}), ["outfield_seating"])
+
     def test_event_scores_become_the_factors_the_sim_reads(self):
         team = _team("COL", _venue(park_factor=115, pf_runs=132, pf_1b=110, pf_2b=130, pf_3b=177, pf_hr=119))
         self.assertEqual(park.engine_park(team), {

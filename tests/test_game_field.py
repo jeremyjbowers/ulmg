@@ -292,6 +292,42 @@ class StadiumTest(SimpleTestCase):
             x, y = game_field.point(feet, degrees)
             self.assertIn(f"L {x} {y}", drawing["stands"]["edge"])
 
+    def test_without_stored_seating_the_outfield_keeps_one_bleacher_depth(self):
+        stands = game_field.park_drawing(park.clean_rules({}))["stands"]
+        self.assertEqual(stands["outfield_sections"], [])
+        self.assertEqual(stands["bleacher_depth"], round(2 * game_field.BLEACHER_DEPTH, 1))
+        svg = _field_svg(park.clean_rules({}))
+        self.assertIn('clip-path="url(#bleacher-clip)"', svg)
+        self.assertNotIn('class="outfield-section"', svg)
+
+    def test_stored_seating_draws_each_outfield_area_at_its_own_depth(self):
+        seating = [[180, 14], [240, 52], [180, 28]]
+        rules = park.clean_rules({"outfield_seating": seating})
+        stands = game_field.park_drawing(rules)["stands"]
+        sections = stands["outfield_sections"]
+        self.assertEqual(len(sections), 3)
+        self.assertEqual([section["depth_ft"] for section in sections], [14, 52, 28])
+        self.assertLess(sections[0]["depth"], sections[1]["depth"])
+        self.assertGreater(sections[1]["depth"], sections[2]["depth"])
+        svg = _field_svg(rules)
+        self.assertEqual(svg.count('class="outfield-section"'), 3)
+        self.assertNotIn('clip-path="url(#bleacher-clip)"', svg)
+
+    def test_fenway_draws_shallower_monster_seats_than_the_bleachers(self):
+        stands = game_field.park_drawing(park.clean_rules(park.dimension_file()["3"]))["stands"]
+        sections = stands["outfield_sections"]
+        self.assertGreaterEqual(len(sections), 2)
+        self.assertLess(sections[0]["depth"], max(section["depth"] for section in sections))
+
+    def test_stored_outfield_seating_stays_inside_the_frame(self):
+        drawing = game_field.park_drawing(park.clean_rules(park.dimension_file()["3"]))
+        min_x, min_y, width, height = (float(n) for n in drawing["viewbox"].split())
+        for section in drawing["stands"]["outfield_sections"]:
+            for pair in section["back"].split():
+                x, y = (float(n) for n in pair.split(","))
+                self.assertTrue(min_x <= x <= min_x + width, pair)
+                self.assertTrue(min_y <= y <= min_y + height, pair)
+
     def test_the_lower_deck_has_tunnels_behind_the_foul_lines(self):
         tunnels = self.stands["tunnels"]
         self.assertGreater(len(tunnels), 6)
@@ -411,7 +447,8 @@ class CrowdTest(SimpleTestCase):
         fans = game_field.park_drawing(self.rules, home=self.home, away=self.away)["stands"]["crowd"]
         tile = _pattern(svg, "crowd")
         self.assertGreaterEqual(tile.count("<circle"), len(fans))
-        self.assertEqual(svg.count('stroke="url(#crowd)"'), 3)
+        self.assertEqual(svg.count('stroke="url(#crowd)"'), 2)
+        self.assertGreaterEqual(svg.count('fill="url(#crowd)"'), 1)
 
 
 class InfieldTest(SimpleTestCase):

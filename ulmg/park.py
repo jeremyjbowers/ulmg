@@ -31,6 +31,10 @@ data/parks/dimensions.json, keyed by MLB venue id.
         Empty means the wall is drawn from distances_ft alone. The file's fences
         are traced from Andrew Clem's stadium diagrams (andrewclem.com/Baseball)
         and scaled so they pass through the park's five distances.
+    outfield_seating: seating behind the outfield wall, as [length_ft, depth_ft]
+        pairs from the left-field line to the right-field line. Length is along
+        the wall and depth is out from it, both read from the same diagrams.
+        Empty means the page draws one bleacher depth behind the whole wall.
     surface: grass or turf
     roof: open, retractable, or dome
     ground_rules: short text
@@ -73,6 +77,7 @@ DEFAULT_RULES = {
     "foul_line_ft": {},
     "backstop_ft": 60,
     "fence_ft": [],
+    "outfield_seating": [],
     "surface": "grass",
     "roof": "open",
     "ground_rules": "",
@@ -184,6 +189,9 @@ def clean_rules(stored):
     fence = _fence(stored.get("fence_ft"))
     if fence is not None:
         merged["fence_ft"] = fence
+    seating = _outfield_seating(stored.get("outfield_seating"))
+    if seating is not None:
+        merged["outfield_seating"] = seating
     foul_lines = _foul_lines(stored.get("foul_line_ft"))
     if foul_lines is not None:
         merged["foul_line_ft"] = foul_lines
@@ -213,7 +221,7 @@ def rule_problems(stored):
         for point, value in points.items():
             if cleaned[key].get(point) != value:
                 problems.append(f"{key}.{point}")
-    for key in ("foul_ft", "foul_line_ft", "backstop_ft", "fence_ft", "surface", "roof", "ground_rules"):
+    for key in ("foul_ft", "foul_line_ft", "backstop_ft", "fence_ft", "outfield_seating", "surface", "roof", "ground_rules"):
         if key in stored and cleaned[key] != stored[key]:
             problems.append(key)
     return problems
@@ -227,7 +235,7 @@ def dimension_file(path=None):
     return payload
 
 
-RULE_KEYS = ("distances_ft", "wall_ft", "foul_ft", "foul_line_ft", "backstop_ft", "fence_ft", "surface", "roof", "ground_rules")
+RULE_KEYS = ("distances_ft", "wall_ft", "foul_ft", "foul_line_ft", "backstop_ft", "fence_ft", "outfield_seating", "surface", "roof", "ground_rules")
 
 
 def load_dimensions(parks, dry_run=False):
@@ -332,6 +340,23 @@ def _fence(stored):
     if (fence[0][0], fence[-1][0]) != FENCE_DEGREES:
         return None
     return fence
+
+
+def _outfield_seating(stored):
+    """Seating areas as [length_ft, depth_ft] pairs along the wall, or None when a pair is not that."""
+    if not isinstance(stored, list) or len(stored) < 2:
+        return None
+    seating = []
+    for pair in stored:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            return None
+        length, depth = pair
+        if isinstance(length, bool) or not isinstance(length, (int, float)) or length <= 0:
+            return None
+        if isinstance(depth, bool) or not isinstance(depth, (int, float)) or depth < 0:
+            return None
+        seating.append([length, depth])
+    return seating
 
 
 def _foul_lines(stored):

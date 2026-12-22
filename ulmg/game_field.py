@@ -9,7 +9,7 @@ import re
 
 # The SVG's frame. Home plate is at HOME; the field opens upward.
 HOME = (300.0, 492.0)
-VIEWBOX = "20 62 560 482"
+VIEWBOX = "20 8 560 536"
 # The infield is drawn larger than scale so names fit; past INFIELD_FT the outfield is compressed to match.
 INFIELD_FT = 130
 INFIELD_SCALE = 1.7
@@ -416,12 +416,13 @@ def _ray_hit(points, angle):
     return None if best is None else (hx + dx * best, hy + dy * best, dx, dy)
 
 
-def stands(rng, fence_back, band, home=None, away=None):
+def stands(rng, fence_back, band, home=None, away=None, rules=None):
     """
     The stadium around the field, all following the edge of the playing field:
     behind the foul lines a lower deck, a concourse and an upper deck, cut into
     sections by aisles with tunnels into the lower deck; behind the outfield wall
-    bleachers to a back wall, with the ground beyond.
+    bleachers to a back wall, with the ground beyond. Stored outfield seating
+    draws each area at its own depth; a park without seating keeps one bleacher depth.
 
     The seats are the home club's first color and the bleachers take a little of
     its second. A club without colors gets the park's own seeded colors.
@@ -486,7 +487,82 @@ def stands(rng, fence_back, band, home=None, away=None):
         "tunnels": tunnels,
         "bleacher_clip": _xy([HOME, left_far, (left_far[0], -2000), (right_far[0], -2000), right_far]),
         "grandstand_clip": _xy([HOME, left_far, (left_far[0], 3000), (right_far[0], 3000), right_far]),
+        "outfield_sections": outfield_sections(rules) if rules else [],
     }
+
+
+def outfield_sections(rules):
+    """
+    Seating areas behind the outfield wall, from stored [length_ft, depth_ft] pairs
+    running left field to right field. Empty when the park has no stored seating.
+    """
+    seating = (rules or {}).get("outfield_seating") or []
+    if len(seating) < 2:
+        return []
+    fence = fence_points(rules)
+    world = [_world(degrees, feet) for degrees, feet in fence]
+    wall = sum(math.dist(a, b) for a, b in zip(world, world[1:]))
+    stored = sum(length for length, _ in seating)
+    if wall <= 0 or stored <= 0:
+        return []
+    scale = wall / stored
+    sections = []
+    start = 0.0
+    for length, depth_ft in seating:
+        end = start + length * scale
+        spots = _slice_fence(fence, world, start, end)
+        inner = [point(feet, degrees) for degrees, feet in spots]
+        outer = [point(feet + depth_ft, degrees) for degrees, feet in spots]
+        mid_degrees, mid_feet = spots[len(spots) // 2]
+        sections.append({
+            "points": _xy(inner + list(reversed(outer))),
+            "back": _xy(outer),
+            "rows": [
+                _xy([point(feet + depth_ft * share, degrees) for degrees, feet in spots])
+                for share in (0.33, 0.66)
+            ],
+            "depth_ft": depth_ft,
+            "depth": round(math.dist(point(mid_feet, mid_degrees), point(mid_feet + depth_ft, mid_degrees)), 1),
+        })
+        start = end
+    return sections
+
+
+def _world(degrees, feet):
+    """World spot in feet: +x toward first, +z toward center."""
+    radians = math.radians(degrees)
+    return (feet * math.sin(radians), feet * math.cos(radians))
+
+
+def _slice_fence(fence, world, start, end):
+    """Fence spots from `start` feet along the wall to `end` feet, as (degrees, feet)."""
+    stretch = [_spot_along(fence, world, start)]
+    traveled = 0.0
+    for index, (a, b) in enumerate(zip(world, world[1:])):
+        traveled += math.dist(a, b)
+        if start < traveled < end:
+            stretch.append(fence[index + 1])
+    last = _spot_along(fence, world, end)
+    if stretch[-1] != last:
+        stretch.append(last)
+    return stretch
+
+
+def _spot_along(fence, world, distance):
+    """The fence spot `distance` feet along the wall, clamped to its ends."""
+    if distance <= 0:
+        return fence[0]
+    remaining = distance
+    for (a, b), (left, right) in zip(zip(world, world[1:]), zip(fence, fence[1:])):
+        span = math.dist(a, b)
+        if remaining <= span:
+            share = 0 if span == 0 else remaining / span
+            return (
+                left[0] + (right[0] - left[0]) * share,
+                left[1] + (right[1] - left[1]) * share,
+            )
+        remaining -= span
+    return fence[-1]
 
 
 def crowd(rng, home=None, away=None):
@@ -711,7 +787,7 @@ def park_drawing(rules, home=None, away=None):
         "foul_tile": FOUL_TILE,
         "foul_marks": marks,
         "foul_tiled": _tiled(marks),
-        "stands": stands(rng, fence_back, band, home, away),
+        "stands": stands(rng, fence_back, band, home, away, rules),
         "dugouts": dugouts(rules, home, away),
         "on_deck": on_deck(rules, home, away),
         "tall_walls": tall,

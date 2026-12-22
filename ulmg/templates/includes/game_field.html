@@ -54,11 +54,22 @@
                 <use href="#stand-sections" mask="url(#lower-deck)"/>
                 {% for t in s.tunnels %}<rect class="tunnel" x="-6" y="-4.5" width="12" height="9" rx="1" transform="translate({{ t.x }} {{ t.y }}) rotate({{ t.turn }})" fill="{{ s.gap }}"/>{% endfor %}
             </g>
+            {% if s.outfield_sections %}
+            <g class="bleachers">
+                {% for section in s.outfield_sections %}
+                <polygon class="outfield-section" points="{{ section.points }}" fill="{{ s.bleacher }}"/>
+                <polygon points="{{ section.points }}" fill="url(#crowd)"/>
+                {% for row in section.rows %}<polyline points="{{ row }}" fill="none" stroke="{{ s.gap }}" stroke-width="1.4" opacity=".7"/>{% endfor %}
+                <polyline points="{{ section.back }}" fill="none" stroke="{{ s.bleachers.0.color }}" stroke-width="4"/>
+                {% endfor %}
+            </g>
+            {% else %}
             <g class="bleachers" clip-path="url(#bleacher-clip)">
                 {% for band in s.bleachers %}<use href="#stand-edge" stroke-width="{{ band.width }}" stroke="{{ band.color }}"/>{% endfor %}
                 <use class="crowd" href="#stand-edge" stroke-width="{{ s.bleacher_depth }}" stroke="url(#crowd)"/>
                 <use href="#stand-sections" mask="url(#bleacher-ring)"/>
             </g>
+            {% endif %}
         </g>
         <path class="foul-ground" d="{{ d.foul_ground }}" fill="url(#foul-mottle)" stroke="{{ s.seat_gap }}" stroke-width="5"/>
         {% for dug in d.dugouts %}<g class="dugout" transform="translate({{ dug.x }} {{ dug.y }}) rotate({{ dug.turn }})">
