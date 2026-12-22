@@ -177,22 +177,39 @@ class CheckedStealTest(EngineMixin, TestCase):
         self.assertLess(safe, 0.45)
         self.assertGreater(picked, 0)
 
-    def test_a_failed_lead_runner_leaves_the_trail_where_he_was(self):
-        for seed in range(20):
+    def test_when_the_lead_runner_is_caught_the_trail_runner_still_goes(self):
+        saw_trail_safe = False
+        for seed in range(40):
             result = self._step(
                 {"first": 1.0, "second": 0.0},
                 ["third", "second"],
                 seed,
             )["result"]
-            self.assertEqual(result["change"]["outs_added"], 1)
-            self.assertEqual(result["change"]["bases"]["first"], self.ids["first"])
-            self.assertIsNone(result["change"]["bases"]["second"])
-            runners = []
+            lead_kinds = []
+            trail_kinds = []
             for event in result["baserunning"]:
-                body = next(iter(event.values()))
-                runners.append(body["runner"])
-            self.assertNotIn(self.ids["first"], runners)
-            self.assertIn(self.ids["second"], runners)
+                kind = next(iter(event))
+                runner = next(iter(event.values()))["runner"]
+                if runner == self.ids["second"]:
+                    lead_kinds.append(kind)
+                elif runner == self.ids["first"]:
+                    trail_kinds.append(kind)
+            self.assertTrue(lead_kinds, result["baserunning"])
+            self.assertIn(lead_kinds[0], ("CaughtStealing", "PickedOff"))
+            self.assertTrue(
+                trail_kinds,
+                "the trail runner's steal still has to resolve after the lead is out",
+            )
+            if trail_kinds[0] == "PickedOff":
+                self.assertEqual(result["change"]["outs_added"], 2)
+                continue
+            self.assertEqual(trail_kinds[0], "StolenBase")
+            self.assertEqual(result["change"]["outs_added"], 1)
+            self.assertEqual(result["change"]["bases"]["second"], self.ids["first"])
+            self.assertIsNone(result["change"]["bases"]["first"])
+            self.assertIsNone(result["change"]["bases"]["third"])
+            saw_trail_safe = True
+        self.assertTrue(saw_trail_safe)
 
     def test_two_certain_runners_both_steal_when_neither_is_picked_off(self):
         clean = False

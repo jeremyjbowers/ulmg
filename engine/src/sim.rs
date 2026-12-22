@@ -1266,9 +1266,10 @@ impl Sim {
         (read_outcome(probs, roll), roll)
     }
 
-    /// The bases the manager checked, from the lead runner back. One out stops the rest.
+    /// The bases the manager checked, from the lead runner back.
     /// A runner rolls only when the base he is taking is empty. Home uses the historical rate.
     /// Second and third use the card draw. Nobody is offered third.
+    /// An out does not cancel the other checked runners; each still takes his own rolls.
     fn resolve_checked_steals(&mut self, input: &PaInput) -> Option<PaResult> {
         let targets = &input.running.steal_targets;
         let mut bases = input.situation.bases.clone();
@@ -1284,16 +1285,16 @@ impl Sim {
             let Some(runner) = steal_runner(&bases, target).cloned() else {
                 continue;
             };
-            // Same two rolls as a single steal: pickoff, then success. A miss is the one out.
+            // Same two rolls as a single steal: pickoff, then success. A miss is an out.
             let hold = hold_on(input, target);
             let picked_off = self.rng.gen::<f64>() < pickoff_on_steal(hold);
             if picked_off {
                 let (next, event) = apply_pickoff(&bases, target);
                 bases = next;
                 events.push(event);
-                outs = 1;
+                outs += 1;
                 outcome = PlateOutcome::PickedOff;
-                break;
+                continue;
             }
             let rate = match target {
                 StealTarget::Home => HOME_STEAL_SUCCESS_RATE,
@@ -1318,9 +1319,9 @@ impl Sim {
             bases = next;
             events.push(event);
             if !success {
-                outs = 1;
+                outs += 1;
                 outcome = PlateOutcome::CaughtStealing;
-                break;
+                continue;
             }
             if target == StealTarget::Home {
                 runs = 1;
@@ -1330,6 +1331,11 @@ impl Sim {
 
         if events.is_empty() {
             return None;
+        }
+        // A later out still counts, and the half cannot take a fourth out.
+        let room = 3u8.saturating_sub(input.situation.outs);
+        if outs > room {
+            outs = room;
         }
         Some(self.runner_play(input, outcome, bases, events, outs, runs, false))
     }
@@ -2789,7 +2795,7 @@ mod tests {
         assert!(result.dice.is_none());
         assert_eq!(result.count, Count::default());
         assert_eq!(result.call_note, None);
-        assert!(result.change.outs_added <= 1, "{result:?}");
+        assert!(result.change.outs_added <= 3, "{result:?}");
         assert_ne!(result.outcome, PlateOutcome::Strikeout);
     }
 
@@ -2976,11 +2982,13 @@ mod tests {
                 saw_safe = true;
             } else {
                 assert_eq!(right.change.runs_scored, 0);
-                assert_eq!(right.change.bases.first.as_deref(), Some("r1"));
-                assert!(right
-                    .baserunning
-                    .iter()
-                    .all(|event| event_runner(event) == "r3"));
+                assert!(right.change.bases.first.is_none(), "{right:?}");
+                assert!(right.baserunning.iter().any(|event| matches!(
+                    event,
+                    BaserunningEvent::CaughtStealing { runner, at: Base::Second }
+                        | BaserunningEvent::PickedOff { runner, at: Base::Second }
+                    if runner == "r1"
+                )));
                 saw_out = true;
             }
         }
@@ -2988,30 +2996,53 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_lead_runner_stops_the_trail() {
+    fn when_the_lead_runner_is_caught_the_trail_runner_still_goes() {
         let input = checked(
             Some(("r1", 1.0)),
             Some(("r2", 0.0)),
             None,
             &[StealTarget::Third, StealTarget::Second],
         );
+        let mut trail_safe = false;
         for seed in 0..40 {
             let result = Sim::from_seed(seed).resolve(&input);
             assert_checked_play(&result);
+            assert!(result.baserunning.iter().any(|event| {
+                matches!(
+                    event,
+                    BaserunningEvent::CaughtStealing { runner, at: Base::Third }
+                        | BaserunningEvent::PickedOff { runner, at: Base::Third }
+                    if runner == "r2"
+                )
+            }));
+            let trail_picked = result.baserunning.iter().any(|event| {
+                matches!(event, BaserunningEvent::PickedOff { runner, .. } if runner == "r1")
+            });
+            if trail_picked {
+                assert_eq!(result.change.outs_added, 2, "{result:?}");
+                continue;
+            }
+            assert!(
+                result.baserunning.iter().any(|event| matches!(
+                    event,
+                    BaserunningEvent::StolenBase { runner, to: Base::Second } if runner == "r1"
+                )),
+                "the trail runner still steals after the lead is out: {result:?}"
+            );
             assert_eq!(result.change.outs_added, 1, "{result:?}");
-            assert_eq!(result.change.runs_scored, 0);
-            assert_eq!(result.change.bases.first.as_deref(), Some("r1"));
-            assert!(result.change.bases.second.is_none());
+            assert_eq!(result.change.bases.second.as_deref(), Some("r1"));
+            assert!(result.change.bases.first.is_none());
             assert!(result.change.bases.third.is_none());
-            assert!(result
-                .baserunning
-                .iter()
-                .all(|event| event_runner(event) == "r2"));
+            trail_safe = true;
         }
+        assert!(
+            trail_safe,
+            "a certain trail runner is safe once the pickoff misses"
+        );
     }
 
     #[test]
-    fn a_trail_runner_rolls_only_after_the_lead_is_safe() {
+    fn a_trail_runner_still_rolls_when_the_lead_is_out() {
         let input = checked(
             Some(("r1", 0.0)),
             Some(("r2", 1.0)),
@@ -3029,23 +3060,19 @@ mod tests {
                     BaserunningEvent::StolenBase { runner, to: Base::Third } if runner == "r2"
                 )
             });
+            assert!(result.change.bases.first.is_none(), "{result:?}");
+            assert!(result.baserunning.iter().any(|event| matches!(
+                event,
+                BaserunningEvent::CaughtStealing { runner, at: Base::Second }
+                    | BaserunningEvent::PickedOff { runner, at: Base::Second }
+                if runner == "r1"
+            )));
             if lead_stolen {
                 assert_eq!(result.change.bases.third.as_deref(), Some("r2"));
-                assert!(result.change.bases.first.is_none(), "{result:?}");
-                assert!(result.baserunning.iter().any(|event| matches!(
-                    event,
-                    BaserunningEvent::CaughtStealing { runner, at: Base::Second }
-                        | BaserunningEvent::PickedOff { runner, at: Base::Second }
-                    if runner == "r1"
-                )));
                 assert_eq!(result.change.outs_added, 1);
                 lead_safe = true;
             } else {
-                assert_eq!(result.change.bases.first.as_deref(), Some("r1"));
-                assert!(result
-                    .baserunning
-                    .iter()
-                    .all(|event| event_runner(event) == "r2"));
+                assert_eq!(result.change.outs_added, 2, "{result:?}");
                 lead_out = true;
             }
         }
@@ -3094,7 +3121,7 @@ mod tests {
     }
 
     #[test]
-    fn bases_loaded_stop_at_the_first_out() {
+    fn bases_loaded_keep_going_after_the_first_out() {
         let input = checked(
             Some(("r1", 1.0)),
             Some(("r2", 0.0)),
@@ -3112,30 +3139,28 @@ mod tests {
                     BaserunningEvent::StolenBase { runner, to: Base::Home } if runner == "r3"
                 )
             });
-            assert!(result
-                .baserunning
-                .iter()
-                .all(|event| event_runner(event) != "r1"));
-            assert_eq!(result.change.bases.first.as_deref(), Some("r1"));
-            if stole_home {
-                assert_eq!(result.change.runs_scored, 1);
-                assert_eq!(result.change.outs_added, 1);
-                assert!(result.change.bases.second.is_none());
+            assert!(result.baserunning.iter().any(|event| matches!(
+                event,
+                BaserunningEvent::CaughtStealing { runner, at: Base::Third }
+                    | BaserunningEvent::PickedOff { runner, at: Base::Third }
+                if runner == "r2"
+            )));
+            let trail_picked = result.baserunning.iter().any(|event| {
+                matches!(event, BaserunningEvent::PickedOff { runner, .. } if runner == "r1")
+            });
+            if !trail_picked {
                 assert!(result.baserunning.iter().any(|event| matches!(
                     event,
-                    BaserunningEvent::CaughtStealing { runner, at: Base::Third }
-                        | BaserunningEvent::PickedOff { runner, at: Base::Third }
-                    if runner == "r2"
+                    BaserunningEvent::StolenBase { runner, to: Base::Second } if runner == "r1"
                 )));
+                assert_eq!(result.change.bases.second.as_deref(), Some("r1"));
+            }
+            assert!(result.change.bases.first.is_none(), "{result:?}");
+            if stole_home {
+                assert_eq!(result.change.runs_scored, 1);
                 home_safe = true;
             } else {
                 assert_eq!(result.change.runs_scored, 0);
-                assert_eq!(result.change.outs_added, 1);
-                assert_eq!(result.change.bases.second.as_deref(), Some("r2"));
-                assert!(result
-                    .baserunning
-                    .iter()
-                    .all(|event| event_runner(event) == "r3"));
                 home_out = true;
             }
         }
