@@ -178,6 +178,9 @@ async function openTab(page, tab) {
   check(field.y < batterCard.y, 'on a phone the field comes before the cards');
   const dock = await phone.locator('.hud-playdock').evaluate((d) => getComputedStyle(d).position);
   check(dock === 'fixed', 'on a phone Play is pinned to the bottom');
+  check(await phone.locator('header').count() === 0, 'the game hides the site nav');
+  check(await phone.locator('.hud-playdock #hud-play').count() === 1, 'Play stays in the floating bar');
+  check(await phone.locator('.hud-playdock [data-autoplay-open]').count() === 0, 'Autoplay is not in the floating bar');
   const small = await phone.locator('.hud-btn:visible').evaluateAll((buttons) => buttons.filter((b) => b.getBoundingClientRect().height < 44).length);
   check(small === 0, 'every visible button is at least 44px tall');
   const button = phone.locator('#hud-play');
