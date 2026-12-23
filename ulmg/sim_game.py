@@ -2909,10 +2909,10 @@ def substitution_choices(play, user, need):
 
 
 def plate_appearances_left_label(player, season, reads=None):
-    """How many plate appearances he has left this season, for a lineup list."""
+    """How many plate appearances he has left this season, for a lineup list. Blank when he has no cap."""
     left = usage.usage_summary(player, season, reads=reads)["plate_appearances_left"]
     if left is None:
-        return "unlimited PA left"
+        return ""
     if left == 0:
         return "no PA left"
     return f"{left} PA left"
@@ -3040,7 +3040,12 @@ def page(log, user, confirm=None):
     return context
 
 
-SEAT_LABELS = {(AWAY,): "Away", (HOME,): "Home", (AWAY, HOME): "Both"}
+def seat_label(game, seats):
+    """A seat choice named by its club, e.g. "ATL (away)", or "Both"."""
+    if len(seats) > 1:
+        return "Both"
+    side = seats[0]
+    return f"{side_label(game, side)} ({'away' if side == AWAY else 'home'})"
 
 
 def exhibition_starters(team, game, planned):
@@ -3116,6 +3121,7 @@ def pregame(game, user):
                 "side": side,
                 "team": team,
                 "starter": team_sheet["starter"],
+                "vs": team_sheet["vs"],
                 "starter_choices": starter_choices,
                 "lineup": lineup,
                 "editor": editor,
@@ -3131,5 +3137,5 @@ def pregame(game, user):
         "game": game,
         "log": None,
         "sides": sides,
-        "seat_choices": [(",".join(seats), SEAT_LABELS[seats]) for seats in open_seat_choices(user, game)],
+        "seat_choices": [(",".join(seats), seat_label(game, seats)) for seats in open_seat_choices(user, game)],
     }
