@@ -9,6 +9,7 @@ from typing import Any, Optional
 import httpx
 from mcp.server.fastmcp import FastMCP
 
+from ulmg.mcp_app import commissioner as commissioner_ops
 from ulmg.mcp_app import games as game_reads
 from ulmg.mcp_app import jobs as job_ops
 from ulmg.mcp_app import manager as manager_ops
@@ -39,7 +40,8 @@ INSTRUCTIONS = (
     "the Game tab. You are acting as a club manager. Writes need a "
     "read-write API key, and only that club's manager or the commissioner "
     "can change them. ULMG staff debug tools are not on this server. "
-    "There is no trade execution."
+    "There is no trade execution here: the commissioner files trades on "
+    "the staff server."
 )
 
 
@@ -50,6 +52,12 @@ STAFF_INSTRUCTIONS = (
     "staff_schedule_job queues a one-off or recurring management command on "
     "the existing scheduler, and staff_job_status reads running and finished "
     "jobs. Scheduling needs a read-write key. "
+    "Commissioner tools file a two-club trade (staff_submit_trade), edit a "
+    "player or club record (staff_update_player, staff_update_team), list "
+    "players with no birthdate, and review and merge duplicate players. "
+    "A trade or a merge is a preview until you pass dry_run false. Show the "
+    "preview to the commissioner and file only after they agree. These "
+    "writes need a read-write key. "
     "Do not use the debug tools to set a lineup, rotation, bullpen, or roster. "
     "A club manager uses the default ULMG server for that."
 )
@@ -135,7 +143,7 @@ def build_mcp(*, mode: str = "local", toolset: str = "manager") -> FastMCP:
     mode=local   — in-process Django ORM (used by HTTPS /mcp on the website)
     mode=remote  — HTTP client to ULMG_API_URL (used by stdio bridge)
     toolset=manager — the default a club manager connects to
-    toolset=staff   — ULMG staff debug tools, a separate server
+    toolset=staff   — ULMG staff debug and commissioner tools, a separate server
     """
     if toolset not in ("manager", "staff"):
         raise ValueError("toolset must be manager or staff")
@@ -143,8 +151,10 @@ def build_mcp(*, mode: str = "local", toolset: str = "manager") -> FastMCP:
         mcp = FastMCP("ulmg-staff", instructions=STAFF_INSTRUCTIONS)
         if mode == "remote":
             _register_remote_staff_tools(mcp)
+            _register_remote_commissioner_tools(mcp)
         else:
             _register_local_staff_tools(mcp)
+            _register_local_commissioner_tools(mcp)
         return mcp
     mcp = FastMCP("ulmg", instructions=INSTRUCTIONS)
     if mode == "remote":
@@ -1392,3 +1402,202 @@ def _register_remote_staff_tools(mcp: FastMCP) -> None:
     def staff_job_status(job_id: Optional[int] = None) -> str:
         """ULMG staff tool, not a club-manager tool. Read scheduled jobs, including which are running and which have finished. Pass job_id for one job. Use only while acting as ULMG staff."""
         return _dump(_http_json("POST", "/api/mcp/v1/staff/job-status/", body=_manager_body(job_id=job_id)))
+
+
+_TRADE_DOC = (
+    "ULMG staff tool, not a club-manager tool. File a two-club trade, the same "
+    "as the site's trade form. Name each club by abbreviation and list the "
+    "player ids and draft pick ids each club SENDS. Every player and pick must "
+    "belong to the club sending it, and a pick must be unused. Traded players "
+    "come off their old club's roster and protection lists. date is YYYY-MM-DD "
+    "and defaults to today. dry_run defaults to true and only previews: show "
+    "the preview, then pass dry_run false to file. Needs a read-write key. "
+    "Use only while acting as ULMG staff."
+)
+_UPDATE_PLAYER_DOC = (
+    "ULMG staff tool, not a club-manager tool. Edit one player record. changes "
+    "is an object of field: value. Fields: name, first_name, last_name, "
+    "birthdate (YYYY-MM-DD or null), birthdate_qa, raw_age, level (V/A/B), "
+    "position, bats, throws, team (club abbreviation, or null to release "
+    "him), school, draft_year, class_year, notes, strat_name, is_prospect, "
+    "is_ulmg_trade_block, the roster flags (is_ulmg_reserve, "
+    "is_ulmg_35man_roster, is_ulmg_mlb_roster, is_ulmg_aaa_roster, "
+    "is_ulmg_protected, cannot_be_protected), and the outside ids and urls "
+    "(fg_id, mlbam_id, bref_id, ba_id, bp_id, fantrax_id, baseballcube_id, "
+    "perfectgame_id, mlb_dotcom, fg_url, ba_url, bref_url, mlb_dotcom_url). "
+    "Setting team does not record a trade. Returns each field's before and "
+    "after. dry_run true checks without saving. Needs a read-write key. Use "
+    "only while acting as ULMG staff."
+)
+_UPDATE_TEAM_DOC = (
+    "ULMG staff tool, not a club-manager tool. Edit one club record, named by "
+    "its abbreviation. changes is an object of field: value. Fields: city, "
+    "nickname, abbreviation, division, owner, owner_email, championships (a "
+    "list of years). Returns each field's before and after. dry_run true "
+    "checks without saving. Needs a read-write key. Use only while acting as "
+    "ULMG staff."
+)
+_MISSING_BIRTHDATE_DOC = (
+    "ULMG staff tool, not a club-manager tool. List players with no birthdate, "
+    "owned players first, grouped by club. owned_only defaults to true. "
+    "Fill one in with staff_update_player. Use only while acting as ULMG staff."
+)
+_LIST_DUPLICATES_DOC = (
+    "ULMG staff tool, not a club-manager tool. List duplicate-player pairs "
+    "waiting for review, the same list as the site's duplicates page. Use "
+    "only while acting as ULMG staff."
+)
+_MERGE_DOC = (
+    "ULMG staff tool, not a club-manager tool. Merge a duplicate player into "
+    "the record to keep, then delete the duplicate. Stat lines, draft picks, "
+    "prospect ratings, transactions, wishlist rows, and trade receipts move "
+    "to the keeper. If only the duplicate is owned, the keeper takes its club "
+    "and roster flags. A birthdate or id the keeper lacks is copied over. "
+    "Refused when two different clubs own the pair. The preview lists rows "
+    "the merge does not move (left_behind). dry_run defaults to true: show "
+    "the preview, then pass dry_run false to merge. Needs a read-write key. "
+    "Use only while acting as ULMG staff."
+)
+_NOT_DUPLICATE_DOC = (
+    "ULMG staff tool, not a club-manager tool. Close a pending duplicate pair "
+    "as two different players. Needs a read-write key. Use only while acting "
+    "as ULMG staff."
+)
+
+
+async def _commissioner_call(fn, /, **kwargs) -> str:
+    owner = require_current_owner()
+    try:
+        data = await db_sync(fn, owner, **kwargs)
+    except commissioner_ops.CommissionerError as exc:
+        return _dump({"error": exc.message, "status": exc.status})
+    return _dump(data)
+
+
+def _register_local_commissioner_tools(mcp: FastMCP) -> None:
+    @mcp.tool(description=_TRADE_DOC)
+    async def staff_submit_trade(
+        team_a: str,
+        team_b: str,
+        team_a_players: Optional[list[int]] = None,
+        team_a_picks: Optional[list[int]] = None,
+        team_b_players: Optional[list[int]] = None,
+        team_b_picks: Optional[list[int]] = None,
+        date: Optional[str] = None,
+        dry_run: bool = True,
+    ) -> str:
+        if not current_token_allows_write():
+            return _dump(_READ_ONLY)
+        return await _commissioner_call(
+            commissioner_ops.submit_trade,
+            team_a=team_a, team_b=team_b,
+            team_a_players=team_a_players, team_a_picks=team_a_picks,
+            team_b_players=team_b_players, team_b_picks=team_b_picks,
+            date=date, dry_run=dry_run,
+        )
+
+    @mcp.tool(description=_UPDATE_PLAYER_DOC)
+    async def staff_update_player(
+        player_id: int, changes: dict[str, Any], dry_run: bool = False
+    ) -> str:
+        if not current_token_allows_write():
+            return _dump(_READ_ONLY)
+        return await _commissioner_call(
+            commissioner_ops.update_player,
+            player_id=player_id, changes=changes, dry_run=dry_run,
+        )
+
+    @mcp.tool(description=_UPDATE_TEAM_DOC)
+    async def staff_update_team(
+        abbreviation: str, changes: dict[str, Any], dry_run: bool = False
+    ) -> str:
+        if not current_token_allows_write():
+            return _dump(_READ_ONLY)
+        return await _commissioner_call(
+            commissioner_ops.update_team,
+            abbreviation=abbreviation, changes=changes, dry_run=dry_run,
+        )
+
+    @mcp.tool(description=_MISSING_BIRTHDATE_DOC)
+    async def staff_players_missing_birthdate(
+        owned_only: bool = True, limit: int = 200
+    ) -> str:
+        return await _commissioner_call(
+            commissioner_ops.players_missing_birthdate,
+            owned_only=owned_only, limit=limit,
+        )
+
+    @mcp.tool(description=_LIST_DUPLICATES_DOC)
+    async def staff_list_duplicates() -> str:
+        return await _commissioner_call(commissioner_ops.list_duplicates)
+
+    @mcp.tool(description=_MERGE_DOC)
+    async def staff_merge_players(keep_id: int, delete_id: int, dry_run: bool = True) -> str:
+        if not current_token_allows_write():
+            return _dump(_READ_ONLY)
+        return await _commissioner_call(
+            commissioner_ops.merge_players,
+            keep_id=keep_id, delete_id=delete_id, dry_run=dry_run,
+        )
+
+    @mcp.tool(description=_NOT_DUPLICATE_DOC)
+    async def staff_mark_not_duplicate(candidate_id: int) -> str:
+        if not current_token_allows_write():
+            return _dump(_READ_ONLY)
+        return await _commissioner_call(
+            commissioner_ops.mark_not_duplicate, candidate_id=candidate_id,
+        )
+
+
+def _register_remote_commissioner_tools(mcp: FastMCP) -> None:
+    @mcp.tool(description=_TRADE_DOC)
+    def staff_submit_trade(
+        team_a: str,
+        team_b: str,
+        team_a_players: Optional[list[int]] = None,
+        team_a_picks: Optional[list[int]] = None,
+        team_b_players: Optional[list[int]] = None,
+        team_b_picks: Optional[list[int]] = None,
+        date: Optional[str] = None,
+        dry_run: bool = True,
+    ) -> str:
+        body = _manager_body(
+            team_a=team_a, team_b=team_b,
+            team_a_players=team_a_players, team_a_picks=team_a_picks,
+            team_b_players=team_b_players, team_b_picks=team_b_picks,
+            date=date, dry_run=dry_run,
+        )
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/trades/", body=body))
+
+    @mcp.tool(description=_UPDATE_PLAYER_DOC)
+    def staff_update_player(
+        player_id: int, changes: dict[str, Any], dry_run: bool = False
+    ) -> str:
+        body = {"player_id": player_id, "changes": changes, "dry_run": dry_run}
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/players/update/", body=body))
+
+    @mcp.tool(description=_UPDATE_TEAM_DOC)
+    def staff_update_team(
+        abbreviation: str, changes: dict[str, Any], dry_run: bool = False
+    ) -> str:
+        body = {"abbreviation": abbreviation, "changes": changes, "dry_run": dry_run}
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/teams/update/", body=body))
+
+    @mcp.tool(description=_MISSING_BIRTHDATE_DOC)
+    def staff_players_missing_birthdate(owned_only: bool = True, limit: int = 200) -> str:
+        body = {"owned_only": owned_only, "limit": limit}
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/players/missing-birthdates/", body=body))
+
+    @mcp.tool(description=_LIST_DUPLICATES_DOC)
+    def staff_list_duplicates() -> str:
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/duplicates/", body={}))
+
+    @mcp.tool(description=_MERGE_DOC)
+    def staff_merge_players(keep_id: int, delete_id: int, dry_run: bool = True) -> str:
+        body = {"keep_id": keep_id, "delete_id": delete_id, "dry_run": dry_run}
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/duplicates/merge/", body=body))
+
+    @mcp.tool(description=_NOT_DUPLICATE_DOC)
+    def staff_mark_not_duplicate(candidate_id: int) -> str:
+        body = {"candidate_id": candidate_id}
+        return _dump(_http_json("POST", "/api/mcp/v1/staff/duplicates/not-duplicate/", body=body))

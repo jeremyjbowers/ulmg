@@ -42,6 +42,13 @@ STAFF_TOOLS = {
     "staff_explain_roster_move",
     "staff_schedule_job",
     "staff_job_status",
+    "staff_submit_trade",
+    "staff_update_player",
+    "staff_update_team",
+    "staff_players_missing_birthdate",
+    "staff_list_duplicates",
+    "staff_merge_players",
+    "staff_mark_not_duplicate",
 }
 
 _MCP_HEADERS = {
