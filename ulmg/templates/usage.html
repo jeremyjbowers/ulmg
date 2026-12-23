@@ -6,6 +6,7 @@
 <div class="max-w-6xl mx-auto py-4">
     <h1 class="text-2xl font-bold mb-2 border-b border-gray-300 pb-2">{{ record_season }} usage</h1>
     <p class="text-sm text-gray-600 mb-4">Live ledger. A blank cap is unlimited.</p>
+    <div class="overflow-x-auto">
     <table class="usage-table w-full text-sm border-collapse border border-gray-200">
         <thead class="bg-gray-50"><tr>
             <th class="text-left py-1 px-2">Team</th>
@@ -34,5 +35,6 @@
         {% endfor %}
         </tbody>
     </table>
+    </div>
 </div>
 {% endblock %}

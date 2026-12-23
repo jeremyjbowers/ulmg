@@ -16,6 +16,25 @@
     <meta name="msapplication-TileColor" content="#da532c">
     <meta name="theme-color" content="#ffffff">
 
+    <!-- TV: scale the page for a room across. A TV browser turns it on; ?tv=1 and ?tv=0 set it by hand. -->
+    <script>
+    (function () {
+        var key = 'ulmg-tv';
+        var choice = null;
+        try {
+            var asked = new URLSearchParams(window.location.search).get('tv');
+            if (asked === '1' || asked === '0') window.localStorage.setItem(key, asked);
+            choice = window.localStorage.getItem(key);
+        } catch (e) {}
+        var tvBrowser = /SmartTV|SMART-TV|Tizen|Web0S|WebOS|NetCast|BRAVIA|HbbTV|AFT[A-Z]|CrKey|GoogleTV|Android TV|AppleTV|Roku/i.test(navigator.userAgent);
+        var on = choice === '1' || (choice !== '0' && tvBrowser);
+        if (!on || window.innerWidth < 1280) return;
+        var root = document.documentElement;
+        root.classList.add('tv');
+        root.style.zoom = Math.min(3, window.innerWidth / 1280).toFixed(3);
+    })();
+    </script>
+
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Theme CSS -->
@@ -43,7 +62,7 @@
         {% block player_filter %}
         <!-- Mobile Search + Collapsible Filter Section -->
         <div class="border-b border-gray-200">
-            <div class="p-2">
+            <div id="filter-toggle-bar" class="hidden sm:block p-2">
                 <button id="filter-toggle" class="underline text-sm cursor-pointer">Filter Players ▼</button>
             </div>
             <div id="filter-section" class="{% if not show_filters_by_default %}hidden{% endif %} border-t border-gray-200 p-4 bg-gray-50">
@@ -178,9 +197,11 @@
             const mainContent = document.querySelector('.content-with-fixed-header');
             
             // Function to adjust content margin based on header height
+            // On phones the header is not fixed (theme.css), so nothing needs to clear it
             function adjustContentMargin() {
                 if (fixedHeader && mainContent) {
-                    const headerHeight = fixedHeader.offsetHeight;
+                    const fixed = getComputedStyle(fixedHeader).position === 'fixed';
+                    const headerHeight = fixed ? fixedHeader.offsetHeight : 0;
                     mainContent.style.marginTop = headerHeight + 'px';
                     document.documentElement.style.setProperty('--header-offset', headerHeight + 'px');
                 }
