@@ -6,8 +6,8 @@
     (function () {
         var header = document.querySelector(".fixed-header");
         if (!header) return;
-        var height = header.offsetHeight;
-        if (height) document.documentElement.style.setProperty("--header-offset", height + "px");
+        var height = getComputedStyle(header).position === "fixed" ? header.offsetHeight : 0;
+        document.documentElement.style.setProperty("--header-offset", height + "px");
     })();
     </script>
     {% if last_play %}

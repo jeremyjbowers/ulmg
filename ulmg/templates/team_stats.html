@@ -12,7 +12,8 @@
     {% endif %}
 
     <h2 class="font-bold mb-1">Batting</h2>
-    <table class="team-batting w-full text-sm border-collapse border border-gray-200 mb-6">
+    <div class="overflow-x-auto mb-6">
+    <table class="team-batting w-full text-sm border-collapse border border-gray-200">
         <thead class="bg-gray-50"><tr>
             <th class="text-right py-1 px-2">PA</th><th class="text-right py-1 px-2">AB</th><th class="text-right py-1 px-2">H</th>
             <th class="text-right py-1 px-2">HR</th><th class="text-right py-1 px-2">RBI</th><th class="text-right py-1 px-2">BB</th>
@@ -33,8 +34,10 @@
             <td class="text-right py-1 px-2">{{ totals.ops }}</td>
         </tr></tbody>
     </table>
+    </div>
 
     <h2 class="font-bold mb-1">Pitching</h2>
+    <div class="overflow-x-auto">
     <table class="team-pitching w-full text-sm border-collapse border border-gray-200">
         <thead class="bg-gray-50"><tr>
             <th class="text-right py-1 px-2">W</th><th class="text-right py-1 px-2">L</th><th class="text-right py-1 px-2">SV</th>
@@ -52,5 +55,6 @@
             <td class="text-right py-1 px-2">{{ totals.era }}</td>
         </tr></tbody>
     </table>
+    </div>
 </div>
 {% endblock %}

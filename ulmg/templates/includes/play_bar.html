@@ -1,7 +1,7 @@
 {# ABOUTME: The in-season bar above the player filter: this manager's next road game, and home and away completed. #}
 {# ABOUTME: His button stays once the away schedule is finished. A signed-in viewer on a team schedule also gets that club's next game. #}
 {% if bar %}
-<div id="play-bar" class="flex items-center gap-3 overflow-x-auto whitespace-nowrap px-2 py-1 text-sm" style="background:#f2c230;color:#1c1b18;">
+<div id="play-bar" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 py-1 text-sm sm:flex-nowrap sm:overflow-x-auto sm:whitespace-nowrap" style="background:#f2c230;color:#1c1b18;">
     {% if bar.away_complete %}
     <button type="button" class="play-next" disabled style="display:inline-flex;align-items:center;background:#e4dcc4;color:#6b6456;border:2px solid #9a917f;border-radius:6px;padding:2px 8px;font:inherit;font-weight:800;line-height:1.3;cursor:not-allowed;">Play next game</button>
     {% elif bar.game %}
