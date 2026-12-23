@@ -9,6 +9,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from ulmg.mcp_app.auth import require_owner_api_token
+from ulmg.mcp_app import commissioner as commissioner_ops
 from ulmg.mcp_app import games as game_reads
 from ulmg.mcp_app import jobs as job_ops
 from ulmg.mcp_app import manager as manager_ops
@@ -610,6 +611,82 @@ def staff_job_status(request):
     if body.get("job_id") not in (None, ""):
         kwargs["job_id"] = body.get("job_id")
     return _job_call(job_ops.job_status, request, **kwargs)
+
+
+def _commissioner_post(fn, request, *names):
+    body = _json_body(request)
+    if body is None:
+        return JsonResponse({"error": "Body must be a JSON object"}, status=400)
+    kwargs = {name: body.get(name) for name in names if name in body}
+    try:
+        return JsonResponse(fn(request.mcp_owner, **kwargs))
+    except commissioner_ops.CommissionerError as exc:
+        return JsonResponse({"error": exc.message, "status": exc.status}, status=exc.status)
+    except Exception:
+        return _unexpected_error()
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token(write=True)
+def staff_submit_trade(request):
+    return _commissioner_post(
+        commissioner_ops.submit_trade, request,
+        "team_a", "team_b", "team_a_players", "team_a_picks",
+        "team_b_players", "team_b_picks", "date", "dry_run",
+    )
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token(write=True)
+def staff_update_player(request):
+    return _commissioner_post(
+        commissioner_ops.update_player, request, "player_id", "changes", "dry_run",
+    )
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token(write=True)
+def staff_update_team(request):
+    return _commissioner_post(
+        commissioner_ops.update_team, request, "abbreviation", "changes", "dry_run",
+    )
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token
+def staff_players_missing_birthdate(request):
+    return _commissioner_post(
+        commissioner_ops.players_missing_birthdate, request, "owned_only", "limit",
+    )
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token
+def staff_list_duplicates(request):
+    return _commissioner_post(commissioner_ops.list_duplicates, request)
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token(write=True)
+def staff_merge_players(request):
+    return _commissioner_post(
+        commissioner_ops.merge_players, request, "keep_id", "delete_id", "dry_run",
+    )
+
+
+@csrf_exempt
+@require_POST
+@require_owner_api_token(write=True)
+def staff_mark_not_duplicate(request):
+    return _commissioner_post(
+        commissioner_ops.mark_not_duplicate, request, "candidate_id",
+    )
 
 
 _ROUTE_CONVERTER = re.compile(r"<(?:[^:>]+:)?([^>]+)>")

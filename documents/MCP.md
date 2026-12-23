@@ -6,7 +6,8 @@
 Agents look up rosters, draft history, trades, draft pools, and wishlists for you.
 A read-write key can also follow and unfollow players, set wishlist tiers and notes,
 and set the club's lineups, rotation, bullpen, computer manager, and mid-season
-roster moves. Trade execution stays off.
+roster moves. Managers cannot file trades. The commissioner files them on the
+staff server.
 
 The default server is the club-manager tool set. ULMG staff debug tools are a
 separate server and are not in that list.
@@ -239,6 +240,31 @@ Bearer auth: `POST /api/mcp/v1/staff/jobs/` to schedule and
 `POST /api/mcp/v1/staff/job-status/` to read. A schedule body is `name`,
 `command`, `mode`, and `run_at` or `cron`, plus optional `args`, `enabled`,
 and `max_runtime_minutes`.
+
+## Commissioner tools
+
+These tools are on the staff server, `/mcp/staff`. A club-manager token is
+refused. The account must be staff or a superuser. Every write needs a
+read-write key.
+
+A trade and a merge are previews unless `dry_run` is `false`. The preview
+lists exactly what moves, so an agent can show it before filing. A record edit
+saves unless `dry_run` is `true`, and returns each field's before and after.
+
+| Tool | What it does |
+|------|----------------|
+| `staff_submit_trade` | File a two-club trade, the same as the trade form. Each side lists the player and pick ids it sends. Players and picks must belong to the sender. A used pick is refused. |
+| `staff_update_player` | Edit a player record: birthdate, name, level, position, hands, club, roster flags, outside ids. Setting `team` does not record a trade. |
+| `staff_update_team` | Edit a club record: city, nickname, abbreviation, division, owner name and email, championships |
+| `staff_players_missing_birthdate` | Players with no birthdate, owned players first |
+| `staff_list_duplicates` | Duplicate pairs waiting for review, as on `/special/duplicates/` |
+| `staff_merge_players` | Fold the duplicate into the keeper and delete it. The keeper takes the duplicate's club when only the duplicate is owned, and any birthdate or id it lacks. Refused when two clubs own the pair. |
+| `staff_mark_not_duplicate` | Close a pending pair as two different players |
+
+JSON twins, `POST` only, same Bearer auth: `/api/mcp/v1/staff/trades/`,
+`/staff/players/update/`, `/staff/teams/update/`,
+`/staff/players/missing-birthdates/`, `/staff/duplicates/`,
+`/staff/duplicates/merge/`, and `/staff/duplicates/not-duplicate/`.
 
 ## Deploy note (commissioner)
 

@@ -7,8 +7,8 @@ with Authorization: Bearer <token> (see documents/MCP.md).
 
 This stdio bridge is for clients that only support local MCP processes.
 Wishlist writes need a read-write token. Club-manager game writes need one too.
-ULMG_MCP_TOOLSET=staff serves the staff debug tools instead of the manager set.
-Trade execution stays off.
+ULMG_MCP_TOOLSET=staff serves the staff debug and commissioner tools instead
+of the manager set. Only the staff set files trades.
 """
 from __future__ import annotations
 
