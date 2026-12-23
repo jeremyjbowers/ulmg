@@ -10,9 +10,16 @@ WSGI_APPLICATION = "config.do_app_platform.app.application"
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "8b78cd4a-85a1-4d48-b419-f2b4b62e2bc3")
 
-DEBUG = True
+DEBUG = False
 
-ALLOWED_HOSTS = ["*"]
+# Comma-separated in DJANGO_ALLOWED_HOSTS; a leading dot allows every subdomain.
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.getenv(
+        "DJANGO_ALLOWED_HOSTS", "theulmg.com,www.theulmg.com,.ondigitalocean.app"
+    ).split(",")
+    if host.strip()
+]
 
 DEVELOPMENT_MODE = True
 
@@ -44,6 +51,23 @@ SESSION_COOKIE_SAMESITE = 'Lax'
 CSRF_COOKIE_SAMESITE = 'Lax'
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SESSION_COOKIE_DOMAIN = os.getenv('SESSION_COOKIE_DOMAIN', None)
+
+# Django's default console handler only runs when DEBUG is on. This one always
+# runs, so warnings and request errors (with tracebacks) reach the runtime logs.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "level": "WARNING",
+        },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": "WARNING",
+    },
+}
 
 # The engine is its own component; there is no local default here.
 ENGINE_URL = os.environ.get("ENGINE_URL", None)
