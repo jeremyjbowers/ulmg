@@ -94,6 +94,18 @@ class GamePageTestCase(gf.EngineMixin, TestCase):
         self.assertNotContains(hud, 'id="filter-section"')
         self.assertNotContains(hud, 'action="/search/filter/"')
 
+    def test_the_hud_scoreboard_carries_each_clubs_logo(self):
+        hud = self.post("open", seats="away")
+        shown = 0
+        for team in (self.game.series.road_team, self.game.series.home_team):
+            logo = f'<img src="/team-logos/{team.abbreviation.lower()}.svg" alt="" class="hud-logo">'
+            if team.logo_url:
+                self.assertContains(hud, logo)
+                shown += 1
+            else:
+                self.assertNotContains(hud, logo)
+        self.assertGreater(shown, 0)
+
     def test_the_hud_drops_the_site_nav(self):
         self.client.force_login(self.manager)
         lineup = self.client.get(self.url)

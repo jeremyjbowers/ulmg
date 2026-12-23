@@ -8,6 +8,8 @@ from ulmg import views
 urlpatterns = [
     # The service worker has to come from this origin.
     path("sw.js", views.assets.service_worker, name="service_worker"),
+    # Each club's built-in logo, used until an SVG is uploaded on the team.
+    path("team-logos/<str:name>.svg", views.assets.team_logo, name="team_logo"),
 
     # Custom admin login
     path("admin/login/", views.auth.admin_login_view, name="admin_login"),

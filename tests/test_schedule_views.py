@@ -73,9 +73,9 @@ class ScheduleViewsTestCase(TestCase):
         body = self.client.get("/teams/atl/schedule/2027/").content.decode()
         for game in schedule.team_games(self.team, 2027)[:10]:
             if game.series.home_team_id == self.team.id:
-                text = f"vs <a[^>]*>{game.series.road_team.abbreviation}</a>"
+                text = f"vs (?:<img[^>]*>)?<a[^>]*>{game.series.road_team.abbreviation}</a>"
             else:
-                text = f"at <a[^>]*>{game.series.home_team.abbreviation}</a>"
+                text = f"at (?:<img[^>]*>)?<a[^>]*>{game.series.home_team.abbreviation}</a>"
             self.assertRegex(body, rf'data-day="{game.day}"[^>]*>\s*<td[^>]*>Game {game.day}</td>\s*<td[^>]*>{text}')
 
     def test_team_schedule_shows_results(self):

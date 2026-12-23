@@ -40,7 +40,8 @@ body:has(#hud) header { background: #ffffff; color: #000000; }
 .hud-line { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .hud-line th { font-size: 13px; font-weight: 600; color: var(--board-dim); padding: 2px 0; text-align: center; }
 .hud-line td { font-size: 22px; font-weight: 700; text-align: center; padding: 2px 0; min-width: 34px; border-top: 1px solid var(--board-rule); }
-.hud-line td.team { text-align: left; font-size: 20px; letter-spacing: .04em; padding-left: 4px; min-width: 76px; }
+.hud-line td.team { text-align: left; font-size: 20px; letter-spacing: .04em; padding-left: 4px; min-width: 76px; white-space: nowrap; }
+.hud-line .hud-logo { display: inline-block; width: 26px; height: 26px; vertical-align: -6px; margin-right: 6px; }
 .hud-line .tot { border-left: 2px solid var(--board-rule); }
 .hud-line td.runs { color: var(--accent); }
 .hud-line .now { background: rgba(242,194,48,.16); }
@@ -317,6 +318,7 @@ dialog.hud-autoplay p { flex-basis: 100%; margin: 0; }
   .hud-outs { margin: 0; }
   .hud-line td { font-size: 18px; min-width: 22px; }
   .hud-line td.team { font-size: 16px; min-width: 52px; }
+  .hud-line .hud-logo { width: 20px; height: 20px; vertical-align: -4px; margin-right: 4px; }
   .hud-mid { grid-template-columns: 1fr 1fr; }
   .hud-field { grid-column: 1 / -1; order: -1; border: 0 !important; border-bottom: 1px solid var(--rule) !important; }
   .hud-field + .hud-card { border-left: 1px solid var(--rule); }

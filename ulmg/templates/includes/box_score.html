@@ -1,5 +1,6 @@
 {# ABOUTME: A sim game's box score: line score, batting and pitching lines, the notes, errors, and the W/L/S/H decisions. #}
 {# ABOUTME: Expects `box` from ulmg.box_score.box_score and `game`; every number is computed from the game log. #}
+{% load ulmg_tags %}
 <div class="box-score mb-6 text-sm">
     <div class="mb-4">{% include "includes/line_score.html" %}</div>
 
@@ -13,7 +14,7 @@
     {% endif %}
 
     {% for side, team, lines, totals, lob, pitchers, errors in box.sides %}
-    <h3 class="font-bold mb-1"><a href="/teams/{{ team.abbreviation|lower }}/" class="underline">{{ team.abbreviation }}</a> batting</h3>
+    <h3 class="font-bold mb-1">{% team_mark team %}<a href="/teams/{{ team.abbreviation|lower }}/" class="underline">{{ team.abbreviation }}</a> batting</h3>
     <div class="overflow-x-auto mb-2">
         <table class="box-batting w-full text-xs border-collapse border border-gray-200">
             <thead class="bg-gray-50">
@@ -50,7 +51,7 @@
     </div>
     <p class="text-xs text-gray-600 mb-3">Team LOB: {{ lob }}{% if errors %} · E—{{ errors }}{% endif %}</p>
 
-    <h3 class="font-bold mb-1"><a href="/teams/{{ team.abbreviation|lower }}/" class="underline">{{ team.abbreviation }}</a> pitching</h3>
+    <h3 class="font-bold mb-1">{% team_mark team %}<a href="/teams/{{ team.abbreviation|lower }}/" class="underline">{{ team.abbreviation }}</a> pitching</h3>
     <div class="overflow-x-auto mb-6">
         <table class="box-pitching w-full text-xs border-collapse border border-gray-200">
             <thead class="bg-gray-50">

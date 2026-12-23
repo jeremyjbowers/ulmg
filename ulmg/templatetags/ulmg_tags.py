@@ -200,3 +200,23 @@ def commafy(n):
             r.insert(0, ",")
         r.insert(0, c)
     return "".join(r)
+
+
+@register.simple_tag
+def team_mark(team, size="1.2em"):
+    """
+    A club's logo at text size, set just before its letters or name. Decorative,
+    so the alt text is empty: the letters beside it carry the name. Nothing for
+    a club with no logo.
+    """
+    from django.utils.html import format_html
+
+    url = getattr(team, "logo_url", "") if team else ""
+    if not url:
+        return ""
+    return format_html(
+        '<img src="{}" alt="" class="team-mark" style="display:inline-block;width:{};height:{};vertical-align:-0.25em;margin-right:0.25em" loading="lazy">',
+        url,
+        size,
+        size,
+    )
