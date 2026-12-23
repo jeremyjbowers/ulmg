@@ -41,8 +41,8 @@ class AwayLineupGamePageTestCase(gf.EngineMixin, TestCase):
         self.client.force_login(self.manager)
         page = self.client.get(self.url)
         self.assertContains(page, 'name="remaining_away"')
-        self.assertContains(page, "Use this lineup for remaining away games")
-        self.assertContains(page, "Home games keep the filed lineups")
+        vs = plans.game_sheet(self.game)["road"]["vs"]
+        self.assertContains(page, f"Use this lineup for remaining away games vs. {vs}HP")
 
     def test_checking_remaining_away_files_that_hand_for_later_road_games(self):
         bench = self.road.bench[1]

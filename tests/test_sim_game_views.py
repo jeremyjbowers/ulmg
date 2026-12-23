@@ -42,7 +42,7 @@ class GamePageTestCase(gf.EngineMixin, TestCase):
         self.client.force_login(self.manager)
         page = self.client.get(self.url)
         self.assertContains(page, "Proceed with this lineup")
-        self.assertContains(page, "unlimited PA left")
+        self.assertNotContains(page, "unlimited PA left")
         self.assertContains(page, f"{capped.name} — no PA left")
         self.assertContains(page, 'name="away-player-1"')
         self.assertNotContains(page, 'name="home-player-1"')
@@ -51,21 +51,14 @@ class GamePageTestCase(gf.EngineMixin, TestCase):
         self.client.force_login(self.tester)
         self.assertContains(self.client.get(self.url), 'name="home-player-1"')
 
-    def _batter_columns(self, body, order):
-        """The selected option text and the trailing plate-appearance label for one batting-order row."""
+    def _selected_batter(self, body, order):
+        """The selected option text for one batting-order row."""
         marker = f'name="away-player-{order}"'
         start = body.index(marker)
-        player_end = body.index("</select>", start)
-        player_select = body[start:player_end]
-        selected = ""
-        if " selected>" in player_select:
-            selected = player_select.split(" selected>", 1)[1].split("</option>", 1)[0]
-        rest = body[player_end + len("</select>"):]
-        rest = rest[rest.index("</select>") + len("</select>"):]
-        span = rest.split("</span>", 1)[0].split(">")[-1].strip()
-        return selected, span
+        player_select = body[start:body.index("</select>", start)]
+        return player_select.split(" selected>", 1)[1].split("</option>", 1)[0]
 
-    def test_both_plate_appearance_columns_show_the_same_remaining_total(self):
+    def test_a_capped_hitter_shows_his_plate_appearances_left_and_an_uncapped_one_shows_just_his_name(self):
         finite = self.road.hitters[4]
         gf.counter(finite, plate_appearances_cap=437, plate_appearances=0)
         sent_down = self.road.hitters[0]
@@ -73,12 +66,38 @@ class GamePageTestCase(gf.EngineMixin, TestCase):
         sent_down.save(update_fields=["is_ulmg_mlb_roster"])
         self.client.force_login(self.manager)
         body = self.client.get(self.url).content.decode()
-        selected, span = self._batter_columns(body, 5)
-        self.assertEqual(selected, f"{finite.name} — 437 PA left")
-        self.assertEqual(span, "437 PA left")
-        selected, span = self._batter_columns(body, 1)
-        self.assertEqual(selected, f"{sent_down.name} — unlimited PA left")
-        self.assertEqual(span, "unlimited PA left")
+        self.assertEqual(self._selected_batter(body, 5), f"{finite.name} — 437 PA left")
+        self.assertEqual(self._selected_batter(body, 1), sent_down.name)
+
+    def test_the_pregame_page_drops_the_boilerplate(self):
+        self.client.force_login(self.manager)
+        body = self.client.get(self.url).content.decode()
+        self.assertNotIn("Plate appearances left are what he has left", body)
+        self.assertNotIn("Your plan doesn't change.", body)
+        self.assertNotIn("Later away games against this starter", body)
+        self.assertNotIn("Spot-start or change this day in the plan", body)
+
+    def test_a_manager_with_one_seat_gets_no_seat_menu(self):
+        self.client.force_login(self.manager)
+        body = self.client.get(self.url).content.decode()
+        self.assertNotIn('<select name="seats"', body)
+        self.assertIn('<input type="hidden" name="seats" value="away" form="game-open">', body)
+
+    def test_a_tester_picks_a_seat_by_club(self):
+        self.client.force_login(self.tester)
+        body = self.client.get(self.url).content.decode()
+        road = self.road.team.abbreviation
+        home = self.home.team.abbreviation
+        self.assertIn(f'<option value="away">{road} (away)</option>', body)
+        self.assertIn(f'<option value="home">{home} (home)</option>', body)
+        self.assertIn('<option value="away,home">Both</option>', body)
+
+    def test_the_club_he_does_not_manage_is_shown_beside_his_lineup(self):
+        self.client.force_login(self.manager)
+        body = self.client.get(self.url).content.decode()
+        grid = body.split('class="game-sides', 1)[1].split("</form>", 1)[0]
+        self.assertIn('name="away-player-1"', grid)
+        self.assertIn(self.home.hitters[0].name, grid)
 
     def test_the_hud_drops_the_play_bar_and_the_player_filter(self):
         self.client.force_login(self.manager)
@@ -169,8 +188,7 @@ class GamePageTestCase(gf.EngineMixin, TestCase):
         self.assertContains(response, self.road.starters[0].name)
         self.assertContains(response, self.home.starters[0].name)
         self.assertContains(response, 'action="/games/%d/open/"' % self.game.id)
-        self.assertContains(response, '<option value="away">Away</option>', html=True)
-        self.assertNotContains(response, '<option value="home">Home</option>', html=True)
+        self.assertContains(response, '<input type="hidden" name="seats" value="away" form="game-open">')
         self.assertContains(response, f"/plan/1/{gf.SEASON}/day/{self.game.day}/")
 
     def test_a_logged_out_visitor_is_sent_to_log_in(self):

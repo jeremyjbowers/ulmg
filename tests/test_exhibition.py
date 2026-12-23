@@ -248,11 +248,10 @@ class ExhibitionPageTest(gf.EngineMixin, TestCase):
         self.assertFalse(models.ScheduleGame.objects.filter(exhibition=True).exists())
 
     def _default_seat(self, body):
-        start = body.index('id="seats"')
-        select = body[start:body.index("</select>", start)]
+        start = body.index('name="seats"')
         marker = 'value="'
-        at = select.index(marker) + len(marker)
-        return select[at:select.index('"', at)]
+        at = body.index(marker, start) + len(marker)
+        return body[at:body.index('"', at)]
 
     def _call_groups(self, html):
         def group(name):
@@ -289,15 +288,14 @@ class ExhibitionPageTest(gf.EngineMixin, TestCase):
         self.assertEqual(game.series.road_team, self.home.team)
         body = response.content.decode()
         self.assertIn("Proceed with this lineup", body)
-        self.assertIn("This lineup is for this game.", body)
-        self.assertIn("Your plan doesn't change.", body)
+        self.assertNotIn("Your plan doesn't change.", body)
         self.assertIn("Your plans stay as they are.", body)
         self.assertNotIn("Spot-start or change this day in the plan", body)
         self.assertIn(f'action="/games/{game.id}/open/"', body)
         self.assertIn('name="away-player-1"', body)
         self.assertIn('name="home-player-1"', body)
-        self.assertIn('<option value="home">Home</option>', body)
-        self.assertNotIn('<option value="away">Away</option>', body)
+        self.assertIn('<input type="hidden" name="seats" value="home" form="game-open">', body)
+        self.assertNotIn('<select name="seats"', body)
         home_pitchers = self._options(body, "home-starter")
         away_pitchers = self._options(body, "away-starter")
         home_planned = self._planned_starter(self.road)
@@ -321,8 +319,8 @@ class ExhibitionPageTest(gf.EngineMixin, TestCase):
         self.manager.groups.add(group)
         started = self.client.post("/exhibition/", {"opponent": self.home.team.id}, follow=True)
         body = started.content.decode()
-        self.assertIn('<option value="home">Home</option>', body)
-        self.assertNotIn('<option value="away">Away</option>', body)
+        self.assertIn('<input type="hidden" name="seats" value="home" form="game-open">', body)
+        self.assertNotIn('<select name="seats"', body)
         self.assertIn('name="away-player-1"', body)
         self.assertIn('name="home-player-1"', body)
         self.assertEqual(self._default_seat(body), sim_game.HOME)

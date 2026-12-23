@@ -1,16 +1,15 @@
-{# ABOUTME: The nine-slot lineup editor used before the first pitch, with plate appearances left on each hitter. #}
+{# ABOUTME: The nine-slot lineup editor used before the first pitch: a batter and a position on each row, with PA left shown only for capped hitters. #}
 {# ABOUTME: prefix is empty once the game is open and "away-" or "home-" on the page that opens it. #}
-<h2 class="font-bold">{{ team.abbreviation }} lineup for this game</h2>
-<p class="text-xs text-gray-600 mb-2">{{ note }}</p>
+<ol class="lineup-editor space-y-1">
 {% for row in rows %}
-<div class="flex gap-2 items-center mb-1">
-    <span class="w-6">{{ row.order }}</span>
-    <select name="{{ prefix }}player-{{ row.order }}" class="w-full" aria-label="Batter {{ row.order }}">
-        {% for hitter in hitters %}<option value="{{ hitter.id }}"{% if hitter.id == row.player_id %} selected{% endif %}>{{ hitter.name }} — {{ hitter.pa_left }}</option>{% endfor %}
+<li class="flex gap-2 items-center">
+    <span class="w-4 text-right text-gray-500 tabular-nums">{{ row.order }}</span>
+    <select name="{{ prefix }}player-{{ row.order }}" class="flex-1 min-w-0 border border-gray-300 rounded px-2 py-1 bg-white" aria-label="Batter {{ row.order }}">
+        {% for hitter in hitters %}<option value="{{ hitter.id }}"{% if hitter.id == row.player_id %} selected{% endif %}>{{ hitter.name }}{% if hitter.pa_left %} — {{ hitter.pa_left }}{% endif %}</option>{% endfor %}
     </select>
-    <select name="{{ prefix }}position-{{ row.order }}" aria-label="Position {{ row.order }}">
+    <select name="{{ prefix }}position-{{ row.order }}" class="w-16 border border-gray-300 rounded px-1 py-1 bg-white" aria-label="Position {{ row.order }}">
         {% for code in positions %}<option value="{{ code }}"{% if code == row.position %} selected{% endif %}>{{ code }}</option>{% endfor %}
     </select>
-    <span class="text-xs text-gray-600 whitespace-nowrap">{{ row.pa_left }}</span>
-</div>
+</li>
 {% endfor %}
+</ol>
