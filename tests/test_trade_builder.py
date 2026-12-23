@@ -90,7 +90,7 @@ class TradeBuilderAssetsTestCase(TestCase):
             [asset["label"] for asset in albany["hitters"]],
             [
                 "C Carl Catcher · V",
-                "IF Ada Infielder · V · block",
+                "IF Ada Infielder · V",
                 "OF-P Ada Two · B",
             ],
         )

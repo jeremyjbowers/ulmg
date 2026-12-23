@@ -103,7 +103,6 @@ def players_search(request):
             on_40man=params.get("on_40man"),
             on_mlb=params.get("on_mlb"),
             on_aaa=params.get("on_aaa"),
-            trade_block=params.get("trade_block"),
             pa_cutoff=params.get("pa_cutoff"),
             ip_cutoff=params.get("ip_cutoff"),
             gs_cutoff=params.get("gs_cutoff"),
@@ -142,12 +141,6 @@ def trades_list(request):
             limit=params.get("limit", 200),
         )
     )
-
-
-@require_GET
-@require_owner_api_token
-def trade_block(request):
-    return JsonResponse(services.list_trade_block())
 
 
 @require_GET

@@ -24,15 +24,6 @@ from ulmg.cache_utils import (
 
 
 @never_cache
-def trade_block(request):
-    context = utils.build_context(request)
-    context['hitters'] = models.Player.objects.filter(team__isnull=False, is_trade_block=True).exclude(position="P").order_by('position')
-    context['pitchers'] = models.Player.objects.filter(team__isnull=False, is_trade_block=True, position__icontains="P")
-
-    return render(request, "trade_block.html", context)
-
-
-@never_cache
 def index(request):
     context = utils.build_context(request)
     season = utils.get_current_season()

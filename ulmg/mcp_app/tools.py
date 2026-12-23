@@ -213,7 +213,6 @@ def _register_local_tools(mcp: FastMCP) -> None:
         on_40man: Optional[str] = None,
         on_mlb: Optional[str] = None,
         on_aaa: Optional[str] = None,
-        trade_block: Optional[str] = None,
         pa_cutoff: Optional[int] = None,
         ip_cutoff: Optional[int] = None,
         gs_cutoff: Optional[int] = None,
@@ -236,7 +235,6 @@ def _register_local_tools(mcp: FastMCP) -> None:
             on_40man=on_40man,
             on_mlb=on_mlb,
             on_aaa=on_aaa,
-            trade_block=trade_block,
             pa_cutoff=pa_cutoff,
             ip_cutoff=ip_cutoff,
             gs_cutoff=gs_cutoff,
@@ -278,12 +276,6 @@ def _register_local_tools(mcp: FastMCP) -> None:
         data = await db_sync(
             services.list_trades, team=team, season=season, limit=limit
         )
-        return _dump(data)
-
-    @mcp.tool()
-    async def list_trade_block() -> str:
-        """Players currently marked on the league trade block."""
-        data = await db_sync(services.list_trade_block)
         return _dump(data)
 
     @mcp.tool()
@@ -507,7 +499,6 @@ def _register_remote_tools(mcp: FastMCP) -> None:
         on_40man: Optional[str] = None,
         on_mlb: Optional[str] = None,
         on_aaa: Optional[str] = None,
-        trade_block: Optional[str] = None,
         pa_cutoff: Optional[int] = None,
         ip_cutoff: Optional[int] = None,
         gs_cutoff: Optional[int] = None,
@@ -531,7 +522,6 @@ def _register_remote_tools(mcp: FastMCP) -> None:
                 "on_40man": on_40man,
                 "on_mlb": on_mlb,
                 "on_aaa": on_aaa,
-                "trade_block": trade_block,
                 "pa_cutoff": pa_cutoff,
                 "ip_cutoff": ip_cutoff,
                 "gs_cutoff": gs_cutoff,
@@ -585,11 +575,6 @@ def _register_remote_tools(mcp: FastMCP) -> None:
             if v is not None and v != ""
         }
         return _dump(_http_get("/api/mcp/v1/trades/", params=params))
-
-    @mcp.tool()
-    def list_trade_block() -> str:
-        """Players on the trade block."""
-        return _dump(_http_get("/api/mcp/v1/trade-block/"))
 
     @mcp.tool()
     def list_draft_pool(pool: str = "unprotected") -> str:
@@ -1420,7 +1405,7 @@ _UPDATE_PLAYER_DOC = (
     "birthdate (YYYY-MM-DD or null), birthdate_qa, raw_age, level (V/A/B), "
     "position, bats, throws, team (club abbreviation, or null to release "
     "him), school, draft_year, class_year, notes, strat_name, is_prospect, "
-    "is_ulmg_trade_block, the roster flags (is_ulmg_reserve, "
+    "the roster flags (is_ulmg_reserve, "
     "is_ulmg_35man_roster, is_ulmg_mlb_roster, is_ulmg_aaa_roster, "
     "is_ulmg_protected, cannot_be_protected), and the outside ids and urls "
     "(fg_id, mlbam_id, bref_id, ba_id, bp_id, fantrax_id, baseballcube_id, "

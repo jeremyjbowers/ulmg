@@ -167,14 +167,6 @@ class MCPReadAPITestCase(TestCase):
         self.assertIn("team_1", trades[0])
         self.assertIn("team_1_receives", trades[0])
 
-    def test_trade_block(self):
-        self.mlb_player.is_ulmg_trade_block = True
-        self.mlb_player.save()
-        resp = self._get("/api/mcp/v1/trade-block/")
-        self.assertEqual(resp.status_code, 200)
-        names = {p["name"] for p in resp.json()["players"]}
-        self.assertIn("Ace Pitcher", names)
-
     def test_available_for_draft_offseason(self):
         exposed = models.Player.objects.create(
             name="Unprotected Vet",

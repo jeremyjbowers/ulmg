@@ -231,7 +231,6 @@ def player_brief(player, stat_season=None):
         "on_mlb_30man": bool(player.is_ulmg_mlb_roster),
         "on_aaa": bool(player.is_ulmg_aaa_roster),
         "is_asr": bool(player.is_ulmg_reserve),
-        "is_trade_block": bool(player.is_ulmg_trade_block),
         "is_midseason_unprotected": bool(player.is_ulmg_midseason_unprotected),
         "is_2h_draft": bool(player.is_ulmg_2h_draft),
         "protections": {
