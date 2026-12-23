@@ -628,7 +628,7 @@ class PlayerAdmin(admin.ModelAdmin):
             {
                 "description": "Ownership lives on Player. Roster placement (MLB/AAA/35-man) is also written here by the web UI and mirrored to PlayerStatSeason. Midseason unprotected is Player-only and controls /players/unprotected/ during midseason.",
                 "fields": (
-                    ("is_owned", "is_ulmg_trade_block"),
+                    ("is_owned",),
                     ("is_ulmg_mlb_roster", "is_ulmg_aaa_roster", "is_ulmg_35man_roster"),
                     ("is_ulmg_protected", "is_ulmg_midseason_unprotected"),
                 ),

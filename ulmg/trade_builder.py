@@ -9,8 +9,6 @@ def _player_label(row):
     label = " ".join(parts)
     if row["level"]:
         label = f"{label} · {row['level']}"
-    if row["is_ulmg_trade_block"]:
-        label = f"{label} · block"
     return label
 
 
@@ -42,7 +40,6 @@ def trade_builder_assets():
         "name",
         "position",
         "level",
-        "is_ulmg_trade_block",
         "team__abbreviation",
     )
     for row in players:

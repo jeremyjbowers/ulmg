@@ -113,7 +113,6 @@ Read tools work with any key. The wishlist write tools need `--scope read_write`
 | `search_players` | Filter (level, pos, owned, stats…). `count` is the total number of matches. `limit` returns at most 500; pass `offset` for the next page. Every player includes `projections` (Steamer, OOPSY) when those lines exist. Omit `projection` to search real stats; `steamer` or `oopsy` searches that system's line for `season` |
 | `list_draft_picks` | Picks by year / season / type |
 | `list_trades` | Structured trade history |
-| `list_trade_block` | Trade block |
 | `list_draft_pool` | Unprotected / available pools |
 | `get_my_wishlist` | Your full wishlist: tiers, ranks, notes |
 | `get_draft_board` | Your prep board for `open` or `aa`: your picks, the order, tiers, watched |

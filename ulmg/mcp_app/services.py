@@ -163,7 +163,6 @@ def search_players(
     on_40man=None,
     on_mlb=None,
     on_aaa=None,
-    trade_block=None,
     pa_cutoff=None,
     ip_cutoff=None,
     gs_cutoff=None,
@@ -249,8 +248,6 @@ def search_players(
             qs = qs.filter(player__is_ulmg_aaa_roster=True)
         elif _to_bool(on_aaa) is False:
             qs = qs.filter(player__is_ulmg_aaa_roster=False)
-        if _to_bool(trade_block) is True:
-            qs = qs.filter(player__is_ulmg_trade_block=True)
         if pa_cutoff:
             qs = qs.filter(hit_stats__pa__gte=int(pa_cutoff))
         if ip_cutoff:
@@ -309,8 +306,6 @@ def search_players(
         qs = qs.filter(is_ulmg_aaa_roster=True)
     elif _to_bool(on_aaa) is False:
         qs = qs.filter(is_ulmg_aaa_roster=False)
-    if _to_bool(trade_block) is True:
-        qs = qs.filter(is_ulmg_trade_block=True)
 
     qs = qs.order_by("position", "-level_order", "last_name", "first_name", "id")
     total = qs.count()
@@ -361,17 +356,6 @@ def list_trades(*, team=None, season=None, limit=200):
     return {"count": len(trades), "trades": trades}
 
 
-def list_trade_block():
-    players = (
-        models.Player.objects.filter(team__isnull=False, is_ulmg_trade_block=True)
-        .select_related("team")
-        .prefetch_related(*serializers.mcp_player_prefetches())
-        .order_by("position", "last_name", "first_name")
-    )
-    return {
-        "count": players.count(),
-        "players": [serializers.player_brief(p) for p in players],
-    }
 
 
 def list_draft_pool(pool="unprotected"):
