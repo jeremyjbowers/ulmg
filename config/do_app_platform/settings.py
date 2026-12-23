@@ -31,10 +31,11 @@ DATABASES = {
 
 STATIC_URL = f"https://{AWS_S3_CUSTOM_DOMAIN}/{AWS_LOCATION}/"
 # collectstatic uploads to the Spaces bucket that STATIC_URL serves. Django 5.1 dropped
-# STATICFILES_STORAGE, so the backend has to be named in STORAGES.
+# STATICFILES_STORAGE, so the backend has to be named in STORAGES. It uploads every file
+# on every run (see ulmg/static_storage.py).
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-    "staticfiles": {"BACKEND": "storages.backends.s3.S3Storage"},
+    "staticfiles": {"BACKEND": "ulmg.static_storage.SpacesStaticStorage"},
 }
 
 INSTALLED_APPS = INSTALLED_APPS + ["storages"]
