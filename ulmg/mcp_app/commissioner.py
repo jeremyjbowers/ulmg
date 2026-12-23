@@ -35,7 +35,7 @@ _PLAYER_TEXT = (
     "fg_url", "ba_url", "bref_url", "mlb_dotcom_url",
 )
 _PLAYER_BOOL = (
-    "birthdate_qa", "is_prospect", "is_ulmg_trade_block", "is_ulmg_reserve",
+    "birthdate_qa", "is_prospect", "is_ulmg_reserve",
     "is_ulmg_35man_roster", "is_ulmg_mlb_roster", "is_ulmg_aaa_roster",
     "is_ulmg_protected", "cannot_be_protected",
 )

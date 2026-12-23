@@ -7,7 +7,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import Resolver404, resolve
 
 from ulmg import models
-from ulmg.mcp_app import serializers, services
+from ulmg.mcp_app import commissioner, serializers, services
 from ulmg.mcp_app.tools import build_mcp
 from ulmg.trade_builder import trade_builder_assets
 
@@ -65,3 +65,12 @@ class TradeBlockRemovedTestCase(TestCase):
         resp = self.client.get(f"/players/{self.player.id}/")
         self.assertEqual(resp.status_code, 200)
         self.assertNotContains(resp, "Trade Block")
+
+    def test_staff_cannot_set_the_trade_block_flag(self):
+        staff_user = User.objects.create_user(username="staff", password="x", is_staff=True)
+        staff = models.Owner.objects.create(user=staff_user, name="Staff")
+        with self.assertRaises(commissioner.CommissionerError) as caught:
+            commissioner.update_player(
+                staff, player_id=self.player.id, changes={"is_ulmg_trade_block": False}
+            )
+        self.assertIn("is_ulmg_trade_block", caught.exception.message)

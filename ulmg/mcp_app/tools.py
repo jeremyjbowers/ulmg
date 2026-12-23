@@ -1405,7 +1405,7 @@ _UPDATE_PLAYER_DOC = (
     "birthdate (YYYY-MM-DD or null), birthdate_qa, raw_age, level (V/A/B), "
     "position, bats, throws, team (club abbreviation, or null to release "
     "him), school, draft_year, class_year, notes, strat_name, is_prospect, "
-    "is_ulmg_trade_block, the roster flags (is_ulmg_reserve, "
+    "the roster flags (is_ulmg_reserve, "
     "is_ulmg_35man_roster, is_ulmg_mlb_roster, is_ulmg_aaa_roster, "
     "is_ulmg_protected, cannot_be_protected), and the outside ids and urls "
     "(fg_id, mlbam_id, bref_id, ba_id, bp_id, fantrax_id, baseballcube_id, "
