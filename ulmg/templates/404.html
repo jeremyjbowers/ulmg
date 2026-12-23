@@ -1,0 +1,12 @@
+{# ABOUTME: The site's page for a URL that does not exist, shown when DEBUG is off. #}
+{# ABOUTME: Uses the normal site layout so the nav is there to go somewhere else. #}
+{% extends "base.html" %}
+
+{% block title %}Page not found | The ULMG{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto py-4">
+    <h1 class="text-2xl font-bold mb-2">Page not found</h1>
+    <p class="text-sm"><a href="/" class="underline">Home</a></p>
+</div>
+{% endblock %}
