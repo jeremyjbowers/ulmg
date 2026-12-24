@@ -406,7 +406,7 @@ class ControlsTest(GameHudTestCase):
         self.assertNotIn('class="hud-confirm"', self.client.get(self.url + "?confirm=steal").content.decode())
         self.post("step", expected=self.expected())
         html = self.client.get(self.url + "?confirm=steal").content.decode()
-        dialog = self.section(html, 'class="hud-confirm"', "</form>")
+        dialog = self.section(html, 'class="hud-confirm"', "</div>")
         # No club games yet: the MLB line, so the card rate, then the pickoff.
         self.assertIn(
             steal_line(f"{leadoff.name} (1B)", 0.96 * 0.62, {"first": 1}, 0, cards.SECOND),
@@ -418,8 +418,11 @@ class ControlsTest(GameHudTestCase):
         self.assertIn('name="steal_targets" value="second"', dialog)
         self.assertIn('name="call" value="steal"', dialog)
         self.assertIn('name="steal_set"', dialog)
-        self.assertIn(">Send them<", dialog)
+        # One runner: no per-runner button, the dialog's own button sends him.
+        self.assertNotIn(">Send<", dialog)
+        self.assertIn(">Send him<", dialog)
         self.assertIn(">Never mind<", dialog)
+        self.assertNotIn("checkbox", dialog)
         self.assertNotIn('id="hud-play" disabled', html)
 
     def test_a_steal_with_no_success_rate_shows_the_engine_default(self):
@@ -1173,7 +1176,15 @@ class StealModalTest(GameHudTestCase):
     def dialog(self):
         html = self.client.get(self.url + "?confirm=steal").content.decode()
         self.assertIn('class="hud-confirm"', html)
-        return html, self.section(html, 'class="hud-confirm"', "</form>")
+        return html, self.section(html, 'class="hud-confirm"', "</div>")
+
+    def sends(self, dialog):
+        """The bases each form in the dialog sends, form by form; [] for a row with no Send of its own."""
+        forms = dialog.split("<form")[1:]
+        return [
+            re.findall(r'name="steal_targets" value="(\w+)"', form) if "<button" in form else []
+            for form in forms
+        ]
 
     def _walks(self, count):
         self.post("open", seats="away,home")
@@ -1198,15 +1209,14 @@ class StealModalTest(GameHudTestCase):
         self.assertNotIn("75%", dialog)
         self.assertNotIn("71%", dialog)
         self.assertEqual(dialog.count("picked off 4%"), 1)
-        self.assertEqual(
-            re.findall(r'<input type="checkbox"[^>]*>', dialog),
-            ['<input type="checkbox" name="steal_targets" value="home">'],
-        )
-        self.assertIn(">Send them<", dialog)
+        self.assertNotIn("checkbox", dialog)
+        self.assertNotIn(">Send<", dialog)
+        self.assertIn(">Send him<", dialog)
+        self.assertEqual(re.findall(r'name="steal_targets" value="(\w+)"', dialog), ["home", "home"])
         self.assertNotIn('id="hud-play" disabled', html)
         self.assertIn('href="#sub-ph"', offense)
 
-    def test_a_double_steal_lists_both_runners_and_leaves_both_checks_open(self):
+    def test_a_double_steal_sends_either_runner_alone_or_both(self):
         on_third, on_first = self.road.hitters[0], self.road.hitters[1]
         models.Card.objects.filter(player=on_first).update(steal_success=0.62)
         models.Card.objects.filter(player=on_third).update(steal_success=0.99)
@@ -1222,16 +1232,12 @@ class StealModalTest(GameHudTestCase):
         self.assertIn(steal_line(f"{on_third.name} (3B)", home, bases, 0, cards.HOME), dialog)
         self.assertIn("Steals of home 27% · picked off 4%", dialog)
         self.assertNotIn("(2B)", dialog)
-        self.assertEqual(
-            re.findall(r'<input type="checkbox"[^>]*>', dialog),
-            [
-                '<input type="checkbox" name="steal_targets" value="second">',
-                '<input type="checkbox" name="steal_targets" value="home">',
-            ],
-        )
+        self.assertEqual(self.sends(dialog), [["second"], ["home"], ["second", "home"]])
+        self.assertEqual(dialog.count(">Send<"), 2)
+        self.assertIn(">Send both<", dialog)
         self.assertEqual(dialog.count("picked off 4%"), 2)
 
-    def test_a_trail_runner_stays_disabled_until_the_runner_ahead_is_checked(self):
+    def test_a_trail_runner_goes_only_with_the_runner_ahead(self):
         on_second, on_first = self.road.hitters[0], self.road.hitters[1]
         models.Card.objects.filter(player=on_first).update(steal_success=0.62)
         models.Card.objects.filter(player=on_second).update(steal_success=0.80)
@@ -1241,17 +1247,13 @@ class StealModalTest(GameHudTestCase):
         # The trail runner is weighed as if the man ahead made third.
         self.assertIn(steal_line(f"{on_first.name} (1B)", 0.96 * 0.62, bases, 0, cards.SECOND), dialog)
         self.assertIn(steal_line(f"{on_second.name} (2B)", 0.96 * 0.80, bases, 0, cards.THIRD), dialog)
-        self.assertIn(
-            '<input type="checkbox" name="steal_targets" value="second" data-needs="third" disabled>',
-            dialog,
-        )
-        self.assertIn('<input type="checkbox" name="steal_targets" value="third">', dialog)
-        self.assertNotIn('value="third" disabled', dialog)
-        script = open("ulmg/templates/includes/game_script.html").read()
-        self.assertIn('input[name="steal_targets"]', script)
-        self.assertIn("data-needs", script)
+        # His row has no Send of its own: he can only go with the runner on second.
+        self.assertEqual(self.sends(dialog), [[], ["third"], ["second", "third"]])
+        self.assertEqual(dialog.count(">Send<"), 1)
+        self.assertIn(">Send both<", dialog)
+        self.assertNotIn("data-needs", open("ulmg/templates/includes/game_script.html").read())
 
-    def test_the_bases_loaded_lists_home_and_holds_both_trail_checks(self):
+    def test_the_bases_loaded_sends_home_alone_or_all_three(self):
         on_third, on_second, on_first = self.road.hitters[:3]
         models.Card.objects.filter(player=on_first).update(steal_success=0.62)
         models.Card.objects.filter(player=on_second).update(steal_success=0.80)
@@ -1264,17 +1266,9 @@ class StealModalTest(GameHudTestCase):
         home = 0.96 * cards.HOME_STEAL_SUCCESS_RATE
         self.assertIn(steal_line(f"{on_third.name} (3B)", home, bases, 0, cards.HOME), dialog)
         self.assertNotIn("99%", dialog)
-        self.assertIn(
-            '<input type="checkbox" name="steal_targets" value="second" data-needs="third" disabled>',
-            dialog,
-        )
-        self.assertIn(
-            '<input type="checkbox" name="steal_targets" value="third" data-needs="home" disabled>',
-            dialog,
-        )
-        self.assertIn('<input type="checkbox" name="steal_targets" value="home">', dialog)
+        self.assertEqual(self.sends(dialog), [[], [], ["home"], ["second", "third", "home"]])
         self.assertEqual(dialog.count("picked off 4%"), 3)
-        self.assertIn(">Send them<", dialog)
+        self.assertIn(">Send all three<", dialog)
         self.assertIn(">Never mind<", dialog)
 
     def test_nobody_checked_plays_nothing_and_writes_no_hold(self):

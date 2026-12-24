@@ -593,35 +593,45 @@ def _confirm(call, text, yes):
 
 
 def _steal_modal(play, bases):
-    """One row per occupied base. A trail box stays off until the runner on his next base is checked."""
+    """
+    One line per runner. A lone runner is sent with the dialog's own button. With more than one,
+    each runner whose next base is open has his own Send, and the dialog's button sends them all.
+    A trail runner whose next base is taken goes only with the runners ahead of him.
+    """
     from ulmg import sim_game
 
     rows = []
     if bases.get("first"):
         player = play.player(bases["first"])
-        needs = "third" if bases.get("second") else None
         hold = sim_game.current_hold(play)["hold"]
-        rows.append(_steal_row("second", needs, *_steal_lines(play, player, cards.SECOND, hold)))
+        rows.append(_steal_row("second", not bases.get("second"), *_steal_lines(play, player, cards.SECOND, hold)))
     if bases.get("second"):
         player = play.player(bases["second"])
-        needs = "home" if bases.get("third") else None
-        rows.append(_steal_row("third", needs, *_steal_lines(play, player, cards.THIRD)))
+        rows.append(_steal_row("third", not bases.get("third"), *_steal_lines(play, player, cards.THIRD)))
     if bases.get("third"):
         player = play.player(bases["third"])
-        rows.append(_steal_row("home", None, *_steal_lines(play, player, cards.HOME)))
+        rows.append(_steal_row("home", True, *_steal_lines(play, player, cards.HOME)))
     if not rows:
         return None
+    if len(rows) == 1:
+        rows[0]["alone"] = False
     return {
         "call": "steal",
         "label": sim_game.CALL_LABELS["steal"],
         "text": "",
-        "yes": "Send them",
+        "yes": _SEND_ALL.get(len(rows), "Send him"),
+        "sends": [row["to"] for row in rows],
         "rows": rows,
     }
 
 
-def _steal_row(destination, needs, text, detail):
-    return {"to": destination, "needs": needs, "enabled": needs is None, "text": text, "detail": detail}
+# The dialog's button when it sends every runner on base.
+_SEND_ALL = {2: "Send both", 3: "Send all three"}
+
+
+def _steal_row(destination, alone, text, detail):
+    """One runner's line. `alone` is True when he can be sent by himself: his next base is open."""
+    return {"to": destination, "alone": alone, "text": text, "detail": detail}
 
 
 def _play_grade(play, player, which):
