@@ -352,6 +352,8 @@ def apply_engine_event(state, event):
             hold_second_steal=bool(inputs.get("hold_second_steal")),
             steal_targets=inputs.get("steal_targets"),
             hold_runner=inputs.get("hold_runner"),
+            second_steal_attempt_rate=inputs.get("second_steal_attempt_rate"),
+            third_steal_attempt_rate=inputs.get("third_steal_attempt_rate"),
         )["state"]
     if event.kind == Event.PITCHING_CHANGE:
         return engine_client.bring_in_pitcher(state, payload["card"], event.seed)
@@ -388,8 +390,12 @@ class Fold:
         self.seats = {AWAY: None, HOME: None}
         self.sheet = None
         self.league_spd = None
-        # Steal attempts per time reaching first, frozen when the game opened.
+        # Steal attempts per time reaching first, frozen when the game opened. Games opened with
+        # club rates leave it None.
         self.steal_attempt_rate = None
+        # Each club's own tries at second and third per time reaching first, frozen when the game
+        # opened: {"away": {"second": rate, "third": rate}, "home": {...}}. None for games opened before them.
+        self.club_steal_rates = None
         # The card season's platoon baselines, frozen when the game opened. Logs opened
         # before games froze them leave platoon_frozen False and the Play reads them instead.
         self.platoon = None
@@ -410,6 +416,8 @@ class Fold:
             self.league_spd = event.payload.get("league_spd")
             if "steal_attempt_rate" in event.payload:
                 self.steal_attempt_rate = event.payload["steal_attempt_rate"]
+            if "club_steal_rates" in event.payload:
+                self.club_steal_rates = event.payload["club_steal_rates"]
             if "platoon" in event.payload:
                 self.platoon = event.payload["platoon"]
                 self.platoon_frozen = True
@@ -581,6 +589,11 @@ class Play:
 
     def sheet_side(self, side):
         return self.fold.sheet[SHEET_KEYS[side]]
+
+    def club_steal_rates(self, side):
+        """The side's own {second, third} steal rates frozen at the open, or None for a game opened before them."""
+        rates = self.fold.club_steal_rates
+        return None if rates is None else rates[side]
 
     def season_attempt_rate(self):
         """This season's steal attempts per time reaching first, frozen when the game opened."""
@@ -1693,9 +1706,9 @@ def start_log(game, user, seats, seeds=engine_client.new_seed, autoplay=False, o
             "card_season": card_season,
             "league_spd": models.Card.league_spd(card_season),
             "platoon": models.LeaguePlatoonLine.baselines(card_season),
-            # Attempts per time reaching first in the 6-ulmg lines as the game opens.
-            # A game played in one sitting keeps that rate; 0.25 when nobody has reached first yet.
-            "steal_attempt_rate": season_steal_attempt_rate(play.season),
+            # Each club's own tries at second and third per time reaching first as the game opens,
+            # regressed toward MLB's line at each base. A game played in one sitting keeps them.
+            "club_steal_rates": club_steal_rates(game, play.season),
         },
         text=f"{game}: opened.",
     )
@@ -2305,6 +2318,20 @@ def set_hold(log, user, hold, expected, seeds=engine_client.new_seed):
         play.save_state()
 
 
+def club_steal_rates(game, season):
+    """Both clubs' own {second, third} steal rates from their season records, keyed by side."""
+    records = {
+        record.team_id: record
+        for record in models.TeamSeasonRecord.objects.filter(
+            season=season, team_id__in=[game.series.road_team_id, game.series.home_team_id]
+        )
+    }
+    return {
+        AWAY: cards.club_steal_rates(records.get(game.series.road_team_id)),
+        HOME: cards.club_steal_rates(records.get(game.series.home_team_id)),
+    }
+
+
 def season_steal_attempt_rate(season):
     """
     Steal attempts per time reaching first in this season's 6-ulmg lines.
@@ -2447,7 +2474,7 @@ def _trailing_computer_steals(play):
 
 def _draw_runner(play, side, base, destination, rate, setting):
     """
-    One draw at the club's steal rate for this runner's stay on `base`.
+    One draw at `rate`, the club's steal rate toward `destination`, for this runner's stay on `base`.
     Returns whether he is sent. A stay already decided is left alone.
     """
     runner_id = play.state["bases"].get(base)
@@ -2483,8 +2510,9 @@ def computer_steal(play, side):
     """
     The computer's steal set before the batter. Fewer than two outs. Each
     runner whose next base is open is drawn once per stay at his club's steal
-    rate. A trail runner is drawn, at that same rate, only when the runner
-    ahead was sent. The runner on third is held. Two sends are one call.
+    rate toward that base: a runner on second goes at THIRD_STEAL_SHARE of the
+    rate from first. A trail runner is drawn only when the runner ahead was
+    sent. The runner on third is held. Two sends are one call.
     Returns "steal" when anyone is sent.
     """
     state = play.state
@@ -2498,7 +2526,8 @@ def computer_steal(play, side):
     # The lead runner is drawn first. The trail hears whether that man is going.
     lead_sent = False
     if bases.get("second") and not bases.get("third"):
-        lead_sent = _draw_runner(play, side, "second", "third", rate, setting)
+        third_rate = computer_manager.third_steal_attempt_rate(setting)
+        lead_sent = _draw_runner(play, side, "second", "third", third_rate, setting)
         if lead_sent:
             sent.append("third")
     if bases.get("first") and (not bases.get("second") or lead_sent):
@@ -2530,8 +2559,8 @@ def pending_steal_targets(play):
 
 def computer_second_steal(play, side):
     """
-    After a stolen second, the computer sends him to third with the same club
-    rate as the first try. A fresh draw, not the once-per-stay roll.
+    After a stolen second, the computer sends him to third at the club's rate
+    toward third. A fresh draw, not the once-per-stay roll.
     Returns True when he is sent.
     """
     state = play.state
@@ -2539,8 +2568,8 @@ def computer_second_steal(play, side):
         return False
     runner = play.player(state["bases"]["second"])
     settings = computer_manager.manager_settings(play.sheet_side(side))
-    rate = settings["steal_attempt_rate"]
     setting = settings["steal_rate"]
+    rate = computer_manager.third_steal_attempt_rate(setting)
     seed = play.seeds()
     draw = random.Random(seed).random()
     called = computer_manager.calls_steal(rate, draw)
@@ -2627,15 +2656,21 @@ def plate_appearance_inputs(play, call, steal_targets=None):
             HOME: computer_manager.manager_settings(play.sheet_side(HOME)),
         },
         # The engine pauses after a tried steal. The flag stays on the stored input.
-        # The catcher's arm and this season's attempt rate move the success draw, not the printed card.
+        # The catcher's arm and the club's own steal rates move the success draw, not the printed card.
         # steal_targets is the computer's set. A bare steal leaves it empty and keeps the single-runner path.
         "hold_second_steal": True,
         "catcher_cs": catcher_throwing(play),
-        "steal_attempt_rate": play.season_attempt_rate(),
         "steal_targets": pending_steal_targets(play),
         # How the fielding club plays the runner on first. The engine reads it only while second is open.
         "hold_runner": current_hold(play)["hold"],
     }
+    # The batting club's own rate at each base. A game opened before club rates sends the league rate.
+    club = play.club_steal_rates(batting)
+    if club is None:
+        inputs["steal_attempt_rate"] = play.season_attempt_rate()
+    else:
+        inputs["second_steal_attempt_rate"] = club[cards.SECOND]
+        inputs["third_steal_attempt_rate"] = club[cards.THIRD]
     if steal_targets:
         inputs["steal_targets"] = list(steal_targets)
     return batter, pitcher, inputs
@@ -2785,6 +2820,8 @@ def play_plate_appearance(play, call, *, user=None, computer=False, steal_target
         hold_second_steal=bool(inputs.get("hold_second_steal")),
         steal_targets=inputs.get("steal_targets"),
         hold_runner=inputs.get("hold_runner"),
+        second_steal_attempt_rate=inputs.get("second_steal_attempt_rate"),
+        third_steal_attempt_rate=inputs.get("third_steal_attempt_rate"),
     )
     result = stepped["result"]
     completed = result["batter_completed"]

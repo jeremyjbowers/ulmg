@@ -423,6 +423,14 @@ pub struct Running {
     /// Above the selective rate, the draw lowers success.
     #[serde(default)]
     pub steal_attempt_rate: Option<f64>,
+    /// The batting club's own tries at second per time reaching first this season. When set, a
+    /// steal of second is measured against MLB's rate at second instead of `steal_attempt_rate`.
+    #[serde(default)]
+    pub second_steal_attempt_rate: Option<f64>,
+    /// The batting club's own tries at third per time reaching first this season. When set, a
+    /// steal of third is measured against MLB's rate at third instead of `steal_attempt_rate`.
+    #[serde(default)]
+    pub third_steal_attempt_rate: Option<f64>,
     /// A successful steal of second, with third open, stops before the batter.
     /// A checked set ignores this and does not offer third.
     #[serde(default)]
@@ -476,9 +484,15 @@ impl Running {
                 return Err("catcher_cs must be 0 to 1".to_string());
             }
         }
-        if let Some(rate) = self.steal_attempt_rate {
-            if !rate.is_finite() || rate < 0.0 {
-                return Err("steal_attempt_rate must be a number of at least 0".to_string());
+        for (name, rate) in [
+            ("steal_attempt_rate", self.steal_attempt_rate),
+            ("second_steal_attempt_rate", self.second_steal_attempt_rate),
+            ("third_steal_attempt_rate", self.third_steal_attempt_rate),
+        ] {
+            if let Some(rate) = rate {
+                if !rate.is_finite() || rate < 0.0 {
+                    return Err(format!("{name} must be a number of at least 0"));
+                }
             }
         }
         validate_steal_targets(&self.steal_targets, bases)

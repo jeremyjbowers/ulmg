@@ -140,6 +140,16 @@ async function openTab(page, tab) {
   }
   check(hitTaken, 'a hit put runners on base');
 
+  // The steal question: each runner's chance, the break-even for these outs, the run value, and the breakdown.
+  if (hitTaken) {
+    await page.goto(`${url}?confirm=steal`);
+    const steal = (await page.locator('.hud-confirm').textContent()) || '';
+    check(/makes (second|third|it home) \d+% of the time\. Worth it above \d+% with (nobody out|1 out|2 outs): [+-]\d\.\d\d runs\./.test(steal), 'the steal question gives the chance, the break-even and the run value');
+    check(/(Card \d+%|Steals of home \d+%)[^]*picked off \d+%/.test(steal), 'each steal row has its breakdown line');
+    await shot(page, 'desktop_steal_question');
+    await page.goto(url);
+  }
+
   // The substitution panel, tab by tab.
   for (const tab of ['ph', 'pr', 'pit', 'def']) {
     await openTab(page, tab);

@@ -68,6 +68,12 @@ struct StepRequest {
     /// Season steal attempts per time reaching first. Omitted, the card rate is not haircut.
     #[serde(default)]
     steal_attempt_rate: Option<f64>,
+    /// The batting club's tries at second per time reaching first. Omitted, second uses steal_attempt_rate.
+    #[serde(default)]
+    second_steal_attempt_rate: Option<f64>,
+    /// The batting club's tries at third per time reaching first. Omitted, third uses steal_attempt_rate.
+    #[serde(default)]
+    third_steal_attempt_rate: Option<f64>,
     /// Stop after a successful steal of second when third is open, before the batter.
     #[serde(default)]
     hold_second_steal: bool,
@@ -130,6 +136,8 @@ async fn step(body: Bytes) -> Result<Json<Stepped>, HttpError> {
         league_spd: request.league_spd,
         catcher_cs: request.catcher_cs,
         steal_attempt_rate: request.steal_attempt_rate,
+        second_steal_attempt_rate: request.second_steal_attempt_rate,
+        third_steal_attempt_rate: request.third_steal_attempt_rate,
         hold_second_steal: request.hold_second_steal,
         steal_targets: request.steal_targets,
         hold_runner: request.hold_runner,
@@ -694,6 +702,19 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+
+    #[tokio::test]
+    async fn club_steal_rates_reach_the_engine() {
+        let (state, _) = runner_on_first().await;
+        for field in ["second_steal_attempt_rate", "third_steal_attempt_rate"] {
+            let (status, body) =
+                post("/step", json!({ "state": state, "seed": 4, field: 0.05 })).await;
+            assert_eq!(status, StatusCode::OK, "{field}: {body}");
+            let (status, body) =
+                post("/step", json!({ "state": state, "seed": 4, field: -1.0 })).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{field}: {body}");
+        }
     }
 
     #[tokio::test]

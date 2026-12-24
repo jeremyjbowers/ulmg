@@ -393,9 +393,21 @@ class StealTestCase(TestCase):
         self.assertAlmostEqual(computer_manager.steal_attempt_rate("much_more"), league * 2)
         self.assertLessEqual(computer_manager.steal_attempt_rate("much_more"), 1)
 
+    def test_a_runner_on_second_is_sent_at_mlbs_share_of_the_club_rate(self):
+        # MLB tries third about a fifth as often per chance as second.
+        share = (497 / 0.318) / (4081 / 0.502)
+        self.assertAlmostEqual(computer_manager.THIRD_STEAL_SHARE, share)
+        self.assertAlmostEqual(share, 0.192, places=3)
+        for setting in ("average", "much_less", "much_more"):
+            self.assertAlmostEqual(
+                computer_manager.third_steal_attempt_rate(setting),
+                computer_manager.steal_attempt_rate(setting) * share,
+            )
+
     def test_each_rate_has_a_sentence_and_a_missing_sheet_is_average(self):
         steal = computer_manager.describe_tendency("steal_rate", "average")
         self.assertIn("11 percent", steal)
+        self.assertIn("a runner on second, with third open, 2 percent", steal)
         self.assertIn("2024 major-league rate", steal)
         self.assertIn("second open", steal)
         self.assertIn("0.25 times", computer_manager.describe_tendency("steal_rate", "much_less"))

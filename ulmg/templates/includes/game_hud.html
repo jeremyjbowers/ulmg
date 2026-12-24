@@ -53,10 +53,10 @@
             {% for row in confirmation.rows %}
             <label class="hud-steal-row">
                 <input type="checkbox" name="steal_targets" value="{{ row.to }}"{% if row.needs %} data-needs="{{ row.needs }}"{% endif %}{% if not row.enabled %} disabled{% endif %}>
-                {{ row.text }}
+                <span>{{ row.text }}<span class="hud-steal-detail">{{ row.detail }}</span></span>
             </label>
             {% endfor %}
-            <p>{{ confirmation.text }}</p>
+            {% if confirmation.text %}<p>{{ confirmation.text }}</p>{% endif %}
             <div class="hud-confirm-actions">
                 <button type="submit" class="hud-btn live">{{ confirmation.yes }}</button>
                 <a class="hud-btn" href="?" data-cancel>Never mind</a>
@@ -64,6 +64,7 @@
         </form>
         {% else %}
         <p>{{ confirmation.text }}</p>
+        {% if confirmation.detail %}<p class="hud-steal-detail">{{ confirmation.detail }}</p>{% endif %}
         <form method="post" action="/games/{{ game.id }}/step/">
             {% csrf_token %}
             <input type="hidden" name="expected" value="{{ expected }}">

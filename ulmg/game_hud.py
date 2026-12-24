@@ -562,7 +562,7 @@ def confirmation(play, user, call):
 
 
 def second_steal_prompt(play, user):
-    """The one question after a stolen second: send him to third, or hold him. The rate is the draw, and the question names the pickoff."""
+    """The one question after a stolen second: send him to third, or hold him. The chance is the whole try, pickoff included."""
     from ulmg import sim_game
 
     if sim_game.pending_second_steal(play) is None:
@@ -574,10 +574,12 @@ def second_steal_prompt(play, user):
     if not runner_id:
         return None
     player = play.player(runner_id)
+    text, detail = _steal_lines(play, player, None, cards.THIRD)
     return {
         "call": sim_game.STEAL_THIRD,
         "label": "Steal",
-        "text": _send_him(f"{player.name} stole second. He steals third", play, player),
+        "text": f"{player.name} stole second. {text.replace(player.name, 'He', 1)} Send him?",
+        "detail": detail,
         "yes": "Send him",
         "no": sim_game.HOLD_RUNNER,
         "no_label": "Hold him",
@@ -599,39 +601,27 @@ def _steal_modal(play, bases):
         player = play.player(bases["first"])
         needs = "third" if bases.get("second") else None
         hold = sim_game.current_hold(play)["hold"]
-        text = f"{player.name}, on first, steals second {_steal_pct(play, player, hold)} of the time."
-        if hold != cards.HOLD:
-            text += f" {HOLD_SENTENCES[hold]}"
-        rows.append(_steal_row("second", needs, text))
+        rows.append(_steal_row("second", needs, *_steal_lines(play, player, "on first", cards.SECOND, hold)))
     if bases.get("second"):
         player = play.player(bases["second"])
         needs = "home" if bases.get("third") else None
-        rows.append(_steal_row(
-            "third",
-            needs,
-            f"{player.name}, on second, steals third {_steal_pct(play, player)} of the time.",
-        ))
+        rows.append(_steal_row("third", needs, *_steal_lines(play, player, "on second", cards.THIRD)))
     if bases.get("third"):
         player = play.player(bases["third"])
-        rows.append(_steal_row(
-            "home",
-            None,
-            f"{player.name}, on third, steals home {percent(cards.HOME_STEAL_SUCCESS_RATE)} of the time. "
-            "A steal of home is usually caught.",
-        ))
+        rows.append(_steal_row("home", None, *_steal_lines(play, player, "on third", cards.HOME)))
     if not rows:
         return None
     return {
         "call": "steal",
         "label": sim_game.CALL_LABELS["steal"],
-        "text": f"Pitchers pick off a runner who goes {percent(cards.PICKOFF_ON_STEAL)} of the time.",
+        "text": "",
         "yes": "Send them",
         "rows": rows,
     }
 
 
-def _steal_row(destination, needs, text):
-    return {"to": destination, "needs": needs, "enabled": needs is None, "text": text}
+def _steal_row(destination, needs, text, detail):
+    return {"to": destination, "needs": needs, "enabled": needs is None, "text": text, "detail": detail}
 
 
 def _play_grade(play, player, which):
@@ -651,34 +641,70 @@ def _grade_phrase(grade, noun):
     return f"{article} {grade} {noun}"
 
 
-def _send_him(lead, play, player):
-    return (
-        f"{lead} {_steal_pct(play, player)} of the time. "
-        f"Pitchers pick off a runner who goes {percent(cards.PICKOFF_ON_STEAL)} of the time. Send him?"
+# Where a steal toward each base ends, for the sentence.
+_DESTINATION_WORDS = {cards.SECOND: "second", cards.THIRD: "third", cards.HOME: "home"}
+# The hold's part in the breakdown line, when first base is not playing the plain hold.
+HOLD_PARTS = {cards.HOLD_TIGHT: "tight hold", cards.PLAY_BEHIND: "first base behind"}
+
+
+def _steal_lines(play, player, where, to, hold=None):
+    """
+    The steal sentence and its breakdown line. The sentence's chance is the whole try: the
+    pickoff, then the draw the engine makes. It is set against the break-even for these bases
+    and outs, from the engine's own run expectancy.
+    """
+    chance, detail = _steal_odds(play, player, to, hold)
+    stakes = cards.steal_stakes(play.state["bases"], play.state["outs"], to)
+    destination = _DESTINATION_WORDS[to]
+    makes = "makes it home" if to == cards.HOME else f"makes {destination}"
+    who = f"{player.name}, {where}," if where else player.name
+    text = (
+        f"{who} {makes} {percent(chance)} of the time. "
+        f"Worth it above {percent(stakes.break_even)} with {_outs_words(play.state['outs'])}: "
+        f"{stakes.run_value(chance):+.2f} runs."
     )
+    return text, detail
 
 
-# What the steal question adds when first base is not playing the plain hold.
-HOLD_SENTENCES = {
-    cards.HOLD_TIGHT: (
-        f"First base is holding him tight, and {percent(cards.pickoff_on_steal(cards.HOLD_TIGHT))} "
-        "of runners who go from first are picked off."
-    ),
-    cards.PLAY_BEHIND: (
-        f"First base is playing behind him, and {percent(cards.pickoff_on_steal(cards.PLAY_BEHIND))} "
-        "of runners who go from first are picked off."
-    ),
-}
+def _outs_words(outs):
+    return {0: "nobody out", 1: "1 out"}.get(outs, f"{outs} outs")
 
 
-def _steal_pct(play, player, hold=None):
-    """The catcher-adjusted, attempt-weighted rate the engine draws, under the hold on first when one is given. The printed card stays the raw rate."""
+def _steal_odds(play, player, to, hold=None):
+    """
+    (chance he makes it, breakdown line) for a steal toward `to`. Second and third are the card
+    rate, moved by the catcher, by the batting club's running against MLB's line at that base,
+    and at second by the hold. Home is the historical rate. A game opened before club rates
+    shows the league rate it draws.
+    """
     from ulmg import sim_game
 
+    pickoff = cards.pickoff_on_steal(hold)
+    if to == cards.HOME:
+        drawn = cards.HOME_STEAL_SUCCESS_RATE
+        return (1.0 - pickoff) * drawn, f"Steals of home {percent(drawn)} · picked off {percent(pickoff)}"
     card = play.card(player)
-    rate = getattr(card, "steal_success", None) if card is not None else None
-    success = cards.adjusted_steal_success(rate, sim_game.catcher_throwing(play), play.season_attempt_rate())
-    return percent(cards.held_steal_success(success, hold))
+    rating = getattr(card, "steal_success", None) if card is not None else None
+    catcher = sim_game.catcher_throwing(play)
+    club = play.club_steal_rates(sim_game.batting_side(play.state))
+    on_card = cards.STEAL_SUCCESS_RATE if rating is None else float(rating)
+    with_catcher = cards.catcher_steal_success(rating, catcher)
+    if club is None:
+        drawn = cards.adjusted_steal_success(rating, catcher, play.season_attempt_rate())
+    else:
+        drawn = cards.base_steal_success(rating, catcher, to, club[to])
+    held = cards.held_steal_success(drawn, hold)
+    parts = [f"Card {percent(on_card)}"]
+    for label, change in (
+        ("catcher", with_catcher - on_card),
+        ("running too often", drawn - with_catcher),
+        (HOLD_PARTS.get(hold), held - drawn),
+    ):
+        points = round(change * 100)
+        if label and points:
+            parts.append(f"{label} {points:+d}".replace("-", "\u2212"))
+    parts.append(f"picked off {percent(pickoff)}")
+    return (1.0 - pickoff) * held, " · ".join(parts)
 
 
 def recent_plays(events, plate_appearance):

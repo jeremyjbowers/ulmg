@@ -35,7 +35,7 @@ def start(fixture, seed):
     return _post("/start", {"fixture": fixture, "seed": seed})["state"]
 
 
-def step(state, seed, call=None, runners=None, league_spd=None, manager=None, catcher_cs=None, steal_attempt_rate=None, hold_second_steal=False, steal_targets=None, hold_runner=None):
+def step(state, seed, call=None, runners=None, league_spd=None, manager=None, catcher_cs=None, steal_attempt_rate=None, hold_second_steal=False, steal_targets=None, hold_runner=None, second_steal_attempt_rate=None, third_steal_attempt_rate=None):
     """Resolve one plate appearance. Returns {"result": ..., "state": ...}.
 
     `call` is None for a normal plate appearance (the computer manager decides), "none" for
@@ -55,7 +55,10 @@ def step(state, seed, call=None, runners=None, league_spd=None, manager=None, ca
 
     `catcher_cs` is the catcher's shrunk caught-stealing rate. None leaves the league rate,
     which does not move the card. `steal_attempt_rate` is this season's attempts per time
-    reaching first. None leaves the card rate; a rate above 11% haircuts it. `hold_second_steal`
+    reaching first. None leaves the card rate; a rate above 11% haircuts it.
+    `second_steal_attempt_rate` and `third_steal_attempt_rate` are the batting club's own tries at
+    that base per time reaching first. Each one sent replaces `steal_attempt_rate` at its base and
+    is measured against MLB's line there (cards.SELECTIVE_ATTEMPT_RATE_BY_BASE). `hold_second_steal`
     stops after a successful steal of second, before the batter, when third is open.
     `steal_targets` is the bases the manager checked, "second", "third", and "home".
     None keeps the single open-base steal.
@@ -74,6 +77,10 @@ def step(state, seed, call=None, runners=None, league_spd=None, manager=None, ca
         payload["catcher_cs"] = catcher_cs
     if steal_attempt_rate is not None:
         payload["steal_attempt_rate"] = steal_attempt_rate
+    if second_steal_attempt_rate is not None:
+        payload["second_steal_attempt_rate"] = second_steal_attempt_rate
+    if third_steal_attempt_rate is not None:
+        payload["third_steal_attempt_rate"] = third_steal_attempt_rate
     if hold_second_steal:
         payload["hold_second_steal"] = True
     if steal_targets:

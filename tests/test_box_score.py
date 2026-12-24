@@ -261,6 +261,37 @@ class BoxScoreNotesTest(TestCase):
         self.assertEqual(burke.bf, 0)
         self.assertEqual(len(box.notes and [note for note in box.notes if note.label == "SB"]), 1)
 
+    def test_steal_tries_are_counted_by_base_for_the_batting_club(self):
+        events = [
+            self.start(),
+            _pa(
+                AWAY, self.tatis, self.burke, "held_steal", completed=False, held=True, runner_only=True,
+                bases={"first": self.soto.id}, after={"second": self.soto.id},
+                baserunning=[{"StolenBase": {"runner": str(self.soto.id), "to": "Second"}}],
+            ),
+            _pa(
+                AWAY, self.tatis, self.burke, "caught_stealing", completed=False, runner_only=True,
+                bases={"second": self.soto.id}, outs_added=1,
+                baserunning=[{"CaughtStealing": {"runner": str(self.soto.id), "at": "Third"}}],
+            ),
+            _pa(
+                AWAY, self.tatis, self.burke, "picked_off", completed=False, runner_only=True, outs=1,
+                bases={"first": self.acuna.id}, outs_added=1,
+                baserunning=[{"PickedOff": {"runner": str(self.acuna.id), "at": "First"}}],
+            ),
+            _pa(
+                HOME, self.olson, self.sale, "held_steal", completed=False, runner_only=True, half="bottom",
+                bases={"third": self.swanson.id}, runs=1,
+                baserunning=[
+                    {"StolenBase": {"runner": str(self.swanson.id), "to": "Home"}},
+                    {"Scored": {"runner": str(self.swanson.id)}},
+                ],
+            ),
+        ]
+        box = self.box(events)
+        self.assertEqual(box.steal_tries[AWAY], {"second": 1, "third": 1})
+        self.assertEqual(box.steal_tries[HOME], {"second": 0, "third": 0})
+
     def test_a_steal_of_home_counts_the_run_and_not_the_batter(self):
         events = [
             self.start(),

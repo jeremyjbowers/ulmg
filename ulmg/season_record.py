@@ -131,14 +131,31 @@ class Totals:
         runs = {side: box.totals[side]["r"] for side in box_score.SIDES}
         for side in box_score.SIDES:
             team = box.teams[side]
-            record = self.records.setdefault(team.id, dict(wins=0, losses=0, runs_scored=0, runs_allowed=0))
+            record = self.records.setdefault(
+                team.id,
+                dict(
+                    wins=0, losses=0, runs_scored=0, runs_allowed=0,
+                    times_on_first=0, second_steal_tries=0, third_steal_tries=0,
+                ),
+            )
             scored, allowed = runs[side], runs[box_score.other(side)]
             record["runs_scored"] += scored
             record["runs_allowed"] += allowed
+            record["times_on_first"] += times_on_first(box.batting[side])
+            tries = box.steal_tries.get(side, {})
+            record["second_steal_tries"] += tries.get("second", 0)
+            record["third_steal_tries"] += tries.get("third", 0)
             if scored > allowed:
                 record["wins"] += 1
             elif scored < allowed:
                 record["losses"] += 1
+
+
+def times_on_first(lines):
+    """Singles, walks (intentional ones too) and hit batsmen in a club's batting lines: the steal rates' denominator."""
+    return sum(
+        line.h - line.doubles - line.triples - line.hr + line.bb + line.ibb + line.hbp for line in lines
+    )
 
 
 # A rebuild reports its progress every this many games.
