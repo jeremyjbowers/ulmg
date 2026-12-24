@@ -1234,6 +1234,9 @@ class StealModalTest(GameHudTestCase):
         self.assertNotIn("(2B)", dialog)
         self.assertEqual(self.sends(dialog), [["second"], ["home"], ["second", "home"]])
         self.assertEqual(dialog.count(">Send<"), 2)
+        # Each runner's Send comes before his line.
+        rows = dialog.split("<form")[1:3]
+        self.assertTrue(all(row.index(">Send<") < row.index("success") for row in rows))
         self.assertIn(">Send both<", dialog)
         self.assertEqual(dialog.count("picked off 4%"), 2)
 
@@ -1249,7 +1252,9 @@ class StealModalTest(GameHudTestCase):
         self.assertIn(steal_line(f"{on_second.name} (2B)", 0.96 * 0.80, bases, 0, cards.THIRD), dialog)
         # His row has no Send of its own: he can only go with the runner on second.
         self.assertEqual(self.sends(dialog), [[], ["third"], ["second", "third"]])
-        self.assertEqual(dialog.count(">Send<"), 1)
+        self.assertEqual(dialog.count("<button"), 2)
+        # The trail runner's line keeps a blank where a Send would be, so the lines stay aligned.
+        self.assertIn('class="hud-btn hud-steal-gap" aria-hidden="true"', dialog.split("<form")[1])
         self.assertIn(">Send both<", dialog)
         self.assertNotIn("data-needs", open("ulmg/templates/includes/game_script.html").read())
 

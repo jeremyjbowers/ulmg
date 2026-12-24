@@ -52,8 +52,8 @@
             <input type="hidden" name="steal_set" value="1">
             <input type="hidden" name="call" value="{{ confirmation.call }}">
             <input type="hidden" name="steal_targets" value="{{ row.to }}">
+            {% if row.alone %}<button type="submit" class="hud-btn live">Send</button>{% elif confirmation.rows|length > 1 %}<span class="hud-btn hud-steal-gap" aria-hidden="true">Send</span>{% endif %}
             <span title="{{ row.detail }}">{{ row.text }}</span>
-            {% if row.alone %}<button type="submit" class="hud-btn live">Send</button>{% endif %}
         </form>
         {% endfor %}
         {% if confirmation.text %}<p>{{ confirmation.text }}</p>{% endif %}
