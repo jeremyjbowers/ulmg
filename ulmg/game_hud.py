@@ -574,11 +574,11 @@ def second_steal_prompt(play, user):
     if not runner_id:
         return None
     player = play.player(runner_id)
-    text, detail = _steal_lines(play, player, None, cards.THIRD)
+    text, detail = _steal_lines(play, player, cards.THIRD)
     return {
         "call": sim_game.STEAL_THIRD,
         "label": "Steal",
-        "text": f"{player.name} stole second. {text.replace(player.name, 'He', 1)} Send him?",
+        "text": f"{player.name} stole second. {text} Send him?",
         "detail": detail,
         "yes": "Send him",
         "no": sim_game.HOLD_RUNNER,
@@ -601,14 +601,14 @@ def _steal_modal(play, bases):
         player = play.player(bases["first"])
         needs = "third" if bases.get("second") else None
         hold = sim_game.current_hold(play)["hold"]
-        rows.append(_steal_row("second", needs, *_steal_lines(play, player, "on first", cards.SECOND, hold)))
+        rows.append(_steal_row("second", needs, *_steal_lines(play, player, cards.SECOND, hold)))
     if bases.get("second"):
         player = play.player(bases["second"])
         needs = "home" if bases.get("third") else None
-        rows.append(_steal_row("third", needs, *_steal_lines(play, player, "on second", cards.THIRD)))
+        rows.append(_steal_row("third", needs, *_steal_lines(play, player, cards.THIRD)))
     if bases.get("third"):
         player = play.player(bases["third"])
-        rows.append(_steal_row("home", None, *_steal_lines(play, player, "on third", cards.HOME)))
+        rows.append(_steal_row("home", None, *_steal_lines(play, player, cards.HOME)))
     if not rows:
         return None
     return {
@@ -641,27 +641,23 @@ def _grade_phrase(grade, noun):
     return f"{article} {grade} {noun}"
 
 
-# Where a steal toward each base ends, for the sentence.
-_DESTINATION_WORDS = {cards.SECOND: "second", cards.THIRD: "third", cards.HOME: "home"}
+# The base a runner going to each base starts from.
+_ON_BASE = {cards.SECOND: "1B", cards.THIRD: "2B", cards.HOME: "3B"}
 # The hold's part in the breakdown line, when first base is not playing the plain hold.
 HOLD_PARTS = {cards.HOLD_TIGHT: "tight hold", cards.PLAY_BEHIND: "first base behind"}
 
 
-def _steal_lines(play, player, where, to, hold=None):
+def _steal_lines(play, player, to, hold=None):
     """
-    The steal sentence and its breakdown line. The sentence's chance is the whole try: the
-    pickoff, then the draw the engine makes. It is set against the break-even for these bases
-    and outs, from the engine's own run expectancy.
+    The steal line and its breakdown. The line's chance is the whole try: the pickoff, then the
+    draw the engine makes. It is set against the break-even for these bases and outs, from the
+    engine's own run expectancy.
     """
     chance, detail = _steal_odds(play, player, to, hold)
     stakes = cards.steal_stakes(play.state["bases"], play.state["outs"], to)
-    destination = _DESTINATION_WORDS[to]
-    makes = "makes it home" if to == cards.HOME else f"makes {destination}"
-    who = f"{player.name}, {where}," if where else player.name
     text = (
-        f"{who} {makes} {percent(chance)} of the time. "
-        f"Worth it above {percent(stakes.break_even)} with {_outs_words(play.state['outs'])}: "
-        f"{stakes.run_value(chance):+.2f} runs."
+        f"{player.name} ({_ON_BASE[to]}): {percent(chance)} success \u2022 "
+        f"break even: {percent(stakes.break_even)} with {_outs_words(play.state['outs'])}."
     )
     return text, detail
 

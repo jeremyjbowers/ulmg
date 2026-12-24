@@ -368,10 +368,6 @@ class StealStakes:
         """The chance of making it at which going and staying are worth the same."""
         return self.loss / (self.gain + self.loss)
 
-    def run_value(self, chance):
-        """Runs gained on average by sending him when he makes it `chance` of the time."""
-        return chance * self.gain - (1.0 - chance) * self.loss
-
 
 def steal_stakes(bases, outs, to):
     """

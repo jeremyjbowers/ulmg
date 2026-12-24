@@ -288,7 +288,6 @@ class StealStakesTest(SimpleTestCase):
         stakes = cards.steal_stakes({"first": 1}, 1, cards.SECOND)
         gain, loss = 0.706 - 0.522, 0.522 - 0.105
         self.assertAlmostEqual(stakes.break_even, loss / (gain + loss))
-        self.assertAlmostEqual(stakes.run_value(0.8), 0.8 * gain - 0.2 * loss)
 
     def test_third_with_two_outs_almost_never_pays(self):
         self.assertGreater(cards.steal_stakes({"second": 1}, 2, cards.THIRD).break_even, 0.95)

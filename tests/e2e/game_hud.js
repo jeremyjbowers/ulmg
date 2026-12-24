@@ -144,8 +144,9 @@ async function openTab(page, tab) {
   if (hitTaken) {
     await page.goto(`${url}?confirm=steal`);
     const steal = (await page.locator('.hud-confirm').textContent()) || '';
-    check(/makes (second|third|it home) \d+% of the time\. Worth it above \d+% with (nobody out|1 out|2 outs): [+-]\d\.\d\d runs\./.test(steal), 'the steal question gives the chance, the break-even and the run value');
-    check(/(Card \d+%|Steals of home \d+%)[^]*picked off \d+%/.test(steal), 'each steal row has its breakdown line');
+    check(/\((1B|2B|3B)\): \d+% success • break even: \d+% with (nobody out|1 out|2 outs)\./.test(steal), 'the steal question gives the chance and the break-even');
+    const detail = (await page.locator('.hud-steal-row span[title]').first().getAttribute('title')) || '';
+    check(/(Card \d+%|Steals of home \d+%).*picked off \d+%/.test(detail), 'each steal row carries its breakdown on hover');
     await shot(page, 'desktop_steal_question');
     await page.goto(url);
   }

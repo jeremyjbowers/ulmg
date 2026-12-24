@@ -15,13 +15,13 @@ Event = models.GameEvent
 AWAY, HOME = sim_game.AWAY, sim_game.HOME
 
 
-def steal_line(who, makes, chance, bases, outs, to):
-    """The steal sentence the HUD prints, from the engine's run expectancy."""
+def steal_line(who, chance, bases, outs, to):
+    """The steal line the HUD prints: who and where, the chance, and the break-even from the engine's run expectancy."""
     stakes = cards.steal_stakes(bases, outs, to)
     words = {0: "nobody out", 1: "1 out"}.get(outs, f"{outs} outs")
     return (
-        f"{who} {makes} {game_hud.percent(chance)} of the time. "
-        f"Worth it above {game_hud.percent(stakes.break_even)} with {words}: {stakes.run_value(chance):+.2f} runs."
+        f"{who}: {game_hud.percent(chance)} success \u2022 "
+        f"break even: {game_hud.percent(stakes.break_even)} with {words}."
     )
 SINGLE = {"k": 0.0, "bb": 0.0, "hbp": 0.0, "single": 1.0, "double": 0.0, "triple": 0.0, "hr": 0.0, "bip_out": 0.0}
 
@@ -409,11 +409,11 @@ class ControlsTest(GameHudTestCase):
         dialog = self.section(html, 'class="hud-confirm"', "</form>")
         # No club games yet: the MLB line, so the card rate, then the pickoff.
         self.assertIn(
-            steal_line(f"{leadoff.name}, on first,", "makes second", 0.96 * 0.62, {"first": 1}, 0, cards.SECOND),
+            steal_line(f"{leadoff.name} (1B)", 0.96 * 0.62, {"first": 1}, 0, cards.SECOND),
             dialog,
         )
-        self.assertIn("makes second 60% of the time. Worth it above 73% with nobody out: -0.11 runs.", dialog)
-        self.assertIn("Card 62% · picked off 4%", dialog)
+        self.assertIn(f"{leadoff.name} (1B): 60% success \u2022 break even: 73% with nobody out.", dialog)
+        self.assertIn('title="Card 62% · picked off 4%"', dialog)
         self.assertNotIn("Send him?", dialog)
         self.assertIn('name="steal_targets" value="second"', dialog)
         self.assertIn('name="call" value="steal"', dialog)
@@ -430,8 +430,8 @@ class ControlsTest(GameHudTestCase):
         self.post("step", expected=self.expected())
         html = self.client.get(self.url + "?confirm=steal").content.decode()
         dialog = self.section(html, 'class="hud-confirm"', "</form>")
-        self.assertIn(f"{leadoff.name}, on first, makes second 72% of the time.", dialog)
-        self.assertIn("Card 75% · picked off 4%", dialog)
+        self.assertIn(f"{leadoff.name} (1B): 72% success", dialog)
+        self.assertIn('title="Card 75% · picked off 4%"', dialog)
         self.assertNotIn("Send him?", dialog)
 
     def test_bunt_and_hit_and_run_confirms_name_the_grade(self):
@@ -845,7 +845,7 @@ class CallTextTest(GameHudTestCase):
         dialog = self.section(html, 'class="hud-confirm"', "</form>")
         # 40 tries at third in 100 times on first: far over MLB's line, so the draw is cut.
         drawn = cards.base_steal_success(1.0, None, cards.THIRD, cards.club_steal_rate(40, 100, cards.THIRD))
-        line = steal_line("He", "makes third", 0.96 * drawn, {"second": 1}, 0, cards.THIRD)
+        line = steal_line(f"{runner.name} (2B)", 0.96 * drawn, {"second": 1}, 0, cards.THIRD)
         self.assertIn(f"{runner.name} stole second. {line} Send him?", dialog)
         self.assertIn(f"running too often \u2212{round((1.0 - drawn) * 100)}", dialog)
         self.assertEqual(models.Card.objects.get(player=runner).steal_success, 1.0)
@@ -883,7 +883,7 @@ class CallTextTest(GameHudTestCase):
         html = self.post("step", expected=self.expected(), call="hold").content.decode()
         self.assertIn(f"{self.road.team.abbreviation} holds him at second.", self._book(html))
         self.assertNotIn(f"{batter.name} struck out.", self._book(html))
-        self.assertNotIn("He makes third", html)
+        self.assertNotIn("Send him?", html)
         self.assertNotIn("stole third", self._book(html))
         state = sim_game.Play(self.log()).state
         self.assertEqual(state["bases"]["second"], str(runner.id))
@@ -910,7 +910,7 @@ class CallTextTest(GameHudTestCase):
         self.assertIn(third, book)
         self.assertNotIn(singled, book)
         self.assertIn(f"{self.road.team.abbreviation} sends him to third.", book)
-        self.assertNotIn("He makes third", html)
+        self.assertNotIn("Send him?", html)
         sent = gf.events(self.log(), Event.PLATE_APPEARANCE)[-1]
         self.assertTrue(sent.payload["result"].get("baserunning_only"))
         self.assertFalse(sent.payload["result"]["batter_completed"])
@@ -936,7 +936,7 @@ class CallTextTest(GameHudTestCase):
         self.assertNotIn(f"{batter.name} struck out.", text)
         self.assertNotIn(f"{batter.name} was caught stealing", text)
         self.assertIn(f"{runner.name} was caught stealing.", self._book(html))
-        self.assertNotIn("He makes third", html)
+        self.assertNotIn("Send him?", html)
         self.assertNotIn('class="hud-confirm"', html)
         self.assertNotIn('id="hud-play" disabled', html)
         html = self.post("step", expected=self.expected()).content.decode()
@@ -952,7 +952,7 @@ class CallTextTest(GameHudTestCase):
         html = self.post("step", expected=self.expected()).content.decode()
         self.assertIn(f"{self.road.team.abbreviation} holds him at second.", self._book(html))
         self.assertIn(f"{batter.name} struck out.", self._play(html))
-        self.assertNotIn("He makes third", html)
+        self.assertNotIn("Send him?", html)
         self.assertEqual(sim_game.Play(self.log()).state["bases"]["second"], str(runner.id))
 
     def test_the_other_seat_cannot_send_him(self):
@@ -968,7 +968,7 @@ class CallTextTest(GameHudTestCase):
         self._until("steal", lambda event: event.payload["result"].get("held_for_second_steal"))
         html = self.post("step", user=other, expected=self.expected(), call="steal_third").content.decode()
         self.assertIn("He stole second. That is the batting manager", html)
-        self.assertIn("He makes third", self.page())
+        self.assertIn("Send him?", self.page())
 
     def test_the_fielding_manager_cannot_bat_and_an_intentional_walk_declines_third(self):
         runner = self.road.hitters[0]
@@ -990,7 +990,7 @@ class CallTextTest(GameHudTestCase):
         self.assertIn(f"{self.road.team.abbreviation} holds him at second.", book)
         self.assertIn(f"{batter.name} was intentionally walked.", self._play(html))
         self.assertNotIn("stole third", book)
-        self.assertNotIn("He makes third", html)
+        self.assertNotIn("Send him?", html)
 
     def test_a_steal_of_second_returns_before_the_batter_can_be_lifted(self):
         runner = self.road.hitters[0]
@@ -1005,10 +1005,10 @@ class CallTextTest(GameHudTestCase):
         self.assertIn(f"{game_field.last_name(france)} swings away", html)
         self.assertEqual(self._plate_appearances(france), 0)
         self.post("pitcher", expected=self.expected(), side="home", player=self.home.relievers[0].id)
-        self.assertIn("He makes third", self.page())
+        self.assertIn("Send him?", self.page())
         html = self.post("pinch_hit", expected=self.expected(), side="away", player=pinch.id).content.decode()
         self.assertIn("pinch hits for", self._book(html))
-        self.assertIn("He makes third", html)
+        self.assertIn("Send him?", html)
         self.assertIn(runner.name, self.section(html, 'class="hud-confirm"', "</form>"))
         self.assertIn(f"{game_field.last_name(pinch)} swings away", html)
         self.assertEqual(self._plate_appearances(france), 0)
@@ -1064,7 +1064,7 @@ class CallTextTest(GameHudTestCase):
         else:
             self.fail("the computer should steal second, draw third, and then finish the at-bat")
         html = self.page()
-        self.assertNotIn("He makes third", html)
+        self.assertNotIn("Send him?", html)
         self.assertNotIn('class="hud-confirm"', html)
         decision = gf.events(self.log(), Event.DECISION)[-1]
         self.assertEqual(decision.payload["need"], "steal")
@@ -1192,7 +1192,7 @@ class StealModalTest(GameHudTestCase):
         self.assertNotIn("Steal needs a runner", offense)
         html, dialog = self.dialog()
         home = 0.96 * cards.HOME_STEAL_SUCCESS_RATE
-        self.assertIn(steal_line(f"{third.name}, on third,", "makes it home", home, {"third": 1}, 0, cards.HOME), dialog)
+        self.assertIn(steal_line(f"{third.name} (3B)", home, {"third": 1}, 0, cards.HOME), dialog)
         self.assertIn("Steals of home 27% · picked off 4%", dialog)
         self.assertNotIn("99%", dialog)
         self.assertNotIn("75%", dialog)
@@ -1217,11 +1217,11 @@ class StealModalTest(GameHudTestCase):
         self.post("step", expected=self.expected())
         _html, dialog = self.dialog()
         bases = {"first": 1, "third": 1}
-        self.assertIn(steal_line(f"{on_first.name}, on first,", "makes second", 0.96 * 0.62, bases, 0, cards.SECOND), dialog)
+        self.assertIn(steal_line(f"{on_first.name} (1B)", 0.96 * 0.62, bases, 0, cards.SECOND), dialog)
         home = 0.96 * cards.HOME_STEAL_SUCCESS_RATE
-        self.assertIn(steal_line(f"{on_third.name}, on third,", "makes it home", home, bases, 0, cards.HOME), dialog)
+        self.assertIn(steal_line(f"{on_third.name} (3B)", home, bases, 0, cards.HOME), dialog)
         self.assertIn("Steals of home 27% · picked off 4%", dialog)
-        self.assertNotIn("makes third", dialog)
+        self.assertNotIn("(2B)", dialog)
         self.assertEqual(
             re.findall(r'<input type="checkbox"[^>]*>', dialog),
             [
@@ -1239,8 +1239,8 @@ class StealModalTest(GameHudTestCase):
         _html, dialog = self.dialog()
         bases = {"first": 1, "second": 1}
         # The trail runner is weighed as if the man ahead made third.
-        self.assertIn(steal_line(f"{on_first.name}, on first,", "makes second", 0.96 * 0.62, bases, 0, cards.SECOND), dialog)
-        self.assertIn(steal_line(f"{on_second.name}, on second,", "makes third", 0.96 * 0.80, bases, 0, cards.THIRD), dialog)
+        self.assertIn(steal_line(f"{on_first.name} (1B)", 0.96 * 0.62, bases, 0, cards.SECOND), dialog)
+        self.assertIn(steal_line(f"{on_second.name} (2B)", 0.96 * 0.80, bases, 0, cards.THIRD), dialog)
         self.assertIn(
             '<input type="checkbox" name="steal_targets" value="second" data-needs="third" disabled>',
             dialog,
@@ -1259,10 +1259,10 @@ class StealModalTest(GameHudTestCase):
         self._walks(3)
         _html, dialog = self.dialog()
         bases = {"first": 1, "second": 1, "third": 1}
-        self.assertIn(steal_line(f"{on_first.name}, on first,", "makes second", 0.96 * 0.62, bases, 0, cards.SECOND), dialog)
-        self.assertIn(steal_line(f"{on_second.name}, on second,", "makes third", 0.96 * 0.80, bases, 0, cards.THIRD), dialog)
+        self.assertIn(steal_line(f"{on_first.name} (1B)", 0.96 * 0.62, bases, 0, cards.SECOND), dialog)
+        self.assertIn(steal_line(f"{on_second.name} (2B)", 0.96 * 0.80, bases, 0, cards.THIRD), dialog)
         home = 0.96 * cards.HOME_STEAL_SUCCESS_RATE
-        self.assertIn(steal_line(f"{on_third.name}, on third,", "makes it home", home, bases, 0, cards.HOME), dialog)
+        self.assertIn(steal_line(f"{on_third.name} (3B)", home, bases, 0, cards.HOME), dialog)
         self.assertNotIn("99%", dialog)
         self.assertIn(
             '<input type="checkbox" name="steal_targets" value="second" data-needs="third" disabled>',
@@ -1333,7 +1333,7 @@ class StealModalTest(GameHudTestCase):
         self.assertEqual(event.payload["result"]["pitches"], [])
         self.assertFalse(event.payload["result"]["batter_completed"])
         self.assertEqual(event.payload["inputs"]["steal_targets"], ["second"])
-        self.assertNotIn("He makes third", html)
+        self.assertNotIn("Send him?", html)
         self.assertNotIn(">Hold him<", html)
         self.assertNotIn("holds him", html)
         self.assertNotIn(f"{batter.name} struck out.", self.section(html, 'class="game-play-by-play', "</ol>"))
@@ -1361,6 +1361,6 @@ class StealModalTest(GameHudTestCase):
         self.assertEqual(event.payload["inputs"]["steal_targets"], ["second"])
         self.assertTrue(event.payload["result"]["baserunning_only"])
         self.assertFalse(event.payload["result"].get("held_for_second_steal"))
-        self.assertNotIn("He makes third", html)
+        self.assertNotIn("Send him?", html)
         self.assertNotIn('id="hud-play" disabled', html)
         self.assertIn('href="#sub-ph"', html)
