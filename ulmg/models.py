@@ -2927,6 +2927,11 @@ class TeamSeasonRecord(BaseModel):
     losses = models.IntegerField(default=0)
     runs_scored = models.IntegerField(default=0)
     runs_allowed = models.IntegerField(default=0)
+    # Singles, walks and hit batsmen, and steal tries (steals plus caught stealings) at second and
+    # at third: the club's own steal rates, which the engine measures against MLB's at each base.
+    times_on_first = models.IntegerField(default=0)
+    second_steal_tries = models.IntegerField(default=0)
+    third_steal_tries = models.IntegerField(default=0)
 
     class Meta:
         ordering = ["season", "team__abbreviation"]

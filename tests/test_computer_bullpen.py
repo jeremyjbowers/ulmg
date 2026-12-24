@@ -790,7 +790,8 @@ class ComputerStealSetTest(ComputerGameTestCase):
         return [e for e in play.events if e.kind == Event.DECISION and e.payload.get("need") == "steal"]
 
     def _seed_for(self, send, start=0):
-        rate = computer_manager.LEAGUE_STEAL_ATTEMPT_RATE
+        # A send is under the lower rate toward third, so it sends from either base. A hold is over the rate from first.
+        rate = computer_manager.third_steal_attempt_rate(None) if send else computer_manager.LEAGUE_STEAL_ATTEMPT_RATE
         seed = start
         while (random.Random(seed).random() < rate) != send:
             seed += 1
@@ -810,7 +811,7 @@ class ComputerStealSetTest(ComputerGameTestCase):
         decisions = self._steal_decisions(play)
         self.assertEqual(len(decisions), 1)
         decision = decisions[0]
-        rate = computer_manager.LEAGUE_STEAL_ATTEMPT_RATE
+        rate = computer_manager.third_steal_attempt_rate(models.HalfPlan.AVERAGE)
         self.assertEqual(decision.payload["runner"], runner.id)
         self.assertEqual(decision.payload["base"], "second")
         self.assertEqual(decision.payload["to"], "third")
@@ -831,7 +832,7 @@ class ComputerStealSetTest(ComputerGameTestCase):
         self.assertTrue(play.game.exhibition)
         self.assertEqual(decision.payload["base"], "second")
         self.assertEqual(decision.payload["to"], "third")
-        self.assertAlmostEqual(decision.payload["rate"], computer_manager.LEAGUE_STEAL_ATTEMPT_RATE)
+        self.assertAlmostEqual(decision.payload["rate"], computer_manager.third_steal_attempt_rate(None))
 
     def test_a_real_double_is_a_steal_of_third_at_the_club_rate(self):
         leadoff = self.home.hitters[0]
@@ -843,7 +844,7 @@ class ComputerStealSetTest(ComputerGameTestCase):
         log = self.step(log)
         decisions = [e for e in gf.events(log, Event.DECISION) if e.payload.get("need") == "steal"]
         decision = next(e for e in decisions if e.payload["runner"] == leadoff.id and e.payload.get("base") == "second")
-        rate = computer_manager.LEAGUE_STEAL_ATTEMPT_RATE
+        rate = computer_manager.third_steal_attempt_rate(None)
         self.assertEqual(decision.payload["to"], "third")
         self.assertAlmostEqual(decision.payload["rate"], rate)
         self.assertEqual(decision.payload["called"], decision.payload["draw"] < rate)
@@ -940,7 +941,8 @@ class ComputerStealSetTest(ComputerGameTestCase):
         play.state["bases"] = {"first": str(runner.id), "second": None, "third": None}
         play.state["outs"] = 0
         play.save_state()
-        rate = computer_manager.LEAGUE_STEAL_ATTEMPT_RATE
+        # Under the rate toward third, so the same seed sends him from first and again from second.
+        rate = computer_manager.third_steal_attempt_rate(None)
         for seed in range(400):
             if random.Random(seed).random() >= rate:
                 continue
@@ -1057,9 +1059,8 @@ class NoIntentionalWalkTestCase(ComputerGameTestCase):
         self.assertTrue(all(e.payload["call"] == "steal" for e in computer_calls))
         self.assertTrue(steals, "a game with runners on first rolls the league steal rate")
         self.assertTrue(all(e.payload["setting"] == "average" for e in steals))
-        self.assertTrue(
-            all(abs(e.payload["rate"] - computer_manager.LEAGUE_STEAL_ATTEMPT_RATE) < 1e-9 for e in steals)
-        )
+        toward = {"second": computer_manager.LEAGUE_STEAL_ATTEMPT_RATE, "third": computer_manager.third_steal_attempt_rate(None)}
+        self.assertTrue(all(abs(e.payload["rate"] - toward[e.payload.get("to", "second")]) < 1e-9 for e in steals))
         self.assertEqual(sim_game.replay(gf.events(log)), log.state)
 
         # One decision for each stay on first with second open. A runner on second, and a trail

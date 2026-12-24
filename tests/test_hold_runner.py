@@ -112,11 +112,9 @@ class LiveHoldTest(GameHudTestCase):
         self.post("hold", expected=self.expected(), hold="tight")
         html = self.client.get(self.url + "?confirm=steal").content.decode()
         dialog = self.section(html, 'class="hud-confirm"', "</form>")
-        quoted = cards.held_steal_success(
-            cards.adjusted_steal_success(0.79, None, cards.DEFAULT_SEASON_STEAL_ATTEMPT_RATE), "tight"
-        )
-        self.assertIn(f"{runner.name}, on first, steals second {round(quoted * 100)}% of the time.", dialog)
-        self.assertIn("First base is holding him tight, and 6% of runners who go from first are picked off.", dialog)
+        held = cards.held_steal_success(0.79, "tight")
+        self.assertIn(f"{runner.name} (1B): {round(0.94 * held * 100)}% success", dialog)
+        self.assertIn(f"Card 79% · tight hold \u2212{round((0.79 - held) * 100)} · picked off 6%", dialog)
 
     def test_the_hold_needs_a_runner_on_first_with_second_open(self):
         self.post("open", seats="away,home")

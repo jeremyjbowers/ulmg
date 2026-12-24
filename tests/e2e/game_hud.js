@@ -140,6 +140,21 @@ async function openTab(page, tab) {
   }
   check(hitTaken, 'a hit put runners on base');
 
+  // The steal question: each runner's chance, the break-even for these outs, the run value, and the breakdown.
+  if (hitTaken) {
+    await page.goto(`${url}?confirm=steal`);
+    const steal = (await page.locator('.hud-confirm').textContent()) || '';
+    check(/\((1B|2B|3B)\): \d+% success • break even: \d+% with (nobody out|1 out|2 outs)\./.test(steal), 'the steal question gives the chance and the break-even');
+    const detail = (await page.locator('.hud-steal-row span[title]').first().getAttribute('title')) || '';
+    check(/(Card \d+%|Steals of home \d+%).*picked off \d+%/.test(detail), 'each steal row carries its breakdown on hover');
+    check(!(await page.locator('.hud-confirm input[type=checkbox]').count()), 'the steal question has no checkboxes');
+    const runners = await page.locator('.hud-steal-row').count();
+    const sendAll = (await page.locator('.hud-confirm-actions button').textContent()) || '';
+    check(sendAll === ({ 1: 'Send him', 2: 'Send both', 3: 'Send all three' })[runners], 'the dialog button names how many runners it sends');
+    await shot(page, 'desktop_steal_question');
+    await page.goto(url);
+  }
+
   // The substitution panel, tab by tab.
   for (const tab of ['ph', 'pr', 'pit', 'def']) {
     await openTab(page, tab);

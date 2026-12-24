@@ -164,6 +164,8 @@ _LINE_STAT = {
     "sf": "sf", "sh": "sh", "gdp": "gidp", "hbp": "hbp", "ibb": "ibb",
 }
 INTENTIONAL_WALK = "intentional_walk"
+# The engine's names for the bases a club's own steal rate is kept for.
+STEAL_BASES = {"Second": "second", "Third": "third"}
 BASE_WORDS = {
     "First": "1st", "Second": "2nd", "Third": "3rd", "Home": "home",
     "first": "1st", "second": "2nd", "third": "3rd", "home": "home",
@@ -189,6 +191,8 @@ class BoxScore:
     final: bool = False
     teams: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
+    # Each batting club's steals and caught stealings by base, for its own steal rates. Pickoffs and home are not counted.
+    steal_tries: dict = field(default_factory=dict)
 
     @property
     def sides(self):
@@ -463,6 +467,13 @@ def box_score(log, events=None, *, season=None):
     team_lob = {AWAY: 0, HOME: 0}
     occurrences = {label: [] for label in PLAY_NOTES}
     noted = {}
+    steal_tries = {side: {base: 0 for base in STEAL_BASES.values()} for side in SIDES}
+
+    def _tried(side, body):
+        """Count a steal or caught stealing at second or third for the batting club."""
+        base = STEAL_BASES.get(body.get("to", body.get("at")))
+        if base is not None:
+            steal_tries[side][base] += 1
 
     def _mark(label, player, detail):
         """Remember one note, numbered with the season total through this play."""
@@ -526,9 +537,11 @@ def box_score(log, events=None, *, season=None):
                 kind, runner, body = _runner(running)
                 if kind == "StolenBase":
                     batting[bats][runner].sb += 1
+                    _tried(bats, body)
                     _mark("SB", batting[bats][runner].player, f"{_base_word(body)} base off {pitcher.player.name}")
                 elif kind == "CaughtStealing":
                     batting[bats][runner].cs += 1
+                    _tried(bats, body)
                     _mark("CS", batting[bats][runner].player, f"{_base_word(body)} base by {pitcher.player.name}")
                 elif kind == "Scored":
                     charged = responsible.get(runner, pitcher_id)
@@ -627,9 +640,11 @@ def box_score(log, events=None, *, season=None):
                 runs.append(Run(bats, runner, charged, earned, index, pitcher_id, dict(score)))
             elif kind == "StolenBase":
                 batting[bats][runner].sb += 1
+                _tried(bats, body)
                 _mark("SB", batting[bats][runner].player, f"{_base_word(body)} base off {pitcher.player.name}")
             elif kind == "CaughtStealing":
                 batting[bats][runner].cs += 1
+                _tried(bats, body)
                 _mark("CS", batting[bats][runner].player, f"{_base_word(body)} base by {pitcher.player.name}")
 
         phantom += change["outs_added"]
@@ -654,6 +669,7 @@ def box_score(log, events=None, *, season=None):
         for side in SIDES
     }
     box.team_lob = team_lob
+    box.steal_tries = steal_tries
     box.pitching = {side: list(pitching[side].values()) for side in SIDES}
     box.notes = [
         BoxNote(label, _format_players(occurrences[label])) for label in PLAY_NOTES if occurrences[label]

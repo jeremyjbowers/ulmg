@@ -961,18 +961,32 @@ def steal_attempt_rate(setting):
     return min(1.0, LEAGUE_STEAL_ATTEMPT_RATE * tendency_multiplier(setting))
 
 
+# MLB clubs try third about a fifth as often per chance as they try second. Per time reaching
+# first, 2024 MLB tried second 4,081 times and third about 497 (cards.SELECTIVE_ATTEMPT_RATE_BY_BASE).
+# In league-average engine games a time on first brings 0.502 stays on first with second open and
+# 0.318 stays on second with third open, fewer than two outs (engine/tests/run_expectancy.rs).
+# The computer sends a runner on second this share of the rate it sends a runner on first.
+THIRD_STEAL_SHARE = (497 / 0.318) / (4081 / 0.502)
+
+
+def third_steal_attempt_rate(setting):
+    """The probability the computer sends a runner on second to third on its once-per-stay roll."""
+    return steal_attempt_rate(setting) * THIRD_STEAL_SHARE
+
+
 def describe_tendency(kind, setting):
     """The sentence under this notch. An unknown notch reads as average."""
     setting = tendency(setting)
     if kind == "steal_rate":
         percent = f"{steal_attempt_rate(setting) * 100:.0f}"
+        third = f"{third_steal_attempt_rate(setting) * 100:.0f}"
         if setting == AVERAGE:
             tail = "That is the 2024 major-league rate."
         else:
             tail = f"That is {tendency_multiplier(setting):g} times the 2024 major-league rate."
         return (
-            "Sends a runner on first, with second open and fewer than two outs, "
-            f"{percent} percent of the time. {tail}"
+            "With fewer than two outs, sends a runner on first, with second open, "
+            f"{percent} percent of the time, and a runner on second, with third open, {third} percent. {tail}"
         )
     limit = _STORED_LIMIT.get(kind, "")
     return f"{_OFTEN[setting]} {limit}".strip()

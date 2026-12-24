@@ -3,7 +3,7 @@
 
 import copy
 
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from tests.game_fixtures import EngineMixin
 from tests.test_engine_client import load_fixture
@@ -238,3 +238,112 @@ class CheckedStealTest(EngineMixin, TestCase):
             self._step({"first": 0.8, "second": 0.8}, ["second"], seed=1)
         self.assertEqual(caught.exception.status, 422)
         self.assertIn("occupied", str(caught.exception))
+
+
+class ClubStealRateTest(SimpleTestCase):
+    """A club's own tries at each base, regressed toward MLB's, measured against that base's MLB line."""
+
+    def test_each_base_has_its_own_mlb_line(self):
+        self.assertEqual(cards.SELECTIVE_ATTEMPT_RATE_BY_BASE[cards.SECOND], 4081 / 42851)
+        self.assertEqual(cards.SELECTIVE_ATTEMPT_RATE_BY_BASE[cards.THIRD], 497 / 42851)
+
+    def test_a_club_with_no_games_runs_at_the_mlb_line(self):
+        rates = cards.club_steal_rates(None)
+        self.assertEqual(rates[cards.SECOND], cards.SELECTIVE_ATTEMPT_RATE_BY_BASE[cards.SECOND])
+        self.assertEqual(rates[cards.THIRD], cards.SELECTIVE_ATTEMPT_RATE_BY_BASE[cards.THIRD])
+
+    def test_a_clubs_rate_is_regressed_toward_mlb_with_200_times_on_first(self):
+        prior = cards.CLUB_STEAL_PRIOR_TIMES_ON_FIRST
+        self.assertEqual(prior, 200)
+        third = cards.SELECTIVE_ATTEMPT_RATE_BY_BASE[cards.THIRD]
+        self.assertAlmostEqual(cards.club_steal_rate(40, 800, cards.THIRD), (40 + prior * third) / 1000)
+
+    def test_a_club_at_the_line_keeps_the_card_rate(self):
+        for base in (cards.SECOND, cards.THIRD):
+            line = cards.SELECTIVE_ATTEMPT_RATE_BY_BASE[base]
+            self.assertEqual(cards.base_steal_success(0.8, None, base, line), 0.8)
+
+    def test_a_club_four_times_over_the_line_at_third_pays_only_at_third(self):
+        line = cards.SELECTIVE_ATTEMPT_RATE_BY_BASE[cards.THIRD]
+        self.assertAlmostEqual(cards.base_steal_success(0.8, None, cards.THIRD, line * 4), 0.8 * 0.625)
+        second = cards.SELECTIVE_ATTEMPT_RATE_BY_BASE[cards.SECOND]
+        self.assertEqual(cards.base_steal_success(0.8, None, cards.SECOND, second), 0.8)
+
+    def test_the_catcher_moves_a_club_rate_like_the_league_rate(self):
+        line = cards.SELECTIVE_ATTEMPT_RATE_BY_BASE[cards.SECOND]
+        self.assertAlmostEqual(
+            cards.base_steal_success(0.8, 0.30, cards.SECOND, line), cards.adjusted_steal_success(0.8, 0.30, None)
+        )
+
+
+class StealStakesTest(SimpleTestCase):
+    """Break-even and run value from the engine's own run expectancy."""
+
+    def test_run_expectancy_is_the_engine_table_and_three_outs_is_zero(self):
+        self.assertEqual(cards.run_expectancy({}, 0), 0.496)
+        self.assertEqual(cards.run_expectancy({"second": 1}, 1), 0.706)
+        self.assertEqual(cards.run_expectancy({"first": 1, "third": 1}, 3), 0.0)
+
+    def test_second_with_one_out(self):
+        stakes = cards.steal_stakes({"first": 1}, 1, cards.SECOND)
+        gain, loss = 0.706 - 0.522, 0.522 - 0.105
+        self.assertAlmostEqual(stakes.break_even, loss / (gain + loss))
+
+    def test_third_with_two_outs_almost_never_pays(self):
+        self.assertGreater(cards.steal_stakes({"second": 1}, 2, cards.THIRD).break_even, 0.95)
+
+    def test_a_steal_of_home_counts_the_run(self):
+        stakes = cards.steal_stakes({"third": 1}, 0, cards.HOME)
+        gain, loss = 1 + 0.496 - 1.280, 1.280 - 0.273
+        self.assertAlmostEqual(stakes.break_even, loss / (gain + loss))
+
+    def test_the_runners_behind_him_stay_put(self):
+        stakes = cards.steal_stakes({"first": 1, "second": 1}, 0, cards.THIRD)
+        gain, loss = 1.658 - 1.459, 1.459 - 0.522
+        self.assertAlmostEqual(stakes.break_even, loss / (gain + loss))
+
+
+class ClubSeasonTotalsTest(TestCase):
+    """A club's season record keeps its times on first and its tries at second and third."""
+
+    def test_a_game_adds_times_on_first_and_tries_by_base(self):
+        from tests import test_box_score as tb
+        from ulmg import box_score, season_record
+
+        road, home = tb._team("ATL"), tb._team("CHI")
+        soto, tatis, olson, burke, sale = (tb._player(name) for name in ("Soto", "Tatis", "Olson", "Burke", "Sale"))
+        events = [
+            tb._start([(soto, "RF"), (tatis, "SS")], [(olson, "1B")], sale, burke),
+            tb._pa(box_score.AWAY, soto, burke, "single", after={"first": soto.id}),
+            tb._pa(
+                box_score.AWAY, tatis, burke, "held_steal", completed=False, held=True, runner_only=True,
+                bases={"first": soto.id}, after={"second": soto.id},
+                baserunning=[{"StolenBase": {"runner": str(soto.id), "to": "Second"}}],
+            ),
+            tb._pa(
+                box_score.AWAY, tatis, burke, "caught_stealing", completed=False, runner_only=True,
+                bases={"second": soto.id}, outs_added=1,
+                baserunning=[{"CaughtStealing": {"runner": str(soto.id), "at": "Third"}}],
+            ),
+            tb._pa(box_score.AWAY, tatis, burke, "walk", outs=1, after={"first": tatis.id}),
+            tb._pa(box_score.AWAY, soto, burke, "hit_by_pitch", outs=1, bases={"first": tatis.id},
+                   after={"first": soto.id, "second": tatis.id}),
+        ]
+        box = box_score.box_score(tb._log(road, home), events, season=False)
+        totals = season_record.Totals()
+        totals.add(box)
+        record = totals.records[road.id]
+        self.assertEqual(
+            (record["times_on_first"], record["second_steal_tries"], record["third_steal_tries"]), (3, 1, 1)
+        )
+        self.assertEqual(totals.records[home.id]["times_on_first"], 0)
+
+    def test_a_trail_runner_is_weighed_as_if_the_runners_ahead_made_it(self):
+        self.assertEqual(
+            cards.steal_stakes({"first": 1, "second": 2}, 0, cards.SECOND),
+            cards.steal_stakes({"first": 1, "third": 2}, 0, cards.SECOND),
+        )
+        self.assertEqual(
+            cards.steal_stakes({"first": 1, "second": 2, "third": 3}, 0, cards.THIRD),
+            cards.steal_stakes({"second": 2, "first": 1}, 0, cards.THIRD),
+        )

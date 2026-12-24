@@ -1,5 +1,6 @@
 # ABOUTME: Builds engine card numbers (hitter/pitcher rates, platoon splits, running, fatigue, slotted defense) from FanGraphs stats.
 # ABOUTME: Rate keys match the engine, which computes nothing from them. Bunt and hit-and-run grades are a manager's read.
+from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 
 from ulmg import league
@@ -14,8 +15,23 @@ STEAL_PRIOR_SUCCESS_RATE = 0.72
 SELECTIVE_STEAL_ATTEMPT_RATE = 0.11
 
 # Used only when this season's 6-ulmg lines have no times reaching first.
-# It sits above SELECTIVE_STEAL_ATTEMPT_RATE, so the engine haircuts steal success until a sample exists.
+# It sits above SELECTIVE_STEAL_ATTEMPT_RATE, so a game sent the league rate haircuts steal success until a sample exists.
 DEFAULT_SEASON_STEAL_ATTEMPT_RATE = 0.25
+
+# The bases a club's own steal rate is kept for. Home always draws HOME_STEAL_SUCCESS_RATE.
+SECOND = "second"
+THIRD = "third"
+HOME = "home"
+
+# 2024 MLB tries at each base per time reaching first (25,902 singles + 14,929 walks + 2,020 HBP).
+# Third is about 497 of the 4,578 tries (FanGraphs' 2024 pace); second is the rest, home included.
+# A club at or under a base's line keeps the card rate there. The same rates as
+# SELECTIVE_SECOND_STEAL_ATTEMPT_RATE and SELECTIVE_THIRD_STEAL_ATTEMPT_RATE in the engine.
+SELECTIVE_ATTEMPT_RATE_BY_BASE = {SECOND: 4081 / 42851, THIRD: 497 / 42851}
+
+# A club's own tries per time reaching first are regressed toward the MLB line with this many
+# times on first, about 20 games, so a hot week does not swing its odds.
+CLUB_STEAL_PRIOR_TIMES_ON_FIRST = 200
 
 # How much of the card rate an attempt above the selective rate is worth.
 # The same weight as MARGINAL_STEAL_SUCCESS in the engine.
@@ -272,6 +288,109 @@ def adjusted_steal_success(rating, catcher_cs, attempt_rate):
     outs = min(1.0, max(0.0, outs))
     success = (1.0 - outs) * attempt_success_factor(attempt_rate)
     return min(1.0, max(0.0, success))
+
+
+def club_steal_rate(tries, times_on_first, base):
+    """A club's tries at `base` per time reaching first, regressed toward that base's MLB line."""
+    prior = CLUB_STEAL_PRIOR_TIMES_ON_FIRST
+    return (tries + prior * SELECTIVE_ATTEMPT_RATE_BY_BASE[base]) / (times_on_first + prior)
+
+
+def club_steal_rates(record):
+    """{second, third} rates for a club's season record. No record yet is the MLB line at both bases."""
+    times = record.times_on_first if record is not None else 0
+    return {
+        SECOND: club_steal_rate(record.second_steal_tries if record is not None else 0, times, SECOND),
+        THIRD: club_steal_rate(record.third_steal_tries if record is not None else 0, times, THIRD),
+    }
+
+
+def selective_success_factor(attempt_rate, selective):
+    """1 at or under `selective`. Above it, the share of tries past it is worth MARGINAL_STEAL_SUCCESS."""
+    if attempt_rate is None or attempt_rate <= selective:
+        return 1.0
+    share = selective / attempt_rate
+    return share + (1.0 - share) * MARGINAL_STEAL_SUCCESS
+
+
+def catcher_steal_success(rating, catcher_cs):
+    """The card rate moved by the catcher's caught-stealing rate alone."""
+    base = STEAL_SUCCESS_RATE if rating is None else float(rating)
+    cs = LEAGUE_CATCHER_CS_RATE if catcher_cs is None else float(catcher_cs)
+    outs = min(1.0, max(0.0, (1.0 - base) * (cs / LEAGUE_CATCHER_CS_RATE)))
+    return 1.0 - outs
+
+
+def base_steal_success(rating, catcher_cs, base, club_rate):
+    """
+    The rate the engine draws toward second or third for a club sending its own rate: the card,
+    moved by the catcher, then measured against that base's MLB line. The hold comes after.
+    """
+    factor = selective_success_factor(club_rate, SELECTIVE_ATTEMPT_RATE_BY_BASE[base])
+    return min(1.0, max(0.0, catcher_steal_success(rating, catcher_cs) * factor))
+
+
+# The engine's runs from each base-out state to the end of the half inning, in league-average games
+# where runners go from first at the 2024 rate: engine/tests/run_expectancy.rs, 100,000 games.
+# Key: (first, second, third) occupied. Value: 0, 1 and 2 outs.
+RUN_EXPECTANCY = {
+    (False, False, False): (0.496, 0.273, 0.105),
+    (True, False, False): (0.866, 0.522, 0.221),
+    (False, True, False): (1.089, 0.706, 0.352),
+    (True, True, False): (1.459, 0.949, 0.475),
+    (False, False, True): (1.280, 0.870, 0.358),
+    (True, False, True): (1.658, 1.071, 0.479),
+    (False, True, True): (1.859, 1.314, 0.610),
+    (True, True, True): (2.322, 1.595, 0.792),
+}
+
+_BASE_ORDER = ("first", "second", "third")
+# Where a runner going to each base starts.
+_FROM = {SECOND: "first", THIRD: "second", HOME: "third"}
+
+
+def run_expectancy(bases, outs):
+    """Runs to the end of the half inning from these bases ({"first": id, ...}) and outs. Three outs is none."""
+    if outs >= 3:
+        return 0.0
+    return RUN_EXPECTANCY[tuple(bool(bases.get(base)) for base in _BASE_ORDER)][outs]
+
+
+@dataclass
+class StealStakes:
+    """What a steal of one base is worth in runs: `gain` when he makes it, `loss` when he is out."""
+
+    gain: float
+    loss: float
+
+    @property
+    def break_even(self):
+        """The chance of making it at which going and staying are worth the same."""
+        return self.loss / (self.gain + self.loss)
+
+
+def steal_stakes(bases, outs, to):
+    """
+    The stakes of one runner going to `to` (second, third or home). The runners behind him stay put.
+    A trail runner, whose base is taken, is weighed as if the runners ahead of him made theirs.
+    """
+    start = _FROM[to]
+    runner = bases.get(start)
+    order = list(_BASE_ORDER)
+    if to != HOME and bases.get(to):
+        ahead = {base: bases.get(base) for base in order[order.index(to):]}
+        bases = dict(bases, **{base: None for base in ahead})
+        for base, mover in ahead.items():
+            if mover and base != "third":
+                bases[order[order.index(base) + 1]] = mover
+    now = run_expectancy(bases, outs)
+    left = dict(bases, **{start: None})
+    safe = dict(left) if to == HOME else dict(left, **{to: runner})
+    scored = 1.0 if to == HOME else 0.0
+    return StealStakes(
+        gain=scored + run_expectancy(safe, outs) - now,
+        loss=now - run_expectancy(left, outs + 1),
+    )
 
 
 def held_steal_success(success, hold):

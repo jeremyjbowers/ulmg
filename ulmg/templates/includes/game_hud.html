@@ -45,25 +45,29 @@
     <div class="hud-confirm" role="dialog" aria-labelledby="hud-confirm-title">
         <p id="hud-confirm-title" class="hud-eyebrow">{{ confirmation.label }}</p>
         {% if confirmation.rows %}
-        <form method="post" action="/games/{{ game.id }}/step/" class="hud-steal">
+        {% for row in confirmation.rows %}
+        <form method="post" action="/games/{{ game.id }}/step/" class="hud-steal-row">
             {% csrf_token %}
             <input type="hidden" name="expected" value="{{ expected }}">
             <input type="hidden" name="steal_set" value="1">
             <input type="hidden" name="call" value="{{ confirmation.call }}">
-            {% for row in confirmation.rows %}
-            <label class="hud-steal-row">
-                <input type="checkbox" name="steal_targets" value="{{ row.to }}"{% if row.needs %} data-needs="{{ row.needs }}"{% endif %}{% if not row.enabled %} disabled{% endif %}>
-                {{ row.text }}
-            </label>
-            {% endfor %}
-            <p>{{ confirmation.text }}</p>
-            <div class="hud-confirm-actions">
-                <button type="submit" class="hud-btn live">{{ confirmation.yes }}</button>
-                <a class="hud-btn" href="?" data-cancel>Never mind</a>
-            </div>
+            <input type="hidden" name="steal_targets" value="{{ row.to }}">
+            {% if row.alone %}<button type="submit" class="hud-btn live">Send</button>{% elif confirmation.rows|length > 1 %}<span class="hud-btn hud-steal-gap" aria-hidden="true">Send</span>{% endif %}
+            <span title="{{ row.detail }}">{{ row.text }}</span>
+        </form>
+        {% endfor %}
+        {% if confirmation.text %}<p>{{ confirmation.text }}</p>{% endif %}
+        <form method="post" action="/games/{{ game.id }}/step/" class="hud-confirm-actions">
+            {% csrf_token %}
+            <input type="hidden" name="expected" value="{{ expected }}">
+            <input type="hidden" name="steal_set" value="1">
+            <input type="hidden" name="call" value="{{ confirmation.call }}">
+            {% for base in confirmation.sends %}<input type="hidden" name="steal_targets" value="{{ base }}">{% endfor %}
+            <button type="submit" class="hud-btn live">{{ confirmation.yes }}</button>
+            <a class="hud-btn" href="?" data-cancel>Never mind</a>
         </form>
         {% else %}
-        <p>{{ confirmation.text }}</p>
+        <p{% if confirmation.detail %} title="{{ confirmation.detail }}"{% endif %}>{{ confirmation.text }}</p>
         <form method="post" action="/games/{{ game.id }}/step/">
             {% csrf_token %}
             <input type="hidden" name="expected" value="{{ expected }}">

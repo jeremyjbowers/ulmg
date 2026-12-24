@@ -60,6 +60,14 @@ pub const LEAGUE_CATCHER_CS_RATE: f64 = 961.0 / (3617.0 + 961.0);
 /// An attempt rate at or under it leaves the card's steal success. Above it, the
 /// extra tries are the ones a selective manager would have held.
 pub const SELECTIVE_STEAL_ATTEMPT_RATE: f64 = 0.11;
+/// 2024 MLB tries at second per time reaching first: (3,617 + 961) tries less about 497 at third,
+/// over (25,902 + 14,929 + 2,020). A club's own rate at or under it keeps the card rate at second.
+/// The few steals of home stay in the 4,081.
+pub const SELECTIVE_SECOND_STEAL_ATTEMPT_RATE: f64 = 4081.0 / 42851.0;
+/// 2024 MLB tries at third per time reaching first: about 497 (FanGraphs' 2024 pace, 82% safe)
+/// over the same 42,851. MLB clubs pick these spots, so a club that goes at third more often
+/// than this is past the spots that earn the card rate.
+pub const SELECTIVE_THIRD_STEAL_ATTEMPT_RATE: f64 = 497.0 / 42851.0;
 /// How much of the catcher-adjusted card rate an attempt above the selective rate is worth.
 /// factor = (0.11 / rate) + (1 - 0.11 / rate) * MARGINAL_STEAL_SUCCESS.
 pub const MARGINAL_STEAL_SUCCESS: f64 = 0.5;
@@ -532,13 +540,19 @@ pub fn steal_success_rate(rating: Option<f64>) -> f64 {
 /// 1 at or under `SELECTIVE_STEAL_ATTEMPT_RATE`. Above it, the extra attempts are worth
 /// `MARGINAL_STEAL_SUCCESS` of the card rate and the selective share keeps the card rate.
 pub fn attempt_success_factor(attempt_rate: Option<f64>) -> f64 {
+    selective_success_factor(attempt_rate, SELECTIVE_STEAL_ATTEMPT_RATE)
+}
+
+/// 1 at or under `selective`. Above it, the share of tries past `selective` is worth
+/// `MARGINAL_STEAL_SUCCESS` of the card rate and the rest keep the card rate.
+pub fn selective_success_factor(attempt_rate: Option<f64>, selective: f64) -> f64 {
     let Some(rate) = attempt_rate else {
         return 1.0;
     };
-    if !rate.is_finite() || rate <= SELECTIVE_STEAL_ATTEMPT_RATE {
+    if !rate.is_finite() || rate <= selective {
         return 1.0;
     }
-    let selective_share = SELECTIVE_STEAL_ATTEMPT_RATE / rate;
+    let selective_share = selective / rate;
     selective_share + (1.0 - selective_share) * MARGINAL_STEAL_SUCCESS
 }
 
@@ -550,10 +564,37 @@ pub fn adjusted_steal_success(
     catcher_cs: Option<f64>,
     attempt_rate: Option<f64>,
 ) -> f64 {
+    (catcher_steal_success(rating, catcher_cs) * attempt_success_factor(attempt_rate))
+        .clamp(0.0, 1.0)
+}
+
+/// Card rate moved by the catcher's caught-stealing rate alone.
+fn catcher_steal_success(rating: Option<f64>, catcher_cs: Option<f64>) -> f64 {
     let base = steal_success_rate(rating);
     let cs = catcher_cs.unwrap_or(LEAGUE_CATCHER_CS_RATE);
     let outs = ((1.0 - base) * (cs / LEAGUE_CATCHER_CS_RATE)).clamp(0.0, 1.0);
-    ((1.0 - outs) * attempt_success_factor(attempt_rate)).clamp(0.0, 1.0)
+    1.0 - outs
+}
+
+/// Success toward second or third before the hold. With the batting club's own rate for that
+/// base, the card rate moved by the catcher is measured against that base's MLB rate. Without
+/// one, the league season rate against `SELECTIVE_STEAL_ATTEMPT_RATE`, the same draw for both bases.
+pub fn base_steal_success(rating: Option<f64>, running: &Running, target: StealTarget) -> f64 {
+    let club = match target {
+        StealTarget::Second => running
+            .second_steal_attempt_rate
+            .map(|rate| (rate, SELECTIVE_SECOND_STEAL_ATTEMPT_RATE)),
+        StealTarget::Third => running
+            .third_steal_attempt_rate
+            .map(|rate| (rate, SELECTIVE_THIRD_STEAL_ATTEMPT_RATE)),
+        StealTarget::Home => None,
+    };
+    match club {
+        Some((rate, selective)) => (catcher_steal_success(rating, running.catcher_cs)
+            * selective_success_factor(Some(rate), selective))
+        .clamp(0.0, 1.0),
+        None => adjusted_steal_success(rating, running.catcher_cs, running.steal_attempt_rate),
+    }
 }
 
 /// The hold a steal toward `target` runs into: the fielding club's for the runner from first
@@ -1008,14 +1049,7 @@ impl Sim {
                     );
                 }
                 let success = self.rng.gen::<f64>()
-                    < held_steal_success(
-                        adjusted_steal_success(
-                            rating,
-                            input.running.catcher_cs,
-                            input.running.steal_attempt_rate,
-                        ),
-                        hold,
-                    );
+                    < held_steal_success(base_steal_success(rating, &input.running, target), hold);
                 let (next, event) = apply_steal(&bases, target, success);
                 if !success {
                     return self.runner_play(
@@ -1304,14 +1338,7 @@ impl Sim {
                         .runners
                         .for_runner(&runner)
                         .and_then(|rating| rating.steal_success);
-                    held_steal_success(
-                        adjusted_steal_success(
-                            rating,
-                            input.running.catcher_cs,
-                            input.running.steal_attempt_rate,
-                        ),
-                        hold,
-                    )
+                    held_steal_success(base_steal_success(rating, &input.running, target), hold)
                 }
             };
             let success = self.rng.gen::<f64>() < rate;
@@ -2389,6 +2416,101 @@ mod tests {
             STEAL_SUCCESS_RATE
         );
         assert_eq!(SELECTIVE_STEAL_ATTEMPT_RATE, 0.11);
+    }
+
+    #[test]
+    fn each_base_has_its_own_mlb_attempt_rate() {
+        assert_eq!(SELECTIVE_SECOND_STEAL_ATTEMPT_RATE, 4081.0 / 42851.0);
+        assert_eq!(SELECTIVE_THIRD_STEAL_ATTEMPT_RATE, 497.0 / 42851.0);
+    }
+
+    fn club_rates(second: Option<f64>, third: Option<f64>) -> Running {
+        Running {
+            second_steal_attempt_rate: second,
+            third_steal_attempt_rate: third,
+            ..Running::default()
+        }
+    }
+
+    #[test]
+    fn a_club_at_or_under_a_bases_mlb_rate_keeps_the_card_rate_there() {
+        let running = club_rates(
+            Some(SELECTIVE_SECOND_STEAL_ATTEMPT_RATE),
+            Some(SELECTIVE_THIRD_STEAL_ATTEMPT_RATE / 2.0),
+        );
+        assert_eq!(
+            base_steal_success(Some(0.8), &running, StealTarget::Second),
+            0.8
+        );
+        assert_eq!(
+            base_steal_success(Some(0.8), &running, StealTarget::Third),
+            0.8
+        );
+    }
+
+    #[test]
+    fn a_club_over_the_line_at_third_pays_only_at_third() {
+        let running = club_rates(
+            Some(SELECTIVE_SECOND_STEAL_ATTEMPT_RATE),
+            Some(SELECTIVE_THIRD_STEAL_ATTEMPT_RATE * 2.0),
+        );
+        // Half the tries are the selective ones at the card rate; the other half are worth half.
+        let third = base_steal_success(Some(0.8), &running, StealTarget::Third);
+        assert!((third - 0.8 * 0.75).abs() < 1e-12, "third {third}");
+        assert_eq!(
+            base_steal_success(Some(0.8), &running, StealTarget::Second),
+            0.8
+        );
+    }
+
+    #[test]
+    fn the_catcher_moves_a_club_rate_the_same_way_he_moves_the_league_rate() {
+        let mut running = club_rates(Some(SELECTIVE_SECOND_STEAL_ATTEMPT_RATE), None);
+        running.catcher_cs = Some(0.30);
+        assert_eq!(
+            base_steal_success(Some(0.8), &running, StealTarget::Second),
+            adjusted_steal_success(Some(0.8), Some(0.30), None)
+        );
+    }
+
+    #[test]
+    fn without_a_club_rate_a_base_uses_the_league_season_rate() {
+        let mut running = club_rates(Some(SELECTIVE_SECOND_STEAL_ATTEMPT_RATE), None);
+        running.steal_attempt_rate = Some(0.30);
+        assert_eq!(
+            base_steal_success(Some(0.8), &running, StealTarget::Third),
+            adjusted_steal_success(Some(0.8), None, Some(0.30))
+        );
+        assert_eq!(
+            base_steal_success(Some(0.8), &running, StealTarget::Second),
+            0.8
+        );
+    }
+
+    #[test]
+    fn club_rates_must_be_numbers_of_at_least_zero() {
+        let bases = Bases::default();
+        assert!(club_rates(Some(-0.1), None).check(&bases).is_err());
+        assert!(club_rates(None, Some(f64::NAN)).check(&bases).is_err());
+        assert!(club_rates(Some(0.2), Some(0.0)).check(&bases).is_ok());
+    }
+
+    #[test]
+    fn a_club_that_runs_on_third_four_times_as_often_as_mlb_is_safe_less_often() {
+        let mut selective = sample_input(false);
+        selective.situation.bases.second = Some("r2".into());
+        selective.running.runners.second = Some(rated("r2", Some(0.8), None));
+        selective.running.third_steal_attempt_rate = Some(SELECTIVE_THIRD_STEAL_ATTEMPT_RATE);
+        let mut wild = selective.clone();
+        wild.running.third_steal_attempt_rate = Some(SELECTIVE_THIRD_STEAL_ATTEMPT_RATE * 4.0);
+        let selective_share = steal_share(&selective, 43);
+        let wild_share = steal_share(&wild, 43);
+        // Four times the line: a quarter of tries at the card rate, the rest at half. 0.8 * 0.625 = 0.5.
+        assert!(
+            (selective_share - 0.8).abs() < 0.03,
+            "selective {selective_share}"
+        );
+        assert!((wild_share - 0.5).abs() < 0.03, "wild {wild_share}");
     }
 
     #[test]
