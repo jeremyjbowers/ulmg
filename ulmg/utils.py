@@ -316,20 +316,42 @@ STAT_CLASSIFICATION_CHOICES = (
     "5-college",
 )
 
+# Team roster filters also offer the sim line and the two projection systems.
+TEAM_ROSTER_CLASSIFICATION_CHOICES = STAT_CLASSIFICATION_CHOICES + (
+    "6-ulmg",
+    "7-steamer",
+    "8-oopsy",
+)
+
 
 def get_stat_season_year_choices():
-    """Years offered in team-page and search stat-season pickers."""
+    """Years offered in the team-page stat-season picker.
+
+    Includes the next year, so a projection season can be selected, and every
+    season that has a stored ULMG sim line.
+    """
     current = get_current_season()
-    years = [current]
+    years = [current + 1, current]
     if current >= 2026:
         years.append(2025)
     years.extend([2024, 2023, 2022, 2021, 2020])
+    sim_years = (
+        models.PlayerStatSeason.objects.filter(
+            classification=models.PlayerStatSeason.ULMG,
+            is_career=False,
+            season__isnull=False,
+        )
+        .values_list("season", flat=True)
+        .distinct()
+    )
+    years.extend(sim_years)
     seen = set()
     ordered = []
     for year in years:
         if year not in seen:
             seen.add(year)
             ordered.append(year)
+    ordered.sort(reverse=True)
     return ordered
 
 
@@ -356,7 +378,7 @@ def parse_team_roster_stat_filters(request):
         stat_season = current
 
     classification = request.GET.get("classification", "").strip()
-    if classification not in STAT_CLASSIFICATION_CHOICES:
+    if classification not in TEAM_ROSTER_CLASSIFICATION_CHOICES:
         classification = None
 
     return stat_season, classification

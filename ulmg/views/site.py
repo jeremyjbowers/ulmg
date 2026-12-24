@@ -158,17 +158,26 @@ ROSTER_CLASSIFICATION_LABELS = {
     "3-npb": "NPB",
     "4-kbo": "KBO",
     "5-college": "College",
+    "6-ulmg": "ULMG",
+    "7-steamer": "Steamer",
+    "8-oopsy": "OOPSY",
 }
 
 
 def _roster_stat_queryset(stat_season, classification):
-    # The roster shows real stats. Sim lines and projections are shown on their own.
+    # All and the real levels show played stats. A chosen sim or projection level shows that line.
     stat_season_queryset = models.PlayerStatSeason.objects.filter(
         season=stat_season,
         is_career=False,
-    ).exclude(classification__in=models.PlayerStatSeason.NOT_REAL)
-    if classification:
+    )
+    if classification in models.PlayerStatSeason.NOT_REAL:
         stat_season_queryset = stat_season_queryset.filter(classification=classification)
+    else:
+        stat_season_queryset = stat_season_queryset.exclude(
+            classification__in=models.PlayerStatSeason.NOT_REAL
+        )
+        if classification:
+            stat_season_queryset = stat_season_queryset.filter(classification=classification)
     return stat_season_queryset.order_by("classification")
 
 
