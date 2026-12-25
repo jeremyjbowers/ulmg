@@ -835,6 +835,35 @@ class SimDefenseTestCase(SimpleTestCase):
         self.assertAlmostEqual(innings, 300 + 1 / 3)
         self.assertEqual(runs, 2)
 
+    def test_middle_infield_and_third_blend_fielding_runs_with_drs(self):
+        fielding = cards.fielding_from_stats({
+            "2B": {"inn": 500.0, "frp": -3, "drs": 16},
+            "3B": {"inn": 400.0, "frp": 6, "drs": 0},
+            "SS": {"inn": 1200.0, "frp": -2, "drs": 21},
+        })
+        self.assertAlmostEqual(fielding["2B"][1], 6.5)
+        self.assertAlmostEqual(fielding["3B"][1], 3.0)
+        self.assertAlmostEqual(fielding["SS"][1], 9.5)
+
+    def test_infield_row_without_drs_keeps_fielding_runs(self):
+        fielding = cards.fielding_from_stats({
+            "SS": {"inn": 800.0, "frp": 4},
+            "2B": {"inn": 300.0, "frp": -1, "drs": None},
+        })
+        self.assertEqual(fielding["SS"][1], 4)
+        self.assertEqual(fielding["2B"][1], -1)
+
+    def test_first_base_outfield_and_catcher_ignore_drs(self):
+        fielding = cards.fielding_from_stats({
+            "C": {"inn": 900.0, "frp": 16, "drs": 15},
+            "1B": {"inn": 700.0, "frp": 0, "drs": -6},
+            "LF": {"inn": 300.0, "frp": 2, "drs": 8},
+            "CF": {"inn": 1100.0, "frp": 17, "drs": 4},
+            "RF": {"inn": 600.0, "frp": -2, "drs": -1},
+        })
+        self.assertEqual({position: runs for position, (_innings, runs) in fielding.items()},
+                         {"C": 16, "1B": 0, "LF": 2, "CF": 17, "RF": -2})
+
 
 class LoadFieldingTestCase(TestCase):
     def setUp(self):
@@ -949,6 +978,27 @@ class LoadFieldingTestCase(TestCase):
         card = models.Card.objects.get(player=catcher, season=2026)
         self.assertEqual(card.primary_position, "C")
         self.assertAlmostEqual(card.defense["C"], -5.3)
+
+    def test_a_shortstop_card_blends_frp_with_drs_and_a_center_fielder_card_does_not(self):
+        shortstop = models.Player.objects.create(name="Taylor Walls", position="IF", fg_id="22458")
+        center = models.Player.objects.create(name="Pete Crow-Armstrong", position="OF", fg_id="27552")
+        for player in (shortstop, center):
+            models.PlayerStatSeason.objects.create(
+                player=player, season=2026, classification="1-mlb", hit_stats=processed(FG_HITTER_ROW)
+            )
+        self._load_rows([
+            {"playerid": 22458, "PlayerName": "Taylor Walls", "Pos": "SS", "Inn": 1036.2, "FRP": -2.0, "DRS": 21.0},
+            {"playerid": 27552, "PlayerName": "Pete Crow-Armstrong", "Pos": "CF", "Inn": 1300.0, "FRP": 20.0, "DRS": 4.0},
+        ], 2026)
+
+        call_command("generate_cards", "--season", "2026", stdout=StringIO())
+        shortstop_card = models.Card.objects.get(player=shortstop, season=2026)
+        center_card = models.Card.objects.get(player=center, season=2026)
+        expected_shortstop = cards.defense_ratings({"SS": (cards.fg_innings(1036.2), 9.5)})["SS"]
+        expected_center = cards.defense_ratings({"CF": (1300.0, 20.0)})["CF"]
+        self.assertAlmostEqual(shortstop_card.defense["SS"], expected_shortstop)
+        self.assertGreater(shortstop_card.defense["SS"], 0)
+        self.assertAlmostEqual(center_card.defense["CF"], expected_center)
 
     def test_a_float_mlbam_id_matches_the_stored_id(self):
         catcher = models.Player.objects.create(name="Other Catcher", position="C", mlbam_id="669127")

@@ -169,6 +169,10 @@ QUALIFYING_YEARS = 3
 # Display and tie-break order for card defense.
 DEFENSE_POSITIONS = ["C", "1B", "2B", "3B", "SS", "LF", "CF", "RF"]
 
+# At these positions a card's fielding runs are the average of FanGraphs FRP and DRS.
+# Every other position uses FRP alone. A row with no DRS uses FRP alone.
+DRS_BLEND_POSITIONS = ("2B", "3B", "SS")
+
 
 def card_season():
     """Cards are generated from the previous MLB season."""
@@ -922,8 +926,16 @@ def fielding_from_stats(fielding_stats):
         innings = fg_innings(row.get("inn"))
         if innings <= 0:
             continue
-        fielding[position] = (innings, _number(row, "frp"))
+        fielding[position] = (innings, fielding_runs(position, row))
     return fielding
+
+
+def fielding_runs(position, row):
+    """FRP, averaged with DRS at second, third and short when the row has DRS."""
+    frp = _number(row, "frp")
+    if position not in DRS_BLEND_POSITIONS or row.get("drs") in (None, ""):
+        return frp
+    return (frp + _number(row, "drs")) / 2
 
 
 def positions_from_fielding(*fielding_rows):
