@@ -14,8 +14,8 @@ class Command(BaseCommand):
     """
         mlb fld dict_keys(['Season', 'Name', 'Team', 'xMLBAMID', 'PlayerNameRoute', 'PlayerName', 'playerid', 'SeasonMin', 'SeasonMax', 'Pos', 'Position', 'G', 'GS', 'Inn', 'PO', 'A', 'E', 'FE', 'TE', 'DP', 'DPS', 'DPT', 'DPF', 'SB', 'CS', 'PB', 'WP', 'FP', 'rSB', 'rGFP', 'rSZ', 'rCERA', 'DRS', 'Defense', 'CStrikes', 'CFraming', 'dFRP', 'bFRP', 'tFRP', 'fFRP', 'FRP', 'Q', 'TInn', 'positionDB', 'teamid', 'TeamName', 'TeamNameAbb', 'playerTeamId', 'rGDP', 'rPM', 'BIZ', 'Plays', 'RZR', 'OOZ', 'DPR', 'RngR', 'ErrR', 'UZR', 'UZR/150', 'OAA', 'rFRP', 'aFRP', 'rARM', 'ARM', 'Scp'])
 
-        Cards read 'Inn' (innings, FanGraphs whole.outs notation) and 'FRP' (fielding runs, without the
-        positional adjustment) from each position row. 'Defense' is FanGraphs Def for that row.
+        Cards read 'Inn' (innings, FanGraphs whole.outs notation), 'FRP' (fielding runs, without the
+        positional adjustment) and, at 2B, 3B and SS, 'DRS' from each position row. 'Defense' is FanGraphs Def for that row.
     """
 
     help = (
