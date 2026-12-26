@@ -118,6 +118,12 @@
         <g id="hud-moving"></g>
         <circle id="hud-ball" class="ball" r="6" cx="0" cy="0"/>
     </svg>
+    {% if pitcher %}
+    <div class="hud-field-stamina" id="hud-field-stamina">
+        <span>{{ pitcher.player.name }}</span>
+        <div class="hud-meter {{ pitcher.tone }}" role="meter" aria-label="Fatigue" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ pitcher.meter }}"><i style="width:{{ pitcher.meter }}%"></i></div>
+    </div>
+    {% endif %}
     <p id="hud-field-text" class="visually-hidden">{{ field.text }}{% if field.park.ground_rules %} Ground rules: {{ field.park.ground_rules }}{% endif %}</p>
     <div class="hud-banner{% if last_play %} js-banner{% endif %}" id="hud-banner" aria-live="polite"><div class="big" id="hud-banner-big"></div><div class="small" id="hud-banner-small"></div></div>
 </div>

@@ -174,7 +174,25 @@ def scores(venue):
 def rules(venue):
     """Dimensions and ground rules, with the generic park filling anything the field has not set."""
     stored = venue.rules if venue is not None and isinstance(getattr(venue, "rules", None), dict) else {}
-    return clean_rules(stored)
+    merged = clean_rules(stored)
+    # A venue loaded before seating was stored still draws the diagram's sections.
+    if not merged["outfield_seating"]:
+        seating = _file_seating(venue)
+        if seating:
+            merged["outfield_seating"] = seating
+    return merged
+
+
+def _file_seating(venue):
+    """The dimension file's outfield seating for this venue's MLB id, or None."""
+    venue_id = getattr(venue, "mlb_venue_id", None) if venue is not None else None
+    if not venue_id:
+        return None
+    try:
+        entry = dimension_file().get(str(venue_id)) or {}
+    except (OSError, ValueError):
+        return None
+    return _outfield_seating(entry.get("outfield_seating"))
 
 
 def clean_rules(stored):

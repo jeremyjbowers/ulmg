@@ -366,4 +366,5 @@ class PostInstallDraftHistoryTest(TestCase):
 
         commands = [call.args[0] for call in mocked.call_args_list]
         self.assertIn("migrate", commands)
+        self.assertIn("load_park_dimensions", commands)
         self.assertNotIn("load_draft_history", commands)
