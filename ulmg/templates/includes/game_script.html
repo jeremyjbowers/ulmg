@@ -88,7 +88,7 @@
   function holdDuring(play) {
     /* The page already swapped in who was on the field when this play is fresh. Don't swap back until it ends. */
     var already = document.documentElement.classList.contains('hud-held');
-    var pairs = [['hud-fielders', 'hud-during-fielders'], ['hud-batter', 'hud-during-batter'], ['hud-pitcher', 'hud-during-pitcher'], ['hud-order', 'hud-during-order']];
+    var pairs = [['hud-fielders', 'hud-during-fielders'], ['hud-batter', 'hud-during-batter'], ['hud-pitcher', 'hud-during-pitcher'], ['hud-field-stamina', 'hud-during-stamina'], ['hud-order', 'hud-during-order']];
     var swaps = [];
     pairs.forEach(function (pair) {
       var live = document.getElementById(pair[0]);
@@ -188,7 +188,11 @@
         var route = move.path || [move.from, move.to];
         var labels = move.labels || [move.label_from, move.label_to];
         var step = Math.min(hop, route.length - 1);
-        if (hop === 1) g.style.transition = '';
+        var last = route.length - 1;
+        /* A runner still going past this base keeps his speed. Only the last base eases down. */
+        if (last <= 1) g.style.transition = 'transform 700ms ease-in-out, opacity 300ms';
+        else if (step < last) g.style.transition = 'transform 700ms linear, opacity 300ms';
+        else g.style.transition = 'transform 700ms ease-out, opacity 300ms';
         setRunner(g, route[step], labels[Math.min(step, labels.length - 1)]);
         if (step === route.length - 1 && (move.end === 'home' || move.end === 'out')) {
           setTimeout(function () { g.style.opacity = 0; }, 700);
@@ -252,14 +256,28 @@
       home.parentNode.removeChild(home);
     }
   }
+  function setPlayBusy(busy) {
+    var playButton = document.getElementById('hud-play');
+    if (!playButton) return;
+    if (busy) {
+      if (!playButton.disabled) playButton.setAttribute('data-was-enabled', '1');
+      playButton.disabled = true;
+      playButton.setAttribute('aria-busy', 'true');
+    } else if (playButton.getAttribute('data-was-enabled') === '1') {
+      playButton.disabled = false;
+      playButton.removeAttribute('aria-busy');
+      playButton.removeAttribute('data-was-enabled');
+    }
+  }
   if (dataNode) {
     var play = JSON.parse(dataNode.textContent);
     var seen = parseInt(load(SEEN_KEY) || '0', 10);
     var fresh = play.sequence > seen;
     save(SEEN_KEY, String(play.sequence));
     if (fresh && !paceOn(fastBox) && !reducedMotion()) {
+      setPlayBusy(true);
       var roll = paceOn(skipDiceBox) ? Promise.resolve() : rollDice(play);
-      roll.then(function () { return animate(play); });
+      roll.then(function () { return animate(play); }).then(function () { setPlayBusy(false); }, function () { setPlayBusy(false); });
     }
   } else if (banner) {
     banner.classList.remove('show');

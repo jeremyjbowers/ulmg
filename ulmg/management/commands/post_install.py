@@ -21,6 +21,7 @@ import pytz
 class Command(BaseCommand):
     def handle(self, *args, **options):
         call_command("migrate")
+        call_command("load_park_dimensions")
         call_command("collectstatic", "--noinput")
         # Builds the card season's cards and league platoon line once; later deploys find the line and skip.
         call_command("generate_cards", "--only-without-platoon-line")

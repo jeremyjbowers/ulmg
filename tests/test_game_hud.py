@@ -296,6 +296,7 @@ class FieldTest(GameHudTestCase):
         text = self.section(html, 'id="hud-field-text"', "</p>")
         self.assertIn(f"{leadoff.name} on first (speed 7.4)", text)
         self.assertIn(f"{self.home.team.abbreviation} in the field: P {self.home.starters[0].name}", text)
+        self.assertIn("transform 700ms linear", html, "a runner still going past this base keeps his speed")
         self.assertIn(f"C {self.home.catcher.name} +4.0", text)
 
     def test_the_home_park_is_drawn_from_its_dimensions_with_its_scores(self):
@@ -311,6 +312,8 @@ class FieldTest(GameHudTestCase):
         self.assertIn(">310 · 37′ wall<", field)
         self.assertIn(">302<", field)
         self.assertIn('class="tall-wall"', field)
+        self.assertGreaterEqual(field.count('class="outfield-section"'), 2, "Fenway seating comes from the dimension file when the venue row has none")
+        self.assertNotIn('clip-path="url(#bleacher-clip)"', field)
 
     def test_the_outfield_is_striped_the_infield_crosshatched_the_foul_ground_mottled_and_the_mound_drawn(self):
         self.post("open", seats="away,home")
@@ -358,10 +361,30 @@ class ControlsTest(GameHudTestCase):
         self.assertNotIn('id="hud-dice"', html)
         self.assertIn(".hud-btn.play:hover:not(:disabled):not(.is-playing)", html)
         self.assertIn(".hud-btn.play.is-playing", html)
+        self.assertIn("html.hud-holding .hud-btn.play", html)
+        self.assertIn("html.hud-held .hud-btn.play", html)
+        self.assertIn("playButton.disabled = true", html)
         self.assertIn("Playing\\u2026", html)
         self.assertIn("top: var(--header-offset, 0px)", html)
         self.assertIn('querySelector(".fixed-header")', html)
         self.assertLess(html.find('querySelector(".fixed-header")'), html.find('class="hud-controls"'))
+
+    def test_the_field_shows_the_pitcher_stamina_and_the_phone_dock_holds_the_offense_calls(self):
+        self.post("open", seats="away,home")
+        html = self.page()
+        field = self.section(html, 'id="hud-field"', 'id="hud-banner"')
+        starter = self.home.starters[0]
+        self.assertIn('id="hud-field-stamina"', field)
+        self.assertIn(starter.name, field)
+        self.assertIn('aria-label="Fatigue"', field)
+        dock = self.section(html, 'class="hud-playdock"', 'class="hud-group hud-offense"')
+        self.assertIn("hud-dock-calls", dock)
+        self.assertIn("Bunt", dock)
+        self.assertIn("Steal", dock)
+        self.assertIn("Hit &amp; run", dock)
+        self.assertIn(".hud-playdock .hud-dock-calls { display: none; }", html)
+        self.assertIn(".hud-field-stamina { display: none; }", html)
+        self.assertIn("@media (max-width: 620px)", html)
 
     def test_steal_and_hit_and_run_stay_visible_disabled_with_the_reason(self):
         self.post("open", seats="away,home")
@@ -1031,7 +1054,7 @@ class CallTextTest(GameHudTestCase):
     def test_the_phone_confirm_sits_above_the_play_button(self):
         css = open("ulmg/templates/includes/game_style.html").read()
         self.assertIn("body:has(.hud-confirm)", css)
-        self.assertIn("bottom: 84px", css)
+        self.assertIn("bottom: 140px", css)
 
     def test_the_computer_resolves_third_without_a_prompt(self):
         runner = self.road.hitters[0]

@@ -129,6 +129,7 @@
         </svg>
         <div id="hud-during-batter">{% include "includes/game_batter_card.html" with batter=during.batter %}</div>
         <div id="hud-during-pitcher">{% include "includes/game_pitcher_card.html" with pitcher=during.pitcher fielding_team=during.fielding_team %}</div>
+        <div id="hud-during-stamina">{% if during.pitcher %}<span>{{ during.pitcher.player.name }}</span><div class="hud-meter {{ during.pitcher.tone }}" role="meter" aria-label="Fatigue" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ during.pitcher.meter }}"><i style="width:{{ during.pitcher.meter }}%"></i></div>{% endif %}</div>
         <div id="hud-during-order">{% include "includes/game_order.html" with order=during.order %}</div>
         <table id="hud-during-line">
             <thead><tr>{% for cell in during.scoreboard.header %}<th data-inning="{{ cell.number }}" data-class="{% if cell.now %}now{% endif %}{% if cell.early %} early{% endif %}"></th>{% endfor %}</tr></thead>
@@ -185,7 +186,7 @@
             while (b.firstChild) a.appendChild(b.firstChild);
             while (hold.firstChild) b.appendChild(hold.firstChild);
         }
-        [["hud-fielders", "hud-during-fielders"], ["hud-batter", "hud-during-batter"], ["hud-pitcher", "hud-during-pitcher"], ["hud-order", "hud-during-order"]].forEach(function (pair) {
+        [["hud-fielders", "hud-during-fielders"], ["hud-batter", "hud-during-batter"], ["hud-pitcher", "hud-during-pitcher"], ["hud-field-stamina", "hud-during-stamina"], ["hud-order", "hud-during-order"]].forEach(function (pair) {
             var live = document.getElementById(pair[0]);
             var prior = document.getElementById(pair[1]);
             if (live && prior) exchange(live, prior);
@@ -209,6 +210,11 @@
     <section class="hud-controls" aria-label="Calls">
         <div class="hud-play">
             <div class="hud-playdock">
+                {% if not final %}
+                <div class="hud-dock-calls hud-btns">
+                    {% for button in controls.offense.buttons %}{% if button.call %}{% include "includes/game_button.html" %}{% endif %}{% endfor %}
+                </div>
+                {% endif %}
                 {% if final %}
                 <a class="hud-btn play" id="hud-box" href="/games/{{ game.id }}/box/">Box score <small>The game is over</small></a>
                 {% else %}

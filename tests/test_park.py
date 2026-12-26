@@ -122,6 +122,14 @@ class FieldContractTest(SimpleTestCase):
         seating = [[180, 14], [220, 48], [200, 32]]
         self.assertEqual(park.rules(_venue(rules={"outfield_seating": seating}))["outfield_seating"], seating)
 
+    def test_a_park_whose_stored_rules_predate_seating_draws_the_dimension_file(self):
+        fenway = park.dimension_file()["3"]["outfield_seating"]
+        stale = _venue(mlb_venue_id="3", rules={"distances_ft": {"lf_line": 310}, "fence_ft": fenway and park.dimension_file()["3"]["fence_ft"]})
+        self.assertEqual(park.rules(stale)["outfield_seating"], fenway)
+        kept = [[180, 14], [220, 48]]
+        custom = _venue(mlb_venue_id="3", rules={"outfield_seating": kept})
+        self.assertEqual(park.rules(custom)["outfield_seating"], kept)
+
     def test_outfield_seating_is_length_and_depth_along_the_wall(self):
         good = [[180, 14], [220, 48]]
         for seating in (
