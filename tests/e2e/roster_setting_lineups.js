@@ -33,7 +33,8 @@ if (!base || !username || !password) {
     throw new Error('The half lineup editor has no remaining-away lineups link');
   }
   await awayLink.click();
-  await page.waitForURL(new RegExp(`/teams/${team}/plan/1/${season}/away/`));
+  const awayPath = `/teams/${team}/plan/1/${season}/away/`;
+  await page.waitForURL((url) => url.pathname === awayPath);
   const heading = await page.locator('h2').first().textContent();
   if (!heading.includes('Remaining away lineups')) {
     throw new Error(`Unexpected heading: ${heading}`);
