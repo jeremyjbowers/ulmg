@@ -9,7 +9,7 @@
 
 <div>
     <h2 class="text-lg font-bold mb-1">{% if half == 2 %}Set second half lineups{% else %}Set first half lineups{% endif %}</h2>
-    <p class="text-sm text-gray-600 mb-4">These cards cover home games and any away game without its own remaining-away lineup. <a href="{{ away_url }}" class="underline">Set remaining away lineups</a></p>
+    <p class="text-sm text-gray-600 mb-4">These cards cover home games and any away game without its own remaining-away lineup. A call-up bats on the <a href="{{ away_url }}" class="underline">remaining away lineups</a>.</p>
     {% include 'includes/plan_errors.html' %}
 
     {% if not is_open %}

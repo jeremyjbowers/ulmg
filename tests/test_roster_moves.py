@@ -619,7 +619,7 @@ class SnapshotTestCase(TestCase):
         sent = self.roster.relievers[1]
         up = self.call_ups[0]
         roster_moves.make_move(self.atl, up, sent, season=SEASON, half=1)
-        # A flag change that is not one of the half's moves leaves the home roster alone.
+        # Setting the 30-man without a call-up move puts the player on the home roster too.
         extra = self.call_ups[2]
         extra.is_ulmg_mlb_roster = True
         extra.is_ulmg_aaa_roster = False
@@ -637,12 +637,12 @@ class SnapshotTestCase(TestCase):
         self.assertIn(starter.id, rosters.home)
         self.assertNotIn(starter.id, rosters.road)
         self.assertIn(extra.id, rosters.road)
-        self.assertNotIn(extra.id, rosters.home)
+        self.assertIn(extra.id, rosters.home)
 
         home = home_games(self.atl)[0]
         road = road_games(self.atl)[0]
         self.assertIn(starter.id, roster_moves.game_roster_ids(self.atl, home))
-        self.assertNotIn(extra.id, roster_moves.game_roster_ids(self.atl, home))
+        self.assertIn(extra.id, roster_moves.game_roster_ids(self.atl, home))
         self.assertNotIn(starter.id, roster_moves.game_roster_ids(self.atl, road))
         self.assertIn(extra.id, roster_moves.game_roster_ids(self.atl, road))
 
