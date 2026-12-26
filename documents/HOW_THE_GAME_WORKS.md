@@ -135,7 +135,7 @@ What the game itself enforces is who may be on the field today, and how much of 
 
 The active roster is the 30-man. Each half has two copies of it.
 
-Home games use the 30-man the half opened with. That roster is frozen, so a call-up cannot be planned into a home game, and a player sent down can still play the home games he was on the opening roster for.
+Home games use the 30-man the half opened with, plus anyone placed on the 30-man without a call-up move. That roster is frozen against call-ups, so a call-up cannot be planned into a home game, and a player sent down can still play the home games he was on the opening roster for.
 
 Road games use the 30-man as it stands. A club may make 10 roster moves in a half. A move is one player up and one player down, as a pair. The call-up stays on the 30-man for 15 road games or the rest of the half, whichever comes first. A move made while a road game is being played is available on the next pitch. That is also how a paused game gets a pitcher: call someone up who is still legal, or get an override.
 

@@ -439,6 +439,7 @@ def player_action(request, playerid, action):
         if error:
             return JsonResponse({"error": error}, status=400)
         roster_moves.place_on_mlb_roster(p)
+        roster_moves.remember_roster_setting(p, league.current_season(), plans.current_half())
         return HttpResponse("ok")
 
     if action == "to_aaa":

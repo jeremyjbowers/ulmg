@@ -367,8 +367,9 @@ class HalfRosters:
     """
     A team's rosters for one half. Road games use the 30-man as it stands,
     which is what a call-up and a send-down change. Home games use the 30-man
-    the half opened with. Until the half starts, home and road are the same
-    roster. A player has to still be on the team to be on either one.
+    the half opened with, plus anyone placed on the 30-man without a call-up
+    move. Until the half starts, home and road are the same roster. A player
+    has to still be on the team to be on either one.
 
     A hitter on neither the 30-man nor AAA who has used some plate appearances
     and has some left is on both. Spending part of his cap did not send him down.
@@ -400,14 +401,14 @@ class HalfRosters:
         snapshot = models.HalfRosterSnapshot.objects.filter(season=self.season, half=self.half).first()
         if snapshot is None:
             return self._home_from_moves(on_team)
-        opened = snapshot.players.filter(team=self.team, is_ulmg_mlb_roster=True).values_list("player_id", flat=True)
-        return set(opened) & set(on_team)
+        opened = set(
+            snapshot.players.filter(team=self.team, is_ulmg_mlb_roster=True).values_list("player_id", flat=True)
+        ) & set(on_team)
+        # Setting the 30-man is not a call-up. A player put on MLB without a
+        # move this half belongs on the home roster too.
+        return opened | (self.road - self._called_up_ids())
 
-    def _home_from_moves(self, on_team):
-        """
-        The opening 30-man when this half has moves and no snapshot: undo
-        each player's first move. A call-up was not on it; a send-down was.
-        """
+    def _first_moves(self):
         first_move = {}
         moves = models.RosterMove.objects.filter(team=self.team, season=self.season, half=self.half).order_by(
             "made_at", "id"
@@ -415,6 +416,17 @@ class HalfRosters:
         for player_up_id, player_down_id in moves.values_list("player_up_id", "player_down_id"):
             first_move.setdefault(player_up_id, UP)
             first_move.setdefault(player_down_id, DOWN)
+        return first_move
+
+    def _called_up_ids(self):
+        return {pid for pid, kind in self._first_moves().items() if kind == UP}
+
+    def _home_from_moves(self, on_team):
+        """
+        The opening 30-man when this half has moves and no snapshot: undo
+        each player's first move. A call-up was not on it; a send-down was.
+        """
+        first_move = self._first_moves()
         called_up = {pid for pid, kind in first_move.items() if kind == UP}
         sent_down = {pid for pid, kind in first_move.items() if kind == DOWN}
         return (self.road - called_up) | (sent_down & set(on_team))
@@ -556,6 +568,34 @@ def ensure_snapshot(season, half):
             snapshot.taken_at = timezone.now()
             snapshot.save(update_fields=["taken_at", "last_modified"])
         return snapshot
+
+
+def remember_roster_setting(player, season, half):
+    """
+    Record a 30-man placement that is not a call-up move. The half snapshot
+    is the home roster, so a player put on MLB from the team page belongs on
+    it. A paired move does not call this.
+    """
+    if player.team_id is None:
+        return
+    snapshot = models.HalfRosterSnapshot.objects.filter(season=season, half=half).first()
+    if snapshot is None:
+        return
+    row, created = models.HalfRosterSnapshotPlayer.objects.get_or_create(
+        snapshot=snapshot,
+        player=player,
+        defaults={
+            "team_id": player.team_id,
+            "is_ulmg_mlb_roster": True,
+            "is_ulmg_aaa_roster": False,
+        },
+    )
+    if created:
+        return
+    row.team_id = player.team_id
+    row.is_ulmg_mlb_roster = True
+    row.is_ulmg_aaa_roster = False
+    row.save(update_fields=["team", "is_ulmg_mlb_roster", "is_ulmg_aaa_roster", "last_modified"])
 
 
 def restore_snapshot(season):

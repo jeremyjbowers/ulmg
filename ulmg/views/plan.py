@@ -838,9 +838,26 @@ def team_plan(request, abbreviation, half, season=None):
     return render(request, "team_plan.html", context)
 
 
+def _half_lineup_hitters(team, season, half):
+    """
+    Hitters the half lineup cards can name. Those cards cover home days, so
+    while a home game is still unopened the stack is the home roster. A
+    call-up is filed on the remaining-away cards, or on a road day.
+    """
+    rosters = roster_moves.HalfRosters(team, season, half)
+    games = plans.half_games(team, season, half)
+    home_left = any(
+        game.series.home_team_id == team.id and not plans.is_locked(game)
+        for game in games.values()
+    )
+    ids = rosters.home if home_left else rosters.road
+    return by_last_name(plans.lineup_hitters(ids, season))
+
+
 def _editor_context(request, team, half, season, state, errors):
     context = _common(request, team, half, season)
     roster = _roster(team, season, half)
+    roster["hitters"] = _half_lineup_hitters(team, season, half)
     cards = _built_cards(roster["hitters"], season, "h")
     coverage = _editor_coverage(team, season, half, state, roster["hitters"])
     for player_id, card in cards.items():
