@@ -316,6 +316,36 @@ dialog.hud-autoplay p { flex-basis: 100%; margin: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .die.rolling, .strat-grid td.lit, .hud-throbber { animation: none; } .hud-dice.over-field, .hud-autoplay-offer > [data-autoplay-open], dialog.hud-autoplay .hud-btn { transition: none; } }
 
+/* Wide screens: the calls sit in the side columns, so they show without scrolling. */
+/* The card with this plate appearance's odds is the tall one: Play goes under the other card, offense stays left and defense right. */
+/* Rows 5-8 follow the order the column pieces end in, so neither column waits on the other. */
+@media (min-width: 981px) {
+  .hud { display: grid; grid-template-columns: 290px minmax(0, 1fr) 290px; grid-template-rows: repeat(7, auto) 1fr; }
+  .hud > * { grid-column: 1 / -1; }
+  .hud-mid, .hud-controls { display: contents; }
+  .hud-alert { grid-row: 1; }
+  .hud-confirm { grid-row: 2; }
+  .hud-board { grid-row: 3; }
+  .hud-order { grid-row: 4; }
+  .hud-mid .hud-field { grid-column: 2; grid-row: 5 / 9; border-right: 1px solid var(--rule); }
+  .hud-mid .hud-batter { grid-column: 1; grid-row: 5 / 8; }
+  .hud-controls .hud-offense { grid-column: 1; grid-row: 8; }
+  .hud-mid .hud-pitcher { grid-column: 3; grid-row: 5; }
+  .hud-controls .hud-play { grid-column: 3; grid-row: 6; }
+  .hud-controls .hud-defense { grid-column: 3; grid-row: 7 / 9; }
+  .hud:has(.hud-pitcher .hud-odds) .hud-mid .hud-batter { grid-row: 5; }
+  .hud:has(.hud-pitcher .hud-odds) .hud-controls .hud-play { grid-column: 1; grid-row: 6 / 8; }
+  .hud:has(.hud-pitcher .hud-odds) .hud-mid .hud-pitcher { grid-row: 5 / 7; }
+  .hud-dice { grid-row: 9; }
+  .hud-boxscore { grid-row: 10; }
+  .hud-recent { grid-row: 11; }
+  .hud-mid .hud-card, .hud-controls > div { background: var(--panel); }
+  .hud-controls > div { padding: 8px 16px 14px; }
+  .hud-mid .hud-batter, .hud-controls .hud-offense { border-left: 1px solid var(--rule); }
+  .hud-mid .hud-pitcher, .hud-controls .hud-play, .hud-controls .hud-defense { border-left: 0; border-right: 1px solid var(--rule); }
+  .hud:has(.hud-pitcher .hud-odds) .hud-controls .hud-play { border-left: 1px solid var(--rule); border-right: 0; }
+  .hud-controls .hud-btn.play { width: 100%; min-width: 0; }
+}
 @media (max-width: 980px) {
   .hud-board { grid-template-columns: 1fr; }
   .hud-situation { text-align: left; display: flex; gap: 16px; align-items: center; min-width: 0; }

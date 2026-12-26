@@ -96,6 +96,15 @@ async function openTab(page, tab) {
   check(desktopSlots.every((slot, i) => slot.n === i + 1), 'the desktop batting order lists slots 1 through 9');
   check(desktopSlots.every((slot) => Math.abs(slot.y - desktopSlots[0].y) < 8), 'on a desktop the batting order stays one row');
   check(/[+−]\d\.\d/.test(await page.locator('#hud-fielders').textContent()), 'fielders carry ratings in runs');
+  const fieldBox = await page.locator('#hud-field').boundingBox();
+  const playBox = await page.locator('#hud-play').boundingBox();
+  const offenseBox = await page.locator('.hud-offense').boundingBox();
+  const defenseBox = await page.locator('.hud-defense').boundingBox();
+  check(playBox.y + playBox.height <= 900, 'on a desktop the Play button shows without scrolling');
+  check(playBox.x + playBox.width <= fieldBox.x || playBox.x >= fieldBox.x + fieldBox.width, 'on a desktop the Play button sits in a side column');
+  check(offenseBox.x + offenseBox.width <= fieldBox.x, 'on a desktop the offense calls sit in the left column');
+  check(defenseBox.x >= fieldBox.x + fieldBox.width, 'on a desktop the defense calls sit in the right column');
+  check(offenseBox.y < fieldBox.y + fieldBox.height && defenseBox.y < fieldBox.y + fieldBox.height, 'on a desktop the calls start beside the field, not under it');
   await shot(page, 'desktop_start');
 
   // Plate appearances until a hit leaves runners on, catching one mid-animation.

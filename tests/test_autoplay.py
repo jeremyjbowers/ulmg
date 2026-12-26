@@ -334,7 +334,7 @@ class AutoplayPageTestCase(AutoplayTestCase):
         self.assertContains(page, "game-autoplay")
         self.assertNotContains(page, "Autoplay the rest of the series")
         self.assertLess(html.find('id="hud-play"'), html.find("Autoplay this game"))
-        self.assertLess(html.find("Autoplay this game"), html.find("hud-offense"))
+        self.assertLess(html.find("Autoplay this game"), html.find('class="hud-group hud-offense'))
         after_pace = html.split('id="hud-skip-dice"', 1)[1]
         self.assertLess(after_pace.find("</div>"), after_pace.find("Autoplay this game"))
         self.assertNotIn("body:has([data-autoplay-open])", html)
