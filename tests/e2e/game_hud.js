@@ -100,11 +100,18 @@ async function openTab(page, tab) {
   const playBox = await page.locator('#hud-play').boundingBox();
   const offenseBox = await page.locator('.hud-offense').boundingBox();
   const defenseBox = await page.locator('.hud-defense').boundingBox();
-  check(playBox.y + playBox.height <= 900, 'on a desktop the Play button shows without scrolling');
-  check(playBox.x + playBox.width <= fieldBox.x || playBox.x >= fieldBox.x + fieldBox.width, 'on a desktop the Play button sits in a side column');
-  check(offenseBox.x + offenseBox.width <= fieldBox.x, 'on a desktop the offense calls sit in the left column');
-  check(defenseBox.x >= fieldBox.x + fieldBox.width, 'on a desktop the defense calls sit in the right column');
-  check(offenseBox.y < fieldBox.y + fieldBox.height && defenseBox.y < fieldBox.y + fieldBox.height, 'on a desktop the calls start beside the field, not under it');
+  check(playBox.y + playBox.height <= 900, 'in a short desktop window the Play button shows without scrolling');
+  check(playBox.x + playBox.width <= fieldBox.x || playBox.x >= fieldBox.x + fieldBox.width, 'in a short desktop window the Play button sits in a side column');
+  check(offenseBox.x + offenseBox.width <= fieldBox.x, 'in a short desktop window the offense calls sit in the left column');
+  check(defenseBox.x >= fieldBox.x + fieldBox.width, 'in a short desktop window the defense calls sit in the right column');
+  check(offenseBox.y < fieldBox.y + fieldBox.height && defenseBox.y < fieldBox.y + fieldBox.height, 'in a short desktop window the calls start beside the field, not under it');
+  await page.setViewportSize({ width: 1320, height: 1150 });
+  const tallField = await page.locator('#hud-field').boundingBox();
+  const tallPlay = await page.locator('#hud-play').boundingBox();
+  const tallDefense = await page.locator('.hud-defense').boundingBox();
+  check(tallPlay.y >= tallField.y + tallField.height && tallDefense.y >= tallField.y + tallField.height, 'in a tall desktop window the calls sit under the field');
+  check(tallPlay.y + tallPlay.height <= 1150, 'in a tall desktop window the Play button still shows without scrolling');
+  await page.setViewportSize({ width: 1320, height: 900 });
   await shot(page, 'desktop_start');
 
   // Plate appearances until a hit leaves runners on, catching one mid-animation.
