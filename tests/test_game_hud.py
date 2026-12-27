@@ -386,6 +386,16 @@ class ControlsTest(GameHudTestCase):
         self.assertIn(".hud-field-stamina { display: none; }", html)
         self.assertIn("@media (max-width: 620px)", html)
 
+    def test_wide_screens_put_the_calls_in_the_side_columns(self):
+        self.post("open", seats="away,home")
+        html = self.page()
+        wide = self.section(html, "@media (min-width: 981px)", "@media (max-width: 980px)")
+        self.assertIn(".hud-mid, .hud-controls { display: contents; }", wide)
+        self.assertIn(".hud-controls .hud-offense { grid-column: 1;", wide)
+        self.assertIn(".hud-controls .hud-defense { grid-column: 3;", wide)
+        self.assertIn(".hud:has(.hud-pitcher .hud-odds) .hud-controls .hud-play { grid-column: 1;", wide)
+        self.assertIn(".hud-controls .hud-play { grid-column: 3;", wide)
+
     def test_steal_and_hit_and_run_stay_visible_disabled_with_the_reason(self):
         self.post("open", seats="away,home")
         offense = self.group(self.page(), "offense")
