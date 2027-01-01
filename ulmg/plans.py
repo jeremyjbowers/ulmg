@@ -424,6 +424,20 @@ def starter_mirp_choices(season, half, pitchers, selected_id):
     return choices, notes
 
 
+def relief_blocked_ids(pitchers, season, half=None, starter_mirp=None):
+    """
+    Ids of the pitchers the starter relief rule keeps out of the bullpen:
+    starters with no relief appearance in the qualifying window, except
+    the half's starter MIRP.
+    """
+    blocked = usage.starts_only_ids(pitchers, season - 1)
+    if blocked and half is not None:
+        blocked -= usage.starter_mirp_ids(season, half)
+    if starter_mirp is not None:
+        blocked.discard(starter_mirp.id)
+    return blocked
+
+
 def bullpen_errors(team, closer, sirp, mirp, roster_ids, *, season, half=None, starter_mirp=None):
     """
     Rule errors for the bullpen roles: 30-man pitchers, each in one role once.
@@ -432,11 +446,7 @@ def bullpen_errors(team, closer, sirp, mirp, roster_ids, *, season, half=None, s
     """
     errors = []
     bullpen = ([closer] if closer else []) + list(sirp) + list(mirp)
-    blocked = usage.starts_only_ids(bullpen, season - 1)
-    if blocked and half is not None:
-        blocked -= usage.starter_mirp_ids(season, half)
-    if starter_mirp is not None:
-        blocked.discard(starter_mirp.id)
+    blocked = relief_blocked_ids(bullpen, season, half, starter_mirp)
     for player in bullpen:
         errors.append(_roster_error(player, team, roster_ids))
         if not can_pitch(player):
@@ -521,12 +531,22 @@ def plan_errors(
 
 
 def _stored_fields(plan):
-    """A saved plan's fields as Player objects, for re-checking it."""
+    """
+    A saved plan's fields as Player objects, for re-checking it. A bullpen
+    arm the starter relief rule now blocks is left out: the sim never
+    brings him in, so he does not make the rest of the plan illegal.
+    """
+    closer = plan.closer
+    sirp = _ordered_players(plan.sirp)
+    mirp = _ordered_players(plan.mirp)
+    blocked = relief_blocked_ids(([closer] if closer else []) + sirp + mirp, plan.season, plan.half)
+    if closer is not None and closer.id in blocked:
+        closer = None
     return {
         "rotation": _ordered_players(plan.rotation),
-        "closer": plan.closer,
-        "sirp": _ordered_players(plan.sirp),
-        "mirp": _ordered_players(plan.mirp),
+        "closer": closer,
+        "sirp": [player for player in sirp if player.id not in blocked],
+        "mirp": [player for player in mirp if player.id not in blocked],
         "bench": _ordered_players(plan.bench),
         "pinch_vs_rhp": _ordered_players(plan.pinch_vs_rhp),
         "pinch_vs_lhp": _ordered_players(plan.pinch_vs_lhp),

@@ -672,6 +672,21 @@ def _tendency_fields(kind, selected):
     }
 
 
+def _without_relief_blocked(state, season, half):
+    """
+    The stored bullpen without the arms the starter relief rule blocks, so
+    the page does not show them in a role and the next save drops them.
+    """
+    ids = [player_id for name, _, _, _ in BULLPEN_GROUPS for player_id in state[name]]
+    blocked = plans.relief_blocked_ids(list(models.Player.objects.filter(pk__in=ids)), season, half)
+    if not blocked:
+        return state
+    kept = dict(state)
+    for name, _, _, _ in BULLPEN_GROUPS:
+        kept[name] = [player_id for player_id in state[name] if player_id not in blocked]
+    return kept
+
+
 def _bullpen_from_post(post):
     return {
         "closer": _posted_ids(post, "closer"),
@@ -1284,7 +1299,7 @@ def team_plan_bullpen(request, abbreviation, half, season=None):
         return bounced
     season = int(season)
     plan = plans.find_plan(team, season, half) or models.HalfPlan(team=team, season=season, half=half)
-    state = _bullpen_from_plan(plan)
+    state = _without_relief_blocked(_bullpen_from_plan(plan), season, half)
     rotation_ids = list(plan.rotation or []) if plan.pk else []
 
     errors = []

@@ -1044,6 +1044,19 @@ class EditPlanTestCase(PlanViewsTestCase):
         plan = self.saved_plan()
         self.assertNotEqual(plan.closer_id, spare.id)
 
+    def test_a_pure_starter_left_in_the_stored_bullpen_is_dropped_from_the_page_and_the_save(self):
+        plan = self.roster.file()
+        spare = create_pitcher(
+            self.atl, "ATL Pure Starter", stats={"g": 28, "gs": 28, "ip": "160.0", "start_minusip": "160.0"}
+        )
+        models.HalfPlan.objects.filter(pk=plan.pk).update(mirp=[self.roster.swingman.id, spare.id])
+        client = self.as_user(self.owner)
+        body = client.get(BULLPEN_URL).content.decode()
+        roles = body.split('data-bullpen-group="closer"', 1)[1].split("Save bullpen", 1)[0]
+        self.assertIn(f'value="{self.roster.swingman.id}"', roles)
+        self.assertNotIn(f'value="{spare.id}"', roles)
+        self.assertNotIn(f'data-player="{spare.id}"', roles)
+
     def test_with_the_rule_off_a_starter_can_be_listed_in_the_bullpen(self):
         row = league.load()
         row.starter_relief_rule = False
@@ -1365,6 +1378,20 @@ class EditDayTestCase(PlanViewsTestCase):
         self.assertIn("Check Set this day's lineup to file a call-up here.", road_body)
         self.assertIn("This is a home game.", home_body)
         self.assertIn("A call-up cannot be in this lineup.", home_body)
+
+    def test_a_pure_starter_left_in_the_stored_bullpen_does_not_block_a_day_lineup(self):
+        # A pen filed before the starter relief rule can still name a pure starter; the sim skips him.
+        spare = create_pitcher(
+            self.atl, "ATL Pure Starter", stats={"g": 28, "gs": 28, "ip": "160.0", "start_minusip": "160.0"}
+        )
+        models.HalfPlan.objects.filter(pk=self.plan.pk).update(mirp=[self.roster.swingman.id, spare.id])
+        lineup = self.roster.lineup(self.roster.hitters[:-1] + [self.roster.bench[1]])
+        response = self.as_user(self.owner).post(day_url(20), day_data(lineup=lineup))
+        self.assertRedirects(response, SCHEDULE_URL + "#day-20", fetch_redirect_response=False)
+        self.assertEqual(
+            self.plan.days.get(day=20).manual_lineup[-1],
+            {"player": self.roster.bench[1].id, "position": "DH"},
+        )
 
     def test_lineup_override_rule_errors(self):
         stranger = create_hitter(self.car, "CAR Hitter")
