@@ -84,6 +84,7 @@ urlpatterns = [
     path("api/mcp/v1/sim-stats/", views.mcp.sim_stats),
     path("api/mcp/v1/sim-leaders/", views.mcp.sim_leaders),
     path("api/mcp/v1/usage/", views.mcp.usage),
+    path("api/mcp/v1/run-environment/", views.mcp.run_environment),
     path("api/mcp/v1/lineup/", views.mcp.lineup),
     path("api/mcp/v1/rotation/", views.mcp.rotation),
     path("api/mcp/v1/bullpen/", views.mcp.bullpen),

@@ -335,6 +335,12 @@ def usage(request):
     )
 
 
+@require_GET
+@require_owner_api_token
+def run_environment(request):
+    return _game_read(game_reads.get_run_environment, season=request.GET.get("season"))
+
+
 def _manager_call(fn, request, **kwargs):
     try:
         return JsonResponse(fn(request.mcp_owner, **kwargs))
