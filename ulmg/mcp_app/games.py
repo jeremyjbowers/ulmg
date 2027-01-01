@@ -1,8 +1,8 @@
-# ABOUTME: Read-only game results for the MCP API: scores, box scores, standings, sim stats, leaders, team seasons, usage.
-# ABOUTME: Serializes what ulmg.season_record and ulmg.box_score already compute for the site's season pages.
+# ABOUTME: Read-only game results for the MCP API: scores, box scores, standings, sim stats, leaders, team seasons, usage, run environment.
+# ABOUTME: Serializes what ulmg.season_record, ulmg.box_score and ulmg.run_environment already compute for the site's season pages.
 from django.db.models import Exists, OuterRef, Q
 
-from ulmg import box_score, models, season_record, usage, utils
+from ulmg import box_score, cards, models, run_environment, season_record, usage, utils
 from ulmg.mcp_app import serializers
 
 ULMG = models.PlayerStatSeason.ULMG
@@ -400,3 +400,66 @@ def get_usage(*, season=None, team=None):
             "relief_limit_innings": row["relief_limit"],
         })
     return {"season": season, "team": serializers.team_brief(club), "players": rows}
+
+
+def _steals_row(steals):
+    if steals is None:
+        return None
+    return {
+        "attempts": steals.attempts,
+        "times_on_first": steals.times_on_first,
+        "attempt_rate": steals.attempt_rate,
+        "attempt_line": cards.SELECTIVE_STEAL_ATTEMPT_RATE,
+        "above_line": steals.above_line,
+        "stolen": steals.stolen,
+        "caught": steals.caught,
+        "success": steals.success,
+        "pickoffs": steals.pickoffs,
+    }
+
+
+def get_run_environment(*, season=None):
+    """The league's scoring from final games against the engine's league-average games, as the run environment page shows."""
+    season = _season(season)
+    report = run_environment.report(season)
+    return {
+        "season": season,
+        "games": report.games,
+        "team_games": report.team_games,
+        "standard_errors": run_environment.STANDARD_ERRORS,
+        "metrics": [
+            {
+                "key": m.key,
+                "label": m.label,
+                "actual": m.actual,
+                "expected": m.expected,
+                "low": max(m.low, 0),
+                "high": m.high,
+                "verdict": m.verdict,
+                "share": m.share,
+            }
+            for m in report.metrics
+        ],
+        "distribution": [
+            {
+                "runs": b.label,
+                "count": b.count,
+                "actual_share": b.actual,
+                "expected_share": b.expected,
+                "expected_count": b.expected_count,
+            }
+            for b in report.distribution
+        ],
+        "teams": [
+            {
+                "team": serializers.team_brief(row.team),
+                "games": row.games,
+                "runs_scored_per_game": row.scored,
+                "runs_allowed_per_game": row.allowed,
+            }
+            for row in report.teams
+        ],
+        "steals": _steals_row(report.steals),
+        "expected": report.expected,
+        "page": f"/run-environment/{season}/",
+    }

@@ -31,7 +31,8 @@ INSTRUCTIONS = (
     "on_40man_protect = Open Draft protected V/A list (site field "
     "is_ulmg_35man_roster). Sim results: list_games (scores), get_box_score, "
     "get_standings, get_team_season, list_sim_stats (6-ulmg sim lines), "
-    "get_sim_leaders, and get_usage (PA, starts and innings against caps). "
+    "get_sim_leaders, get_usage (PA, starts and innings against caps), and "
+    "get_run_environment (league scoring against the engine's expected). "
     "Their season defaults to the league season, which turns over on "
     "November 1. Wishlist follow, unfollow, tier, and note tools "
     "write the authenticated owner's board and need a read-write API key. "
@@ -456,6 +457,11 @@ def _register_local_tools(mcp: FastMCP) -> None:
         """Sim usage against caps: plate appearances, starts and innings per player, with each cap. Omitting team lists the league."""
         return await _game_read(game_reads.get_usage, season=season, team=team)
 
+    @mcp.tool()
+    async def get_run_environment(season: Optional[int] = None) -> str:
+        """League run environment from final games: runs, hits, homers, walks, strikeouts and 6+ run games per team against the engine's league-average expected with 2-SE bands, the runs-per-game distribution, each club's runs scored and allowed per game, and steal attempts against the 11% line. Same as the Run Environment page."""
+        return await _game_read(game_reads.get_run_environment, season=season)
+
     _register_local_manager_tools(mcp)
 
 
@@ -726,6 +732,12 @@ def _register_remote_tools(mcp: FastMCP) -> None:
         """Sim usage against caps per player."""
         params = _params(season=season, team=team)
         return _dump(_http_get("/api/mcp/v1/usage/", params=params))
+
+    @mcp.tool()
+    def get_run_environment(season: Optional[int] = None) -> str:
+        """League run environment from final games against the engine's expected."""
+        params = _params(season=season)
+        return _dump(_http_get("/api/mcp/v1/run-environment/", params=params))
 
     _register_remote_manager_tools(mcp)
 

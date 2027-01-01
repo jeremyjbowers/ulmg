@@ -1,4 +1,4 @@
-# ABOUTME: Tests the MCP game-result reads: scores, box scores, standings, sim stats, leaders, team seasons and usage.
+# ABOUTME: Tests the MCP game-result reads: scores, box scores, standings, sim stats, leaders, team seasons, usage and run environment.
 # ABOUTME: Plays one real game against the engine, then reads it through the services, the JSON API and the MCP tools.
 import json
 
@@ -8,7 +8,7 @@ from httpx import ASGITransport, AsyncClient
 
 from tests import game_fixtures as gf
 from tests import sim_fixtures
-from ulmg import box_score, models, sim_game, utils
+from ulmg import box_score, models, run_environment, sim_game, utils
 from ulmg.mcp_app import games as game_reads
 from ulmg.mcp_app.context import reset_current_owner, set_current_owner
 from ulmg.mcp_app.http_app import create_site_asgi_application
@@ -25,6 +25,7 @@ GAME_TOOLS = {
     "get_sim_leaders",
     "get_team_season",
     "get_usage",
+    "get_run_environment",
 }
 
 
@@ -198,6 +199,37 @@ class PlayedGameTestCase(gf.EngineMixin, TestCase):
         self.assertEqual(rows[starter]["starts"], 1)
         self.assertTrue(all(row["player"]["team"] == self.road.team.abbreviation for row in data["players"]))
 
+    # Run environment
+
+    def test_run_environment_compares_the_final_with_the_engine(self):
+        data = game_reads.get_run_environment(season=SEASON)
+        report = run_environment.report(SEASON)
+        self.assertEqual(data["season"], SEASON)
+        self.assertEqual((data["games"], data["team_games"]), (1, 2))
+        self.assertEqual(data["expected"], run_environment.expected())
+        metrics = {m["key"]: m for m in data["metrics"]}
+        runs = metrics["runs"]
+        self.assertEqual(runs["actual"], (self.game.road_score + self.game.home_score) / 2)
+        self.assertEqual(runs["expected"], run_environment.expected()["runs_per_team"])
+        self.assertEqual(runs["verdict"], report.metrics[0].verdict)
+        self.assertLess(runs["low"], runs["expected"])
+        self.assertGreater(runs["high"], runs["expected"])
+        self.assertEqual(metrics["home_runs"]["actual"], (self.box.batting_totals[HOME]["hr"] + self.box.batting_totals[AWAY]["hr"]) / 2)
+        self.assertEqual(len(data["distribution"]), len(run_environment.BUCKET_LABELS))
+        self.assertEqual(sum(b["count"] for b in data["distribution"]), 2)
+        teams = {row["team"]["abbreviation"]: row for row in data["teams"]}
+        self.assertEqual(teams[self.home.team.abbreviation]["runs_scored_per_game"], self.game.home_score)
+        self.assertEqual(teams[self.home.team.abbreviation]["runs_allowed_per_game"], self.game.road_score)
+        self.assertIn("attempt_rate", data["steals"])
+        self.assertEqual(data["page"], f"/run-environment/{SEASON}/")
+
+    def test_run_environment_of_a_season_with_no_finals(self):
+        data = game_reads.get_run_environment(season=SEASON + 1)
+        self.assertEqual(data["games"], 0)
+        self.assertEqual(data["metrics"], [])
+        self.assertIsNone(data["steals"])
+        self.assertEqual(data["expected"], run_environment.expected())
+
     # The same reads through the JSON API and the MCP tools
 
     def test_json_api(self):
@@ -211,6 +243,7 @@ class PlayedGameTestCase(gf.EngineMixin, TestCase):
             f"/api/mcp/v1/teams/{abbr}/season/": dict(season=SEASON),
             "/api/mcp/v1/team-season/": dict(season=SEASON),
             "/api/mcp/v1/usage/": dict(season=SEASON, team=abbr),
+            "/api/mcp/v1/run-environment/": dict(season=SEASON),
         }
         for path, params in paths.items():
             resp = self._get(path, **params)
@@ -233,6 +266,7 @@ class PlayedGameTestCase(gf.EngineMixin, TestCase):
             standings = _tool_text(await mcp.call_tool("get_standings", {"season": SEASON}))
             leaders = _tool_text(await mcp.call_tool("get_sim_leaders", {"season": SEASON}))
             usage_rows = _tool_text(await mcp.call_tool("get_usage", {"season": SEASON}))
+            environment = _tool_text(await mcp.call_tool("get_run_environment", {"season": SEASON}))
         finally:
             reset_current_owner(owner_token)
         self.assertEqual(games["games"][0]["id"], self.game.id)
@@ -242,6 +276,7 @@ class PlayedGameTestCase(gf.EngineMixin, TestCase):
         self.assertEqual(len(standings["conferences"]), 2)
         self.assertTrue(leaders["batting"])
         self.assertTrue(usage_rows["players"])
+        self.assertEqual(environment["games"], 1)
 
 
     @override_settings(ALLOWED_HOSTS=["*"])

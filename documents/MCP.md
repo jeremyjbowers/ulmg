@@ -128,6 +128,7 @@ Read tools work with any key. The wishlist write tools need `--scope read_write`
 | `list_sim_stats` | Players' 6-ulmg sim lines. `kind` is `batting` or `pitching`; `sort` any stat key, `order` `desc` or `asc`; `min_pa`, `min_ip` |
 | `get_sim_leaders` | Leaders in each counting stat the leaders page shows |
 | `get_usage` | PA, starts and innings against each player's caps, for the league or one `team` |
+| `get_run_environment` | League scoring from final games against the engine's expected (2-SE bands): runs, hits, HR, BB, SO and 6+ run games per team, the runs distribution, each club's runs per game, steal attempts. Run Environment page |
 | `get_lineup` | **Club manager.** Lineup cards, starter hook, pinch hitters, defensive replacements. Game tab Lineups |
 | `set_lineup` | **Write.** Save both cards, or `clear` one (`vs_lhp` or `vs_rhp`). Game tab Lineups editor |
 | `get_rotation` | **Club manager.** Rotation and each starter's hook. Game tab Rotation |
